@@ -194,6 +194,13 @@ func (e *Engine) Tokenize(text string) (string, error) {
 		return "", err
 	}
 
+	// Last: the name in front of an "@" whose domain was cut off but
+	// still got replaced; see cutEmailLocalPass.
+	result, err = e.cutEmailLocalPass(result)
+	if err != nil {
+		return "", err
+	}
+
 	if cacheable {
 		e.cache.put(text, result, gen)
 	}
@@ -393,6 +400,56 @@ func (e *Engine) blockListSafetyPass(text string) (string, error) {
 		return text, nil
 	}
 	dets = resolveOverlaps(dets) // in case two block patterns overlap each other
+	result, _, err := e.applyDetections(text, dets)
+	return result, err
+}
+
+// cutEmailLocalRe finds "name@" directly followed by a domain token or a
+// block-list token, in text that has already been through every other
+// pass. Group 1 is the name, group 2 the token.
+var cutEmailLocalRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9._%+\-])([A-Za-z0-9._%+\-]*[A-Za-z0-9][A-Za-z0-9._%+\-]*)@(` +
+	regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}|` +
+	regexp.QuoteMeta(tokenstore.TokenCustomBlockPrefix) + `[0-9a-f]{32})`)
+
+// cutEmailLocalPass replaces the name of an email address whose domain
+// is not a complete domain but was still replaced. Output that cuts
+// values into fixed-length pieces (SQL injection dumps do) gives
+// "jane.roe@acmecorp-fix": the email detector skips it, because
+// "acmecorp-fix" has no TLD, and only the block rule for "acmecorp"
+// fires, so "jane.roe@" would reach the model as written.
+//
+// It acts only where another pass has already decided that what follows
+// the "@" is sensitive, so a cut address at a domain nobody flagged is
+// still left alone, as are versions, decorators and other "x@y" text.
+// The name is keyed by "name@" plus the token's real value: for a domain
+// token that is the registrable domain, which gives the same key, and so
+// the same token, as the whole address would have.
+func (e *Engine) cutEmailLocalPass(text string) (string, error) {
+	if !strings.Contains(text, "@") {
+		return text, nil
+	}
+	matches := cutEmailLocalRe.FindAllStringSubmatchIndex(text, -1)
+	if matches == nil {
+		return text, nil
+	}
+	var dets []Detection
+	for _, m := range matches {
+		start, end := m[2], m[3]
+		local := strings.ToLower(text[start:end])
+		if ownEmailLocalTokenRe.MatchString(local) {
+			continue // already a token
+		}
+		real, ok := e.store.LookupReal(text[m[4]:m[5]])
+		if !ok {
+			continue // not one of this store's tokens
+		}
+		dets = append(dets, simpleDetection(start, end, local+"@"+strings.ToLower(real), tokenstore.EntityEmailLocal))
+	}
+	dets = e.filterAllowed(dets)
+	dets = e.filterAlreadyTokenized(dets, text)
+	if len(dets) == 0 {
+		return text, nil
+	}
 	result, _, err := e.applyDetections(text, dets)
 	return result, err
 }
