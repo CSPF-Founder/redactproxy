@@ -289,7 +289,7 @@ func runProxy(args []string) error {
 	if debugLevel != debuglog.Off {
 		if cwd, cwdErr := os.Getwd(); cwdErr == nil {
 			if rel, relErr := filepath.Rel(cwd, engagementPath); relErr == nil && !strings.HasPrefix(rel, "..") {
-				logger.Warn("debug.log will contain real client values, and --data-dir resolves inside the current working directory. If Claude Code runs from here, it may be able to read this file",
+				logger.Warn("debug.log will contain real client values, and --data-dir resolves inside the current working directory. If a coding agent runs from here, it may be able to read this file",
 					"debug_log", debugLogPath, "cwd", cwd)
 			}
 		}
@@ -893,6 +893,9 @@ func logRulesState(logger *slog.Logger, verb string, prev, cur *rules.Compiled) 
 	logger.Info("rules "+verb,
 		"disabled_count", len(cur.Disabled),
 		"block_entries", len(cur.Block),
+		// Domain entries (rules block --domain) are compiled apart from
+		// the other block entries, so block_entries alone undercounts.
+		"domain_entries", len(cur.ForcedDomains),
 		"allow_entries", len(cur.Allow),
 		"block_attachments", cur.BlockAttachments,
 		"block_images", cur.BlockImages,
