@@ -423,3 +423,22 @@ func TestOpenCodeZAIThroughProxy(t *testing.T) {
 		t.Fatal("another listen address must not match")
 	}
 }
+
+// Web search is off unless allowed, and allowing it on a rerun removes
+// the switch the wizard wrote.
+func TestOfferOpenCodeSettings_WebSearch(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "opencode.json")
+	if wrote, _ := offerOpenCodeSettings(reader("\n\n"), dir, "127.0.0.1:8787", zaiPlan{coding: true}); !wrote {
+		t.Fatal("expected the file to be written")
+	}
+	if v, ok := readJSON(t, path)["websearch"]; !ok || v != false {
+		t.Fatalf("websearch = %v, %v; want false by default", v, ok)
+	}
+	if wrote, _ := offerOpenCodeSettings(reader("y\ny\ny\n"), dir, "127.0.0.1:8787", zaiPlan{coding: true}); !wrote {
+		t.Fatal("expected the rerun to be written")
+	}
+	if v, ok := readJSON(t, path)["websearch"]; ok {
+		t.Fatalf("websearch = %v; want it removed once allowed", v)
+	}
+}

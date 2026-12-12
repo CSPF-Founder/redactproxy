@@ -362,9 +362,20 @@ func offerOpenCodeSettings(r *bufio.Reader, cwd, listen string, plan zaiPlan) (w
 	cfg["small_model"] = provider + "/" + zaiBackgroundModelID()
 	cfg["enabled_providers"] = []string{provider}
 	cfg["share"] = "disabled"
+	// OpenCode's websearch tool runs on this machine and sends the search
+	// text to a search service (Exa, Tavily, ...), not through the
+	// proxy, with the real values the proxy restored in the model's tool
+	// call. Off unless the operator allows it.
+	if promptYesNo(r, "Allow OpenCode's web search? It sends search text, with real client values,\nstraight to a search service (Exa, Tavily, ...), not through this proxy", false) {
+		if cfg["websearch"] == false {
+			delete(cfg, "websearch")
+		}
+	} else {
+		cfg["websearch"] = false
+	}
 	if existed {
 		fmt.Printf("%s exists; this sets provider.%s (base URL and key), model, small_model,\n", path, provider)
-		fmt.Println("enabled_providers and share, and keeps everything else.")
+		fmt.Println("enabled_providers, share and websearch, and keeps everything else.")
 		if !promptYesNo(r, "Proceed?", true) {
 			fmt.Println("left untouched")
 			return false, false
@@ -382,7 +393,11 @@ func offerOpenCodeSettings(r *bufio.Reader, cwd, listen string, plan zaiPlan) (w
 		fmt.Printf("could not write %s: %v\n", path, err)
 		return false, false
 	}
-	fmt.Printf("wrote %s (provider %s through http://%s, sharing off)\n", path, provider, listen)
+	search := "web search off"
+	if cfg["websearch"] != false {
+		search = "web search allowed"
+	}
+	fmt.Printf("wrote %s (provider %s through http://%s, sharing off, %s)\n", path, provider, listen, search)
 	_, keySaved = options["apiKey"]
 	if keySaved {
 		fmt.Printf("%s holds your z.ai key: keep it out of version control.\n", path)
@@ -407,7 +422,8 @@ func printOpenCodeValues(plan zaiPlan, provider, baseURL string) {
 	fmt.Printf("  \"model\": \"%s/%s\",\n", provider, zaiPrimaryModelID())
 	fmt.Printf("  \"small_model\": \"%s/%s\",\n", provider, zaiBackgroundModelID())
 	fmt.Printf("  \"enabled_providers\": [\"%s\"],\n", provider)
-	fmt.Println("  \"share\": \"disabled\"")
+	fmt.Println("  \"share\": \"disabled\",")
+	fmt.Println("  \"websearch\": false")
 }
 
 // writeFileAtomic writes data to a temporary file beside path and renames
@@ -541,6 +557,8 @@ func printManualClientGuide(c clientChoice, listen, upstream string, plan *zaiPl
 	fmt.Println("  - every model the agent uses goes through this base URL, including any small or")
 	fmt.Println("    background model for titles and summaries, so nothing goes around the proxy")
 	fmt.Println("  - session sharing, telemetry and cloud sync in the agent are off")
+	fmt.Println("  - a web search tool that runs on this machine is off, or used knowingly: it sends")
+	fmt.Println("    search text, with real values, straight to its search service, not through the proxy")
 	fmt.Println("  - it uses the Anthropic Messages or OpenAI Chat Completions API: requests to other")
 	fmt.Println("    OpenAI APIs (Responses, legacy Completions, Embeddings) are refused")
 }
