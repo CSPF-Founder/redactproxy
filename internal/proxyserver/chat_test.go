@@ -285,6 +285,31 @@ func TestProxy_ChatStream_ToolArgumentsHeldAndRestoredWhole(t *testing.T) {
 	}
 }
 
+// A custom tool call's input, plain text split across chunks, is held and
+// restored whole like a function call's arguments (found in review).
+func TestProxy_ChatStream_CustomToolInputRestored(t *testing.T) {
+	const email = "jane.roe@acmecorp-fixture.com"
+	_, got := chatStreamCase(t, email, func(tok string) []string {
+		frames := []string{
+			chatFrame(`{"role":"assistant","tool_calls":[{"index":0,"id":"c1","type":"custom","custom":{"name":"shell","input":""}}]}`, ""),
+		}
+		for _, p := range splitEvery("mail "+tok+" now", 5) {
+			frames = append(frames, chatFrame(`{"tool_calls":[{"index":0,"custom":{"input":`+jsonStr(p)+`}}]}`, ""))
+		}
+		return append(frames, chatFrame(`{}`, "tool_calls"), "data: [DONE]\n\n")
+	})
+	var input string
+	for _, f := range got {
+		gjson.Get(f, "choices.0.delta.tool_calls").ForEach(func(_, c gjson.Result) bool {
+			input += c.Get("custom.input").String()
+			return true
+		})
+	}
+	if input != "mail "+email+" now" {
+		t.Errorf("custom input = %q", input)
+	}
+}
+
 func TestProxy_ChatStream_CutOffStreamFlushesHeldText(t *testing.T) {
 	const email = "jane.roe@acmecorp-fixture.com"
 	_, got := chatStreamCase(t, email, func(tok string) []string {

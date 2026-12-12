@@ -49,6 +49,7 @@ type chatChoiceState struct {
 
 type chatToolState struct {
 	args       strings.Builder
+	custom     bool // a custom tool call: its input is plain text, not JSON
 	overflowed bool // see the cap in takeArguments
 }
 
@@ -263,30 +264,42 @@ func (cs *chatStream) choiceDelta(choice map[string]any) (changed bool, pre map[
 	return changed, pre
 }
 
-// holdArguments moves a tool-call delta's argument fragment into st. It
-// reports whether the delta changed.
+// holdArguments moves a tool-call delta's argument fragment into st: a
+// function call's arguments (JSON text) or a custom tool call's input
+// (plain text). It reports whether the delta changed.
 func (cs *chatStream) holdArguments(st *chatChoiceState, call map[string]any) bool {
+	field, custom := "arguments", false
 	fn, _ := call["function"].(map[string]any)
 	frag, ok := fn["arguments"].(string)
 	if !ok {
-		return false
+		fn, _ = call["custom"].(map[string]any)
+		if frag, ok = fn["input"].(string); !ok {
+			return false
+		}
+		field, custom = "input", true
+	}
+	restore := func(s string) string {
+		if custom {
+			return cs.s.engine.Detokenize(s)
+		}
+		return jsonwalk.DetokenizeJSONText(s, cs.s.engine.Detokenize)
 	}
 	if _, ok := call["index"]; !ok {
 		// Without an index there is no telling which call a later fragment
 		// belongs to, so nothing is held. Servers that leave the index out
 		// send each call whole in one delta, which is restored in place; a
 		// partial fragment is restored as plain text, as best it can be.
-		restored := jsonwalk.DetokenizeJSONText(frag, cs.s.engine.Detokenize)
+		restored := restore(frag)
 		if restored == frag {
 			return false
 		}
-		fn["arguments"] = restored
+		fn[field] = restored
 		return true
 	}
 	ti := jsonIndex(call["index"])
 	ts := st.tools[ti]
 	if ts == nil {
-		ts = &chatToolState{}
+		ts = &chatToolState{custom: custom}
 		st.tools[ti] = ts
 	}
 	if ts.overflowed {
@@ -300,11 +313,11 @@ func (cs *chatStream) holdArguments(st *chatChoiceState, call map[string]any) bo
 		cs.s.logger.Error("tool call arguments exceeded the proxy's size limit mid-stream; forwarding them without detokenizing",
 			"max", cs.s.maxBodyBytes, "index", ti, "path", cs.path)
 		ts.overflowed = true
-		fn["arguments"] = ts.args.String()
+		fn[field] = ts.args.String()
 		ts.args.Reset()
 		return true
 	}
-	delete(fn, "arguments")
+	delete(fn, field)
 	return true
 }
 
@@ -316,6 +329,10 @@ func (cs *chatStream) releaseArguments(st *chatChoiceState) []any {
 		ts := st.tools[ti]
 		delete(st.tools, ti)
 		if ts.overflowed || ts.args.Len() == 0 {
+			continue
+		}
+		if ts.custom {
+			out = append(out, map[string]any{"index": ti, "custom": map[string]any{"input": cs.s.engine.Detokenize(ts.args.String())}})
 			continue
 		}
 		args := jsonwalk.DetokenizeJSONText(ts.args.String(), cs.s.engine.Detokenize)
