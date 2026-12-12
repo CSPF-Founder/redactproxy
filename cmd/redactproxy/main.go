@@ -504,7 +504,16 @@ func runProxy(args []string) error {
 		}
 		fmt.Fprintln(os.Stderr, "This folder's OpenCode is configured to use it (opencode.json), so just run `opencode` here.")
 	}
-	if !claudeConfigured && !openCodeConfigured {
+	// A folder the wizard set up for an agent it does not configure
+	// (OpenCode on a non-z.ai provider, or another agent) has only the
+	// AGENTS.md note: no Claude Code instructions or warning there.
+	otherAgentFolder := !claudeConfigured && !openCodeConfigured &&
+		projectHasMemoryNoteIn("AGENTS.md") && !projectHasClaudeMemoryNote()
+	switch {
+	case otherAgentFolder:
+		fmt.Fprintf(os.Stderr, "redactproxy is running. Point your agent's base URL at http://%s (with the\n", ln.Addr().String())
+		fmt.Fprintln(os.Stderr, "API path the wizard printed), then start it here.")
+	case !claudeConfigured && !openCodeConfigured:
 		fmt.Fprintf(os.Stderr, "redactproxy is running. In another shell, run:\n\n  export ANTHROPIC_BASE_URL=http://%s%s\n  claude\n\n", ln.Addr().String(), claudeBasePathFor(upstreamURL.String()))
 		fmt.Fprintln(os.Stderr, "(or run `redactproxy wizard` to set this up automatically next time)")
 	}
@@ -512,7 +521,7 @@ func runProxy(args []string) error {
 		fmt.Fprintln(os.Stderr, "Tip: the model sees placeholder values (tokens) instead of real ones. Run")
 		fmt.Fprintln(os.Stderr, "`redactproxy memory` for a suggested CLAUDE.md note explaining what they mean.")
 	}
-	if missing := missingSecuritySettings(); len(missing) > 0 && (claudeConfigured || !openCodeConfigured) {
+	if missing := missingSecuritySettings(); len(missing) > 0 && (claudeConfigured || (!openCodeConfigured && !otherAgentFolder)) {
 		fmt.Fprintln(os.Stderr, "WARNING: this folder's Claude Code isn't fully hardened against channels that")
 		fmt.Fprintln(os.Stderr, "bypass this proxy entirely. The Artifact tool, for example, publishes straight")
 		fmt.Fprintln(os.Stderr, "to claude.ai, completely unredacted. Run `redactproxy wizard` here to fix that")
