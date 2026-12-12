@@ -593,8 +593,8 @@ func DomainRegistrablePart(value string) (registrable string, isBare bool, ok bo
 // blanket exclusion each one asks for one extra piece of positional
 // evidence before being treated as a filename; see
 // looksLikeBareFilename. A real domain still tokenizes correctly given
-// any of the usual context (subdomain, "www.", a URL scheme, or a
-// trailing "/", ":", "?").
+// any of the usual context (subdomain, "www.", a URL scheme, a trailing
+// "/", a port, or a "?" not followed by a query parameter).
 //
 //   - md, sh: Moldova/Saint Helena ccTLDs vs. Markdown files and shell
 //     scripts ("CLAUDE.md", "catalina.sh"), which collide constantly with a
@@ -650,13 +650,40 @@ func looksLikeBareFilename(text string, start, end int, parts domainParts) bool 
 		strings.HasSuffix(before, "ftp://") || strings.HasSuffix(before, "www.") {
 		return false
 	}
+	// Right after a single "/" it is a path segment ("/app/Login.do?x="),
+	// not a host, whatever follows it.
+	if isPathSegmentPosition(text, start) {
+		return true
+	}
 	if end < len(text) {
 		switch text[end] {
-		case '/', ':', '?':
+		case '/':
 			return false
+		case ':':
+			return looksLikeFileColon(text[end+1:])
+		case '?':
+			return queryParamRe.MatchString(text[end+1:])
 		}
 	}
 	return true
+}
+
+// queryParamRe matches the start of a query string, "name=". A host is
+// not written "acme.do?q=1" without a scheme or a "/" first; a Struts
+// action is ("UsernameCheck.do?username=").
+var queryParamRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.\-\[\]]*=`)
+
+// grepLineRe matches the "12:" that grep -n prints after a file name.
+var grepLineRe = regexp.MustCompile(`^\d+:`)
+
+// looksLikeFileColon reports whether what follows "name.ext:" reads as
+// a file name, not a port: grep -n output ("notes.md:12:") or a label
+// ("For Login.do: GET"). A port is digits not followed by another ":".
+func looksLikeFileColon(after string) bool {
+	if after == "" || after[0] == ' ' || after[0] == '\t' || after[0] == '\n' || after[0] == '\r' {
+		return true
+	}
+	return grepLineRe.MatchString(after)
 }
 
 // looksLikeMethodCall reports whether the domain candidate spanning
