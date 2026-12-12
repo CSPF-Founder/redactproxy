@@ -267,9 +267,13 @@ func runWizard(args []string) error {
 		}
 	}
 	if client.openCode() && wroteOpenCode {
-		fmt.Println("For OpenCode, save your z.ai key once if you haven't (it stays in OpenCode's own store):")
-		fmt.Println("  opencode auth login")
-		fmt.Printf("and pick %q. Then run `opencode` in this folder.\n", plan.openCodeLoginChoice())
+		if plan.globalKey {
+			fmt.Println("For OpenCode, save your z.ai key once if you haven't (it stays in OpenCode's own store):")
+			fmt.Println("  opencode auth login")
+			fmt.Printf("and %s. Then run `opencode` in this folder.\n", plan.openCodeLoginStep())
+		} else {
+			fmt.Println("Then run `opencode` in this folder; it'll pick up the proxy automatically.")
+		}
 	}
 	if (client.openCode() || client == clientOther) && !wroteAgents {
 		fmt.Println("(run `redactproxy memory --write ./AGENTS.md` any time to add the placeholder-value explanation)")
@@ -575,20 +579,39 @@ func offerZAISettings(r *bufio.Reader, client clientChoice) (upstream string, en
 	fmt.Printf("NOTE: these model names were current on %s and z.ai changes them over time.\n", zaiModelsCheckedOn)
 	fmt.Printf("Check %s and, if they differ, edit the model\n", zaiModelsDocsURL)
 	fmt.Println("values in this folder's agent settings after the wizard finishes.")
-	if client != clientClaudeCode {
+	switch {
+	case client.openCode() && offerOpenCodeAPI(r):
+		plan = &zaiPlan{messages: true}
+	case client != clientClaudeCode:
 		p := offerZAIPlan(r)
 		plan = &p
 	}
-	if !client.claudeCode() {
-		// OpenCode and other agents keep the key in their own settings.
+	if client == clientOther {
+		// Another agent keeps the key in its own settings.
 		return zaiUpstreamURL, nil, nil, plan
 	}
-	fmt.Println("Enter your z.ai API key for Claude Code (blank to keep this folder's existing one, if any):")
+	if client.openCode() {
+		plan.globalKey = offerOpenCodeKeyPlace(r)
+	}
+	if !client.claudeCode() && plan.globalKey {
+		return zaiUpstreamURL, nil, nil, plan
+	}
+	forWhom := clientNames(client)
+	if client == clientBoth && plan.globalKey {
+		forWhom = "Claude Code"
+	}
+	fmt.Printf("Enter your z.ai API key for %s (blank to keep this folder's existing one, if any):\n", forWhom)
 	fmt.Print("> ")
 	token, _ := r.ReadString('\n')
 	token = strings.TrimSpace(token)
 	if token != "" {
 		reportZAIKeyCheck(token, plan)
+	}
+	if plan != nil && !plan.globalKey {
+		plan.key = token
+	}
+	if !client.claudeCode() {
+		return zaiUpstreamURL, nil, nil, plan
 	}
 
 	env := map[string]string{

@@ -59,10 +59,10 @@ func TestOfferZAISettings_PerClient(t *testing.T) {
 			t.Fatalf("expected one Anthropic-endpoint check, got %v", *calls)
 		}
 	})
-	t.Run("OpenCode: plan asked, no key asked, no Claude env", func(t *testing.T) {
+	t.Run("OpenCode: API then plan asked, no key asked, no Claude env", func(t *testing.T) {
 		calls := stubKeyCheck(t)
-		up, env, remove, plan := offerZAISettings(reader("2\n"), clientOpenCode)
-		if up != zaiUpstreamURL || env != nil || remove != nil || plan == nil || plan.coding {
+		up, env, remove, plan := offerZAISettings(reader("\n2\n"), clientOpenCode)
+		if up != zaiUpstreamURL || env != nil || remove != nil || plan == nil || plan.coding || plan.messages {
 			t.Fatalf("got upstream %q env %v remove %v plan %+v", up, env, remove, plan)
 		}
 		if len(*calls) != 0 {
@@ -71,12 +71,53 @@ func TestOfferZAISettings_PerClient(t *testing.T) {
 	})
 	t.Run("Both: plan then key, checked on the plan's endpoint", func(t *testing.T) {
 		calls := stubKeyCheck(t)
-		_, env, _, plan := offerZAISettings(reader("\nkey-2\n"), clientBoth)
-		if plan == nil || !plan.coding || env["ANTHROPIC_AUTH_TOKEN"] != "key-2" {
+		_, env, _, plan := offerZAISettings(reader("\n\n\nkey-2\n"), clientBoth)
+		if plan == nil || !plan.coding || plan.messages || plan.key != "key-2" || env["ANTHROPIC_AUTH_TOKEN"] != "key-2" {
 			t.Fatalf("got plan %+v env %v", plan, env)
 		}
 		if len(*calls) != 1 || (*calls)[0] == nil || !(*calls)[0].coding {
 			t.Fatalf("expected one Coding Plan endpoint check, got %v", *calls)
+		}
+	})
+	t.Run("Both with the Messages API: no key-kind question, Anthropic check", func(t *testing.T) {
+		calls := stubKeyCheck(t)
+		_, env, _, plan := offerZAISettings(reader("2\n\nkey-3\n"), clientBoth)
+		if plan == nil || !plan.messages || plan.key != "key-3" || env["ANTHROPIC_AUTH_TOKEN"] != "key-3" {
+			t.Fatalf("got plan %+v env %v", plan, env)
+		}
+		if len(*calls) != 1 || (*calls)[0] == nil || !(*calls)[0].messages {
+			t.Fatalf("expected one check with the Messages plan, got %v", *calls)
+		}
+	})
+	t.Run("OpenCode only: key asked and kept for opencode.json", func(t *testing.T) {
+		calls := stubKeyCheck(t)
+		_, env, _, plan := offerZAISettings(reader("\n\n\nkey-4\n"), clientOpenCode)
+		if plan == nil || plan.key != "key-4" || env != nil {
+			t.Fatalf("got plan %+v env %v", plan, env)
+		}
+		if len(*calls) != 1 {
+			t.Fatalf("expected the key to be checked once, got %v", *calls)
+		}
+	})
+	t.Run("OpenCode with its own key store: no key asked", func(t *testing.T) {
+		calls := stubKeyCheck(t)
+		_, env, _, plan := offerZAISettings(reader("\n\n2\n"), clientOpenCode)
+		if plan == nil || !plan.globalKey || plan.key != "" || env != nil || len(*calls) != 0 {
+			t.Fatalf("got plan %+v env %v calls %v", plan, env, *calls)
+		}
+	})
+	t.Run("Both with OpenCode's own key store: key only for Claude Code", func(t *testing.T) {
+		stubKeyCheck(t)
+		_, env, _, plan := offerZAISettings(reader("\n\n2\nkey-5\n"), clientBoth)
+		if plan == nil || !plan.globalKey || plan.key != "" || env["ANTHROPIC_AUTH_TOKEN"] != "key-5" {
+			t.Fatalf("got plan %+v env %v", plan, env)
+		}
+	})
+	t.Run("Other: key kind asked, no API question", func(t *testing.T) {
+		stubKeyCheck(t)
+		_, _, _, plan := offerZAISettings(reader("2\n"), clientOther)
+		if plan == nil || plan.coding || plan.messages {
+			t.Fatalf("got plan %+v", plan)
 		}
 	})
 }
@@ -110,6 +151,9 @@ func TestCheckZAIKey(t *testing.T) {
 	}
 	if err := checkZAIKey("k", nil); err != nil || gotPath != "/api/anthropic/v1/messages" {
 		t.Fatalf("anthropic: err %v path %q", err, gotPath)
+	}
+	if err := checkZAIKey("k", &zaiPlan{messages: true}); err != nil || gotPath != "/api/anthropic/v1/messages" {
+		t.Fatalf("messages: err %v path %q", err, gotPath)
 	}
 	status, body = http.StatusTooManyRequests, `{"error":{"code":"1113","message":"Insufficient balance"}}`
 	err := checkZAIKey("k", &zaiPlan{coding: true})
@@ -154,6 +198,73 @@ func TestOfferOpenCodeSettings_NewFile(t *testing.T) {
 	}
 	if ep, _ := cfg["enabled_providers"].([]any); len(ep) != 1 || ep[0] != "zai-coding-plan" {
 		t.Errorf("enabled_providers = %v", cfg["enabled_providers"])
+	}
+}
+
+func TestOfferOpenCodeSettings_MessagesAPI(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "opencode.json")
+	// Switching from Chat Completions: the catalog provider must go.
+	existing := `{"theme":"dark","provider":{"zai-coding-plan":{"options":{"baseURL":"http://127.0.0.1:8787/api/coding/paas/v4"}}}}`
+	if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !offerOpenCodeSettings(reader("y\n"), dir, "127.0.0.1:8787", zaiPlan{messages: true, key: "k-1"}) {
+		t.Fatal("expected the file to be written")
+	}
+	cfg := readJSON(t, path)
+	providers := cfg["provider"].(map[string]any)
+	if _, ok := providers["zai-coding-plan"]; ok || len(providers) != 1 {
+		t.Fatalf("expected only the Messages provider, got %v", providers)
+	}
+	entry := providers["zai-anthropic"].(map[string]any)
+	opts := entry["options"].(map[string]any)
+	if entry["npm"] != "@ai-sdk/anthropic" || opts["baseURL"] != "http://127.0.0.1:8787/api/anthropic/v1" || opts["apiKey"] != "k-1" {
+		t.Errorf("entry = %v", entry)
+	}
+	models := entry["models"].(map[string]any)
+	if _, ok := models["glm-5.4"]; !ok {
+		t.Errorf("models = %v", models)
+	}
+	if _, ok := models["glm-5.3-flash"]; !ok {
+		t.Errorf("models = %v", models)
+	}
+	if cfg["model"] != "zai-anthropic/glm-5.4" || cfg["small_model"] != "zai-anthropic/glm-5.3-flash" || cfg["theme"] != "dark" {
+		t.Errorf("cfg = %v", cfg)
+	}
+	if ep, _ := cfg["enabled_providers"].([]any); len(ep) != 1 || ep[0] != "zai-anthropic" {
+		t.Errorf("enabled_providers = %v", cfg["enabled_providers"])
+	}
+}
+
+// The typed key is written into the provider's options and the file is
+// private; a blank answer on a later run keeps it.
+func TestOfferOpenCodeSettings_Key(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "opencode.json")
+	if !offerOpenCodeSettings(reader("\n"), dir, "127.0.0.1:8787", zaiPlan{coding: true, key: "k-2"}) {
+		t.Fatal("expected the file to be written")
+	}
+	key := func() any {
+		return readJSON(t, path)["provider"].(map[string]any)["zai-coding-plan"].(map[string]any)["options"].(map[string]any)["apiKey"]
+	}
+	if key() != "k-2" {
+		t.Fatalf("apiKey = %v", key())
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %v, %v", fi.Mode(), err)
+	}
+	if !offerOpenCodeSettings(reader("y\n"), dir, "127.0.0.1:8787", zaiPlan{coding: true}) {
+		t.Fatal("expected the rerun to be written")
+	}
+	if key() != "k-2" {
+		t.Fatalf("a blank key must keep the saved one, got %v", key())
+	}
+	if !offerOpenCodeSettings(reader("y\n"), dir, "127.0.0.1:8787", zaiPlan{coding: true, globalKey: true}) {
+		t.Fatal("expected the switch to be written")
+	}
+	if key() != nil {
+		t.Fatalf("with OpenCode's own key store the saved key must go, got %v", key())
 	}
 }
 
