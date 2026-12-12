@@ -363,7 +363,9 @@ var providerEnvKeys = append(append([]string{
 // zaiUpstreamURL and the values below are z.ai's own published
 // Anthropic-Messages-API-compatible configuration
 // (docs.z.ai/devpack/tool/claude#manual-configuration, checked
-// 2026-08-14): Bearer auth (ANTHROPIC_AUTH_TOKEN, not ANTHROPIC_API_KEY),
+// 2026-12-12). The "[1m]" suffix on the model names is Claude Code's own
+// marker for a 1M-token context window: Claude Code strips it, and z.ai
+// receives the bare model id (checked 2026-12-12). Bearer auth (ANTHROPIC_AUTH_TOKEN, not ANTHROPIC_API_KEY),
 // a DIFFERENT model for the opus/sonnet tier than for haiku/background
 // work (not the same value everywhere), and two performance-tuning vars
 // a longer request timeout (API_TIMEOUT_MS, milliseconds) and a wider
@@ -375,8 +377,8 @@ var providerEnvKeys = append(append([]string{
 // that's not true.
 const (
 	zaiUpstreamURL       = "https://api.z.ai/api/anthropic"
-	zaiPrimaryModel      = "glm-5.2"
-	zaiBackgroundModel   = "glm-4.7"
+	zaiPrimaryModel      = "glm-5.4[1m]"
+	zaiBackgroundModel   = "glm-5.3-flash[1m]"
 	zaiAPITimeoutMS      = "3000000"
 	zaiAutoCompactWindow = "1000000"
 )
