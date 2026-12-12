@@ -497,6 +497,29 @@ func TestProxy_BlockAttachments(t *testing.T) {
 	}
 }
 
+func TestWalkedAPI(t *testing.T) {
+	type route struct{ chat, known bool }
+	for path, want := range map[string]route{
+		"/v1/chat/completions":                    {true, true},
+		"/api/coding/paas/v4/chat/completions":    {true, true},
+		"/v1/messages":                            {false, true},
+		"/v1/messages/":                           {false, true},
+		"/api/anthropic/v1/messages":              {false, true},
+		"/v1/messages/count_tokens":               {false, true},
+		"/v1/messages/batches":                    {false, true},
+		"/v1/messages/batches/msgbatch_1/results": {false, false},
+		"/v1/threads/t_1/messages":                {false, false},
+		"/v1/complete":                            {false, false},
+		"/v1/Chat/Completions":                    {false, false},
+		"/v1/models":                              {false, false},
+		"/api/hello":                              {false, false},
+	} {
+		if chat, known := walkedAPI(path); (route{chat, known}) != want {
+			t.Errorf("walkedAPI(%q) = %v, %v; want %v", path, chat, known, want)
+		}
+	}
+}
+
 func TestUnwalkedOpenAIAPI(t *testing.T) {
 	for path, want := range map[string]string{
 		"/v1/responses":                 "Responses",
@@ -531,7 +554,13 @@ func TestProxy_UnwalkedOpenAIPathsBlocked(t *testing.T) {
 	defer upstream.Close()
 	proxy := newTestServer(t, upstream)
 
-	for _, path := range []string{"/v1/responses", "/v1/completions", "/v1/embeddings"} {
+	// The OpenAI APIs named in the refusal, and any other path with a
+	// body: endpoints whose fields no walker knows (moderations, images,
+	// threads, Anthropic's legacy /v1/complete), and chat paths spelled
+	// differently from the provider's own routing.
+	for _, path := range []string{"/v1/responses", "/v1/completions", "/v1/embeddings",
+		"/v1/moderations", "/v1/images/generations", "/v1/threads/t_1/messages", "/v1/complete",
+		"/v1/Chat/Completions", "/v2/chat", "/messages", "/v1/files"} {
 		resp, err := http.Post(proxy.URL+path, "application/json", strings.NewReader(`{"input":"scan 10.1.2.3 at jane@acmecorp-fixture.com"}`))
 		if err != nil {
 			t.Fatal(err)

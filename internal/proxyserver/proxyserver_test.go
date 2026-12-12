@@ -484,14 +484,17 @@ func TestProxy_RequestScannedWhateverTheContentType(t *testing.T) {
 		}
 	})
 
-	t.Run("non-JSON body still passes through", func(t *testing.T) {
-		resp, err := http.Post(ts.URL+"/v1/files", "multipart/form-data; boundary=x", strings.NewReader("--x\r\ncontent\r\n--x--"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK || string(captured) != "--x\r\ncontent\r\n--x--" {
-			t.Fatalf("status %d, upstream got %q", resp.StatusCode, captured)
+	t.Run("non-JSON body is refused", func(t *testing.T) {
+		for path, want := range map[string]int{"/v1/messages": http.StatusUnsupportedMediaType, "/v1/files": http.StatusBadRequest} {
+			before := hits
+			resp, err := http.Post(ts.URL+path, "multipart/form-data; boundary=x", strings.NewReader("--x\r\nbob@acmecorp.com\r\n--x--"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != want || hits != before {
+				t.Fatalf("%s: status %d (want %d), upstream hits %d->%d", path, resp.StatusCode, want, before, hits)
+			}
 		}
 	})
 }
@@ -524,7 +527,7 @@ func TestProxy_RequestBodyBoundary_ExactlyAtLimitAccepted_OneByteOverRejected(t 
 	defer ts.Close()
 
 	post := func(n int) int {
-		resp, err := http.Post(ts.URL+"/v1/messages", "text/plain", strings.NewReader(strings.Repeat("a", n)))
+		resp, err := http.Post(ts.URL+"/v1/messages", "text/plain", strings.NewReader(`{"model":"`+strings.Repeat("a", n-12)+`"}`))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -565,7 +568,7 @@ func TestProxy_ResponseBodyBoundary_ExactlyAtLimitAccepted_OneByteOverRejected(t
 	defer ts.Close()
 
 	post := func() int {
-		resp, err := http.Post(ts.URL+"/v1/messages", "text/plain", strings.NewReader("x"))
+		resp, err := http.Post(ts.URL+"/v1/messages", "application/json", strings.NewReader("{}"))
 		if err != nil {
 			t.Fatal(err)
 		}

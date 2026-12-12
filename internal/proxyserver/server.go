@@ -204,20 +204,32 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	outBody := reqBody
-	// Scanned on what the body looks like, not only on what the header
-	// claims: a JSON body sent as "text/plain" or with no Content-Type at
-	// all can still be parsed as JSON upstream, so trusting the header
-	// alone forwarded it with every real value intact.
-	if len(reqBody) > 0 && (looksLikeJSON(r.Header.Get("Content-Type")) || startsLikeJSON(reqBody)) {
-		if api := unwalkedOpenAIAPI(r.URL.Path); api != "" {
-			// The Messages walker would find nothing it knows in these
-			// bodies and forward them unchanged, so they are refused.
-			s.logger.Warn("request blocked: no redaction support for this OpenAI API", "api", api, "path", r.URL.Path)
-			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: the OpenAI "+api+" API is not supported, so its requests cannot be redacted. Use Chat Completions (/chat/completions) instead")
+	// Every request that carries a body goes through a walker, or is
+	// refused: only paths whose body format the proxy knows are sent on.
+	// A body-less request (Claude Code's GET /api/hello connection check,
+	// a GET for batch results) has nothing to redact and goes through.
+	if len(reqBody) > 0 {
+		chat, known := walkedAPI(r.URL.Path)
+		if !known {
+			msg := "blocked by the local proxy: " + r.URL.Path + " is not an API it can redact (it handles Anthropic Messages and OpenAI Chat Completions), so the request was not sent"
+			if api := unwalkedOpenAIAPI(r.URL.Path); api != "" {
+				msg = "blocked by the local proxy: the OpenAI " + api + " API is not supported, so its requests cannot be redacted. Use Chat Completions (/chat/completions) instead"
+			}
+			s.logger.Warn("request blocked: no redaction support for this path", "method", r.Method, "path", r.URL.Path)
+			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", msg)
+			return
+		}
+		// Judged on what the body looks like as well as on the header: a
+		// JSON body sent as "text/plain" or with no Content-Type can still
+		// be parsed as JSON upstream. Anything else (a multipart upload,
+		// form data, plain text) cannot be walked, so it is refused.
+		if !looksLikeJSON(r.Header.Get("Content-Type")) && !startsLikeJSON(reqBody) {
+			s.logger.Warn("request blocked: body is not JSON", "content_type", r.Header.Get("Content-Type"), "path", r.URL.Path)
+			writeAPIError(w, http.StatusUnsupportedMediaType, "invalid_request_error", "blocked by the local proxy: the request body is not JSON, so it cannot be redacted")
 			return
 		}
 		tokenize := jsonwalk.TokenizeWith
-		if isChatCompletions(r.URL.Path) {
+		if chat {
 			tokenize = jsonwalk.TokenizeChatWith
 		}
 		tokenized, err := tokenize(reqBody, s.engine.Tokenize, jsonwalk.Options{
@@ -465,13 +477,33 @@ func isChatCompletions(path string) bool {
 	return strings.HasSuffix(strings.TrimSuffix(path, "/"), "/chat/completions")
 }
 
+// walkedAPI reports whether a request body sent to path has a walker,
+// and which: the Chat Completions one, or the Messages one for Anthropic's
+// /v1/messages, /v1/messages/count_tokens and /v1/messages/batches under
+// any prefix (z.ai mounts them under /api/anthropic). The match is exact
+// and case-sensitive, as the providers' own routing is; every other path
+// with a body is refused, so a new or unexpected API cannot slip through
+// a walker that does not know its fields.
+func walkedAPI(path string) (chat, known bool) {
+	if isChatCompletions(path) {
+		return true, true
+	}
+	p := strings.TrimSuffix(path, "/")
+	for _, end := range []string{"/v1/messages", "/v1/messages/count_tokens", "/v1/messages/batches"} {
+		if strings.HasSuffix(p, end) {
+			return false, true
+		}
+	}
+	return false, false
+}
+
 // unwalkedOpenAIAPI names the OpenAI API path is for, if it is one whose
 // request bodies carry conversation text but have no walker here: the
 // Responses API ("/responses" and everything under it), legacy text
 // completions ("/completions", not "/chat/completions"), and embeddings.
 // Sent through the Messages walker, such a body would find nothing it
-// recognizes and go upstream unchanged. Every other path, including any
-// path this does not name, keeps its current handling.
+// recognizes and go upstream unchanged. Used for a more helpful refusal
+// message; walkedAPI decides what is refused.
 func unwalkedOpenAIAPI(path string) string {
 	segs := strings.Split(strings.Trim(path, "/"), "/")
 	for i, seg := range segs {
