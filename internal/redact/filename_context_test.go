@@ -67,3 +67,42 @@ func TestFilenameCollisionTLDs_PathSegmentAfterDomainUse(t *testing.T) {
 		t.Errorf("changed %q to %q", in, out)
 	}
 }
+
+// Found in review: after "//" a name is a host, whatever the scheme, or
+// with none (a protocol-relative URL), and was left as a filename.
+func TestFilenameCollisionTLDs_AfterDoubleSlash(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	for _, in := range []string{"see //clientbank.md/login", "ssh://clientbank.sh/ now", "ldap://clientbank.in/ ok", "wss://clientbank.ai:8443/"} {
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "clientbank") {
+			t.Errorf("%q: host left in clear: %q", in, out)
+		}
+	}
+	for _, in := range []string{"see AGENTS.md: rules", "GET /app/Login.do?x=1"} {
+		if out, _ := e.Tokenize(in); out != in {
+			t.Errorf("changed %q to %q", in, out)
+		}
+	}
+}
+
+// A password or email that ends like a filename is still redacted: the
+// domain detector's filename rule must not hide another detection.
+func TestFilenameCollisionTLDs_OtherDetectionsKept(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	for in, secret := range map[string]string{
+		"password=Winter2024.md": "Winter2024.md",
+		"password: Hunt3r#x.py":  "Hunt3r#x.py",
+		"jane@clientbank.md":     "jane",
+	} {
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, secret) {
+			t.Errorf("%q: %q left in clear: %q", in, secret, out)
+		}
+	}
+}
