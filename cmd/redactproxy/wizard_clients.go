@@ -91,11 +91,13 @@ type zaiPlan struct {
 	coding   bool
 	messages bool
 	// key is the z.ai key typed in the wizard, written to opencode.json;
-	// empty keeps the one already there.
+	// empty keeps the one already there, or none, in which case OpenCode
+	// uses the key saved with `opencode auth login`.
 	key string
-	// globalKey: OpenCode has the key in its own credential store, so
-	// none is written to opencode.json.
-	globalKey bool
+	// claudeKey is the z.ai key already in this folder's Claude Code
+	// settings, used for OpenCode when none is typed and opencode.json
+	// has none.
+	claudeKey string
 }
 
 // openCodeLoginStep says what to pick in `opencode auth login` so the key
@@ -108,27 +110,6 @@ func (p zaiPlan) openCodeLoginStep() string {
 		return `pick "Z.AI Coding Plan"`
 	default:
 		return `pick "Z.AI"`
-	}
-}
-
-// offerOpenCodeKeyPlace asks where OpenCode gets the z.ai key: saved in
-// this folder's opencode.json (the default, like Claude Code's key in its
-// settings.local.json), or from OpenCode's own credential store, set up
-// once with `opencode auth login` for every folder.
-func offerOpenCodeKeyPlace(r *bufio.Reader) (global bool) {
-	fmt.Println("Where should OpenCode get your z.ai API key?")
-	fmt.Println("  1) Save it in this folder's opencode.json")
-	fmt.Println("  2) OpenCode's own key store (opencode auth login), set up for all folders")
-	fmt.Print("> ")
-	line, _ := r.ReadString('\n')
-	switch choice := strings.TrimSpace(line); choice {
-	case "", "1":
-		return false
-	case "2":
-		return true
-	default:
-		fmt.Printf("  %q not recognized as 1 or 2; saving it in opencode.json\n", choice)
-		return false
 	}
 }
 
@@ -288,17 +269,17 @@ func zaiBackgroundModelID() string { return strings.TrimSuffix(zaiBackgroundMode
 // uploads a session to opencode.ai) is off. An existing opencode.json is
 // merged, keeping every other setting. A file that is not plain JSON
 // (opencode.jsonc, or comments) is left alone and the values printed.
-func offerOpenCodeSettings(r *bufio.Reader, cwd, listen string, plan zaiPlan) bool {
+func offerOpenCodeSettings(r *bufio.Reader, cwd, listen string, plan zaiPlan) (wrote, keySaved bool) {
 	path := filepath.Join(cwd, "opencode.json")
 	provider := plan.openCodeProvider()
 	baseURL := plan.openCodeBaseURL(listen)
 	if !promptYesNo(r, fmt.Sprintf("Configure OpenCode in this folder to use the proxy (writes %s)?", path), true) {
-		return false
+		return false, false
 	}
 	if _, err := os.Stat(filepath.Join(cwd, "opencode.jsonc")); err == nil {
 		fmt.Println("this folder has an opencode.jsonc, left untouched; add these settings to it by hand:")
 		printOpenCodeValues(plan, provider, baseURL)
-		return false
+		return false, false
 	}
 	cfg := map[string]any{}
 	existed := false
@@ -307,22 +288,32 @@ func offerOpenCodeSettings(r *bufio.Reader, cwd, listen string, plan zaiPlan) bo
 		if err := json.Unmarshal(data, &cfg); err != nil {
 			fmt.Printf("%s isn't plain JSON (%v); left untouched. Add these settings by hand:\n", path, err)
 			printOpenCodeValues(plan, provider, baseURL)
-			return false
+			return false, false
 		}
 	} else if !os.IsNotExist(err) {
 		fmt.Printf("could not read %s: %v\n", path, err)
-		return false
+		return false, false
 	}
 	providers, _ := cfg["provider"].(map[string]any)
 	if providers == nil {
 		providers = map[string]any{}
 	}
 	// The other z.ai provider ids are dropped so a switch leaves no
-	// second z.ai entry pointing at the wrong endpoint.
+	// second z.ai entry pointing at the wrong endpoint. A key saved in
+	// one of them is kept for the new one.
+	carriedKey := ""
 	for _, other := range []string{openCodeZAICodingProvider, openCodeZAIGeneralProvider, openCodeZAIMessagesProvider} {
-		if other != provider {
-			delete(providers, other)
+		if other == provider {
+			continue
 		}
+		if e, ok := providers[other].(map[string]any); ok {
+			if o, ok := e["options"].(map[string]any); ok {
+				if k, ok := o["apiKey"].(string); ok && k != "" {
+					carriedKey = k
+				}
+			}
+		}
+		delete(providers, other)
 	}
 	entry, _ := providers[provider].(map[string]any)
 	if entry == nil {
@@ -354,13 +345,15 @@ func offerOpenCodeSettings(r *bufio.Reader, cwd, listen string, plan zaiPlan) bo
 	// The key goes in the provider's options, as Claude Code's goes in
 	// its settings.local.json; the file is written readable by its owner
 	// only. A blank answer keeps the key already there.
-	// With the key in OpenCode's own store, a key left here from an
-	// earlier run would override it, so it is removed.
-	switch {
-	case plan.globalKey:
-		delete(options, "apiKey")
-	case plan.key != "":
+	if plan.key != "" {
 		options["apiKey"] = plan.key
+	} else if k, _ := options["apiKey"].(string); k == "" {
+		switch {
+		case carriedKey != "":
+			options["apiKey"] = carriedKey
+		case plan.claudeKey != "":
+			options["apiKey"] = plan.claudeKey
+		}
 	}
 	entry["options"] = options
 	providers[provider] = entry
@@ -374,7 +367,7 @@ func offerOpenCodeSettings(r *bufio.Reader, cwd, listen string, plan zaiPlan) bo
 		fmt.Println("enabled_providers and share, and keeps everything else.")
 		if !promptYesNo(r, "Proceed?", true) {
 			fmt.Println("left untouched")
-			return false
+			return false, false
 		}
 	}
 	var buf bytes.Buffer
@@ -383,20 +376,18 @@ func offerOpenCodeSettings(r *bufio.Reader, cwd, listen string, plan zaiPlan) bo
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(cfg); err != nil {
 		fmt.Printf("could not build %s: %v\n", path, err)
-		return false
+		return false, false
 	}
 	if err := writeFileAtomic(path, buf.Bytes(), 0o600); err != nil {
 		fmt.Printf("could not write %s: %v\n", path, err)
-		return false
+		return false, false
 	}
 	fmt.Printf("wrote %s (provider %s through http://%s, sharing off)\n", path, provider, listen)
-	switch _, ok := options["apiKey"]; {
-	case ok:
+	_, keySaved = options["apiKey"]
+	if keySaved {
 		fmt.Printf("%s holds your z.ai key: keep it out of version control.\n", path)
-	case !plan.globalKey:
-		fmt.Printf("no key saved: add your z.ai key as provider.%s.options.apiKey in %s\n", provider, path)
 	}
-	return true
+	return true, keySaved
 }
 
 func (p zaiPlan) openCodeBaseURL(listen string) string {
@@ -476,6 +467,48 @@ func migrateLegacyZAIClaudeBaseURL(cwd, listen string) {
 		return
 	}
 	fmt.Printf("updated env.ANTHROPIC_BASE_URL in %s to http://%s%s, to match the new upstream\n", path, listen, zaiAnthropicPath)
+}
+
+// openCodeZAIThroughProxy reports whether cwd's opencode.json has one of
+// the z.ai providers the wizard writes pointing at the proxy.
+func openCodeZAIThroughProxy(cwd, listen string) bool {
+	data, err := os.ReadFile(filepath.Join(cwd, "opencode.json"))
+	if err != nil {
+		return false
+	}
+	var cfg struct {
+		Provider map[string]struct {
+			Options struct {
+				BaseURL string `json:"baseURL"`
+			} `json:"options"`
+		} `json:"provider"`
+	}
+	if json.Unmarshal(data, &cfg) != nil {
+		return false
+	}
+	for _, id := range []string{openCodeZAICodingProvider, openCodeZAIGeneralProvider, openCodeZAIMessagesProvider} {
+		if p, ok := cfg.Provider[id]; ok && strings.HasPrefix(p.Options.BaseURL, "http://"+listen+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// existingClaudeKey returns the ANTHROPIC_AUTH_TOKEN in cwd's Claude
+// Code settings, or "".
+func existingClaudeKey(cwd string) string {
+	data, err := os.ReadFile(filepath.Join(cwd, ".claude", "settings.local.json"))
+	if err != nil {
+		return ""
+	}
+	var s struct {
+		Env map[string]any `json:"env"`
+	}
+	if json.Unmarshal(data, &s) != nil {
+		return ""
+	}
+	k, _ := s.Env["ANTHROPIC_AUTH_TOKEN"].(string)
+	return k
 }
 
 // printManualClientGuide is shown at the end of the wizard for a client

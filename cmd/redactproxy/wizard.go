@@ -213,7 +213,7 @@ func runWizard(args []string) error {
 		migrateLegacyZAIClaudeBaseURL(cwd, *listen)
 	}
 
-	var wroteMemory, wroteSettings, wroteOpenCode, wroteAgents bool
+	var wroteMemory, wroteSettings, wroteOpenCode, openCodeKeySaved, wroteAgents bool
 	if client.claudeCode() {
 		fmt.Println()
 		wroteMemory = offerClaudeMemory(reader, cwd)
@@ -233,7 +233,12 @@ func runWizard(args []string) error {
 		wroteAgents = offerMemoryNote(reader, cwd, "AGENTS.md")
 		if zai && plan != nil {
 			fmt.Println()
-			wroteOpenCode = offerOpenCodeSettings(reader, cwd, *listen, *plan)
+			if currentUpstream == zaiUpstreamURL || currentUpstream == zaiLegacyUpstreamURL {
+				// Read after Claude Code's settings were written above, so
+				// a key typed this run is the one found.
+				plan.claudeKey = existingClaudeKey(cwd)
+			}
+			wroteOpenCode, openCodeKeySaved = offerOpenCodeSettings(reader, cwd, *listen, *plan)
 		} else {
 			openCodeManual = true
 		}
@@ -241,6 +246,13 @@ func runWizard(args []string) error {
 	if client == clientOther {
 		fmt.Println()
 		wroteAgents = offerMemoryNote(reader, cwd, "AGENTS.md")
+	}
+	if !zai && openCodeZAIThroughProxy(cwd, *listen) {
+		// Set up for z.ai on an earlier run: its provider would now reach
+		// a different API through the proxy.
+		fmt.Println()
+		fmt.Printf("WARNING: %s still sends OpenCode's requests to this proxy in z.ai's format,\n", filepath.Join(cwd, "opencode.json"))
+		fmt.Println("but the proxy now forwards to a different provider. Update or remove it there.")
 	}
 
 	fmt.Println()
@@ -267,7 +279,7 @@ func runWizard(args []string) error {
 		}
 	}
 	if client.openCode() && wroteOpenCode {
-		if plan.globalKey {
+		if !openCodeKeySaved {
 			fmt.Println("For OpenCode, save your z.ai key once if you haven't (it stays in OpenCode's own store):")
 			fmt.Println("  opencode auth login")
 			fmt.Printf("and %s. Then run `opencode` in this folder.\n", plan.openCodeLoginStep())
@@ -590,24 +602,19 @@ func offerZAISettings(r *bufio.Reader, client clientChoice) (upstream string, en
 		// Another agent keeps the key in its own settings.
 		return zaiUpstreamURL, nil, nil, plan
 	}
-	if client.openCode() {
-		plan.globalKey = offerOpenCodeKeyPlace(r)
+	if client == clientOpenCode {
+		fmt.Println("Enter your z.ai API key, to save in this folder's opencode.json (blank to keep the")
+		fmt.Println("one already there, or if OpenCode has it from `opencode auth login`):")
+	} else {
+		fmt.Printf("Enter your z.ai API key for %s (blank to keep this folder's existing one, if any):\n", clientNames(client))
 	}
-	if !client.claudeCode() && plan.globalKey {
-		return zaiUpstreamURL, nil, nil, plan
-	}
-	forWhom := clientNames(client)
-	if client == clientBoth && plan.globalKey {
-		forWhom = "Claude Code"
-	}
-	fmt.Printf("Enter your z.ai API key for %s (blank to keep this folder's existing one, if any):\n", forWhom)
 	fmt.Print("> ")
 	token, _ := r.ReadString('\n')
 	token = strings.TrimSpace(token)
 	if token != "" {
 		reportZAIKeyCheck(token, plan)
 	}
-	if plan != nil && !plan.globalKey {
+	if plan != nil {
 		plan.key = token
 	}
 	if !client.claudeCode() {
