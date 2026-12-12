@@ -142,12 +142,12 @@ the same source. This page is that list, grouped.
 These four are exceptions, not detectors. They stop values from being
 redacted, so **disabling one means more gets redacted, not less.**
 
-They exist because it is genuinely useful for Claude to recognize
+They exist because it is genuinely useful for the model to recognize
 infrastructure that carries no client identity: that a domain is GitHub
 and it can therefore use the `gh` CLI, that a hostname is Google Tag
 Manager rather than client infrastructure, that a callback domain is
 Burp Collaborator and therefore your own tooling, likely an SSRF or RCE
-test. Tokenize those and Claude loses context it would otherwise have
+test. Tokenize those and the model loses context it would otherwise have
 for free.
 
 Most engagements should leave all four enabled. The one worth

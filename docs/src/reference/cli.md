@@ -4,8 +4,9 @@
 redactproxy [flags]             start the proxy
 redactproxy wizard [flags]      interactive engagement setup, start here
 redactproxy rules <subcommand>  show | validate | enable | disable | block | allow | remove
+                                attachments | images | video | audio
 redactproxy tokens <subcommand> show | remove, against already-minted tokens
-redactproxy memory [--write P]  print (or append) the CLAUDE.md placeholder note
+redactproxy memory [--write P]  print (or append) the placeholder note for CLAUDE.md or AGENTS.md
 redactproxy version             print the build this binary was made from
 ```
 
@@ -53,7 +54,7 @@ shorthand (it genuinely binds every interface), is **refused** unless
 where asked, and warns at startup and again in its "running" banner: it
 has no authentication, so anyone who can reach the port can read the
 engagement's real values back out of it. See
-[Running Claude Code on another machine](../engagements.md#running-claude-code-on-another-machine).
+[Running the agent on another machine](../engagements.md#running-the-agent-on-another-machine).
 
 Every request's `Host` header must be `localhost`, an IP address, or a
 name listed in `--allow-host`; anything else gets a `403`. So does a
@@ -65,6 +66,15 @@ flag, for example `--allow-host buildbox.lan`.
 
 `--upstream` must be absolute and use `http` or `https`. An explicit
 value wins over the engagement's persisted one for that run only.
+
+At startup the proxy checks the folder's agent settings and prints what
+it finds: whether Claude Code (`.claude/settings.local.json`) or OpenCode
+(`opencode.json`, `opencode.jsonc`) is set up for it, any Claude Code
+hardening that is missing, anything in OpenCode's config that lets
+requests go around the proxy, OpenCode's web search being on, OpenCode
+on the Messages API, and a folder name that matches a block rule. See
+[Configuring Claude Code](../claude-code.md#the-startup-warning) and
+[Configuring OpenCode](../opencode.md#the-startup-check).
 
 `--disable` merges with `rules.json`'s own disabled list rather than
 replacing it, and stays in effect across rule reloads for the life of
@@ -82,12 +92,25 @@ While it runs, the terminal is also a console: see
 redactproxy wizard [--engagement NAME] [--data-dir DIR] [--listen ADDR] [--prompt-reminder]
 ```
 
-Interactive setup. Collects customer names and domains, asks which API
-provider the engagement talks to, offers to append the `CLAUDE.md` note,
-and offers to write `.claude/settings.local.json`.
+Interactive setup. In order, it:
+
+1. collects customer names and domains;
+2. asks whether to block file attachments and images;
+3. asks which agent you will run: Claude Code, OpenCode, both, or
+   another (and for anything but Claude Code alone, whether to block
+   video and audio);
+4. asks which provider the engagement talks to (and, for z.ai, your key,
+   and for OpenCode which API and which kind of key);
+5. offers the placeholder note (`CLAUDE.md` for Claude Code, `AGENTS.md`
+   for the others);
+6. offers to write the agent's settings (`.claude/settings.local.json`,
+   `opencode.json`), or for anything it does not configure, prints the
+   values to enter by hand.
+
+See [Your first engagement](../quickstart.md) for a walk-through.
 
 `--listen` here does not start anything. It is the address written into
-the settings file, so it must match what you actually start the proxy
+the settings files, so it must match what you actually start the proxy
 with.
 
 The wizard also asks whether to add a per-prompt reminder, defaulting
@@ -114,6 +137,10 @@ redactproxy rules disable  [flags] <category>
 redactproxy rules block    [flags] [--regex] [--domain] [--note "..."] <value>
 redactproxy rules allow    [flags] [--regex] [--note "..."] <value>
 redactproxy rules remove   [flags] <value>
+redactproxy rules attachments [flags] allow|block
+redactproxy rules images      [flags] allow|block
+redactproxy rules video       [flags] allow|block
+redactproxy rules audio       [flags] allow|block
 ```
 
 | Flag | Applies to | Meaning |
@@ -128,6 +155,11 @@ same value, so adding a value already in the other list is refused.
 
 `enable`/`disable` take a category (`cloud.aws`) or a bare category
 prefix (`cloud`, which toggles every subcategory under it).
+
+`attachments`, `images`, `video` and `audio` set whether a request
+carrying that kind of media is refused. All four block by default, also
+when never set. See
+[Attachments, images, video and audio](../rules.md#attachments-images-video-and-audio).
 
 Changes reach a running proxy within about two seconds. Full detail in
 [Rules](../rules.md).
@@ -152,16 +184,17 @@ the running proxy's own terminal instead. See
 
 ```bash
 redactproxy memory                       # print the snippet
-redactproxy memory --write ./CLAUDE.md   # append it to a file
+redactproxy memory --write ./CLAUDE.md   # append it for Claude Code
+redactproxy memory --write ./AGENTS.md   # or for OpenCode and most other agents
 ```
 
-Prints the note explaining placeholder shapes to a Claude Code session.
+Prints the note that explains placeholder shapes to the model.
 `--write` appends, creating the file if needed, and is idempotent: a
 file that already has the note is left unchanged.
 
-Put it in the engagement's project-level `./CLAUDE.md`, not the
-user-level `~/.claude/CLAUDE.md`. See
-[Configuring Claude Code](../claude-code.md#the-claudemd-note).
+Put it in the engagement folder's own file, not a user-level one
+(`~/.claude/CLAUDE.md`, `~/.config/opencode/AGENTS.md`). See
+[the CLAUDE.md note](../claude-code.md#the-claudemd-note).
 
 ## `redactproxy version`
 

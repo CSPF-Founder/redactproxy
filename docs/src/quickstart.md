@@ -1,21 +1,22 @@
 # Your first engagement
 
-This walks through setting up one engagement end to end. It assumes
-`redactproxy` is on your `PATH`; see [Install](./install.md) if it
-isn't.
+This walks through setting up one engagement end to end, for Claude
+Code, OpenCode, or both. It assumes `redactproxy` is on your `PATH`; see
+[Install](./install.md) if it isn't.
 
 ## Pick a folder
 
 Work in one folder per client project. Everything below is per-folder:
-the engagement marker, the Claude Code settings, the `CLAUDE.md` note.
+the engagement marker, the agent's settings, the placeholder note.
 
 > [!WARNING]
 > **Don't name the folder after the client.** Claude Code puts a name
 > built from its working directory into a part of every request this
-> proxy deliberately never scans, so a folder called `acme-bank-pentest` sends "acme bank"
-> to the model on every single request, no matter what your rules say.
-> Use an engagement code. This is the one leak redaction cannot close;
-> see [Known gaps](./security/gaps.md).
+> proxy deliberately never scans, so a folder called `acme-bank-pentest`
+> sends "acme bank" to the model on every single request, no matter what
+> your rules say. OpenCode on the Messages API does the same with the
+> full path. Use an engagement code. See
+> [Known gaps](./security/gaps.md#your-folder-name).
 
 ```bash
 mkdir ~/engagements/eng-2026-014
@@ -31,8 +32,6 @@ redactproxy wizard --engagement eng-2026-014
 The wizard is a normal, separate invocation of the binary. It doesn't
 need a running proxy, and you can re-run it at any time, including
 mid-session against an engagement whose proxy is already up.
-
-It asks four things.
 
 ### 1. Customer name variations
 
@@ -66,25 +65,40 @@ structure-preserving domain treatment described in
 [Rules](./rules.md#blocking-a-domain), the same as
 `rules block --domain`.
 
-Right after this prompt the wizard checks the folder you are standing in
-against the rules you just entered. `~/engagements/eng-2026-014` doesn't
-contain any of them, so nothing is printed here and the wizard moves
-straight on to the next question.
-
-If the folder were named after the client, say
-`~/clients/xyzcorp-pentest`, its name would contain a value you just
-asked to have redacted, and the wizard would print this instead:
+### 3. Attachments and images
 
 ```text
-WARNING: this folder's path ("/home/you/clients/xyzcorp-pentest") currently matches your own block-list pattern "(?i)xyzcorp":
-it WILL be sent unredacted on every request from here. Consider a different folder name.
+File attachments (PDFs and other files) and images can't be redacted: the
+proxy can't read inside them, so a client name in a PDF or a screenshot
+reaches the provider. Titles, file names and plain-text documents are
+redacted either way. Blocking one refuses any request that carries it.
+Block file attachments? [Y/n]
+Block images (this also stops screenshots and pasted pictures)? [Y/n]
 ```
 
-That is the folder-naming problem from the top of this page, caught
-after the fact. Renaming the folder is the only fix; no rule can cover
-it. See [Known gaps](./security/gaps.md).
+Both default to block. Keep that unless you need the agent to read
+PDFs or screenshots, and then prefer extracting the text locally. You
+can change either later; see
+[Attachments, images, video and audio](./rules.md#attachments-images-video-and-audio).
 
-### 3. Which API this engagement talks to
+### 4. Which agent
+
+```text
+Which coding agent will you run in this folder?
+  1) Claude Code
+  2) OpenCode
+  3) Both
+  4) Other: the wizard prints the values to set by hand at the end
+```
+
+For OpenCode (or Both, or Other) the wizard also asks whether to block
+video and audio, which only agents on the Chat Completions API can send.
+Both default to block.
+
+For Claude Code it reminds you about the folder name, the same warning
+as at the top of this page.
+
+### 5. Which API this engagement talks to
 
 ```text
 Which API is this engagement talking to?
@@ -95,30 +109,67 @@ Which API is this engagement talking to?
 > 1
 ```
 
-Choose 1 unless you have a reason not to. redactproxy never asks for an
-Anthropic credential: Claude Code's own authentication is forwarded
-through untouched. See [Other API providers](./providers.md) for 2 and
-3.
+For Claude Code, choose 1 unless you have a reason not to. redactproxy
+never asks for an Anthropic credential: Claude Code's own authentication
+is forwarded through untouched.
 
-### 4. Two conveniences for this folder
+For z.ai the wizard asks for your key, and for OpenCode which API to use
+and which kind of key you have. The wizard writes OpenCode's settings
+only for z.ai; for other providers it prints the values to enter by
+hand. See [Providers and API formats](./providers.md) and
+[Configuring OpenCode](./opencode.md).
+
+After this the wizard checks the folder you are standing in against the
+rules you entered. `~/engagements/eng-2026-014` doesn't contain any of
+them, so nothing is printed. If the folder were named after the client,
+say `~/clients/xyzcorp-pentest`, you would see:
 
 ```text
-Add a CLAUDE.md note explaining the redaction placeholders (./CLAUDE.md)? [Y/n] y
+WARNING: this folder's path ("/home/you/clients/xyzcorp-pentest") currently matches your own block-list pattern "(?i)XYZCorp":
+it WILL be sent unredacted on every request from here. Claude Code embeds this path in its own system prompt, which this proxy never scans.
+Consider a different folder name.
+```
+
+Renaming the folder is the only fix. For a folder set up only for
+OpenCode on Chat Completions this is a note rather than a warning, since
+OpenCode's path is scanned there.
+
+### 6. The agent's settings and the placeholder note
+
+For Claude Code:
+
+```text
+Add a note explaining the redaction placeholders to CLAUDE.md (./CLAUDE.md)? [Y/n] y
 appended the redaction-placeholder note to ./CLAUDE.md
 
 Configure Claude Code in this folder to use the proxy automatically (writes ./.claude/settings.local.json)? [Y/n] y
 wrote ./.claude/settings.local.json
 ```
 
-Say yes to both. The first teaches Claude what the placeholder values
-mean so it treats them as values to reuse rather than typos to correct.
-The second points Claude Code at the proxy and closes several channels
-that bypass the proxy entirely. Both are covered in
-[Configuring Claude Code](./claude-code.md).
+For OpenCode:
 
-If `.claude/settings.local.json` already exists, the wizard prints the
-current file, lists exactly what it would change, and asks before
-writing. It merges; it never overwrites.
+```text
+Add a note explaining the redaction placeholders to AGENTS.md (./AGENTS.md)? [Y/n] y
+appended the redaction-placeholder note to ./AGENTS.md
+
+Configure OpenCode in this folder to use the proxy (writes ./opencode.json)? [Y/n] y
+Allow OpenCode's web search? It sends search text, with real client values,
+straight to a search service (Exa, Tavily, ...), not through this proxy [y/N]
+wrote ./opencode.json (provider zai-coding-plan through http://127.0.0.1:8787, sharing off, web search off)
+```
+
+Say yes to the note and the settings. The note teaches the model what
+the placeholder values mean, so it treats them as values to reuse
+rather than typos to correct. The settings point the agent at the proxy
+and close the channels that bypass it. See
+[Configuring Claude Code](./claude-code.md) and
+[Configuring OpenCode](./opencode.md).
+
+If a settings file already exists, the wizard lists exactly what it
+would change and asks before writing. It merges; it never overwrites.
+
+Claude Code also gets an optional per-prompt reminder, off by default;
+see [the prompt reminder hook](./claude-code.md#the-prompt-reminder-hook).
 
 ## Start the proxy
 
@@ -129,13 +180,19 @@ redactproxy
 ```
 
 ```text
-level=INFO msg="rules loaded" disabled_count=0 block_entries=2 allow_entries=0
+level=INFO msg="rules loaded" disabled_count=0 block_entries=1 domain_entries=1 allow_entries=0 block_attachments=true block_images=true block_video=true block_audio=true
 level=INFO msg="redactproxy listening" addr=127.0.0.1:8787 engagement=eng-2026-014 ...
 
 redactproxy is running. This folder's Claude Code is already configured to use it
 (.claude/settings.local.json), so just run `claude` here, no export needed.
 
 Type here any time without stopping the proxy: "show", "remove <value>", "rules ...", "help".
+```
+
+In an OpenCode folder the banner says instead:
+
+```text
+redactproxy is running. This folder's OpenCode is configured to use it (opencode.json), so just run `opencode` here.
 ```
 
 No `--engagement` needed: the wizard left a `.redactproxy-engagement`
@@ -145,21 +202,24 @@ name up from it.
 Leave this terminal open. It is also a live console: see
 [Tokens and the live console](./tokens.md#the-live-console).
 
-## Start Claude Code
+## Start the agent
 
 In a second terminal, in the same folder:
 
 ```bash
-claude
+claude      # or
+opencode
 ```
 
-That's it. Claude Code reads `ANTHROPIC_BASE_URL` from this folder's
-settings file and its traffic now goes through the proxy.
+That's it. The agent reads this folder's settings and its traffic now
+goes through the proxy. With z.ai and OpenCode, save your key first with
+`opencode auth login` if you didn't type it into the wizard.
 
 ## Without the wizard
 
-Skipping the wizard is fine. You lose the `CLAUDE.md` note and the
-settings hardening, and have to point Claude Code at the proxy yourself:
+Skipping the wizard is fine for Claude Code. You lose the `CLAUDE.md`
+note and the settings hardening, and have to point Claude Code at the
+proxy yourself:
 
 ```bash
 redactproxy --engagement eng-2026-014 &
@@ -171,10 +231,13 @@ claude
 terminal when you're done with the engagement, or `unset` it, so an
 unrelated session later doesn't go through the same proxy by accident.
 
+For OpenCode, write `opencode.json` by hand from
+[Configuring OpenCode](./opencode.md).
+
 ## Check it's working
 
-Ask Claude something that mentions a client value and watch what comes
-back. Or, in the proxy's own terminal, type:
+Ask the agent something that mentions a client value and watch what
+comes back. Or, in the proxy's own terminal, type:
 
 ```text
 show

@@ -1,6 +1,7 @@
 # Configuring Claude Code
 
-The proxy only sees what Claude Code sends to `/v1/messages`. Two pieces
+The proxy only sees what Claude Code sends to `/v1/messages`. (For
+OpenCode see [Configuring OpenCode](./opencode.md).) Two pieces
 of Claude Code configuration matter: pointing it at the proxy, and
 closing the channels that never go through the proxy at all. The wizard
 writes both. This page explains what it wrote and why, so you can audit
@@ -16,7 +17,8 @@ export ANTHROPIC_BASE_URL=http://127.0.0.1:8787
 claude
 ```
 
-or, better, put it in the folder's `.claude/settings.local.json`, which
+(with z.ai, add `/api/anthropic`; see
+[Providers and API formats](./providers.md#2-zai)) or, better, put it in the folder's `.claude/settings.local.json`, which
 is what the wizard does:
 
 ```json
@@ -187,6 +189,8 @@ It also covers several failure modes worth knowing about yourself:
   the encoded form passed through unredacted. Decoding it to a file with
   `Bash` and reading the file back gives that content a normal pass
   through redaction.
+
+OpenCode and most other agents get the same note in `AGENTS.md` instead.
 
 Put it in the engagement's project-level `./CLAUDE.md`, not the
 user-level `~/.claude/CLAUDE.md`. The user-level one loads for every

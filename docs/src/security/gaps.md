@@ -12,7 +12,15 @@ instead.
 
 ## Your folder name
 
-**The most important one, and the one redaction cannot fix.**
+**The most important one, and the one redaction cannot fix.** How much
+of it applies depends on the agent:
+
+| Agent | Folder path in an unscanned part of the request? |
+|---|---|
+| Claude Code | Yes: a name built from it, in the `system` field |
+| OpenCode on the Messages API | Yes: the full path, in the `system` field |
+| OpenCode on Chat Completions | No: its system prompt is scanned like any message |
+| Another agent | Depends on the agent; assume yes on the Messages API |
 
 Claude Code sends your working directory with every request, in more
 than one place:
@@ -40,11 +48,16 @@ seen `acme-bank.com` somewhere else, in the same request or earlier, or
 it is on your block list.
 
 There is no fix in the tool for the `system` copy. **Name engagement
-folders after an engagement code, never after the client.**
+folders after an engagement code, never after the client.** That holds
+for OpenCode as well: even on Chat Completions only a client name you
+added as a rule is redacted from the path, and Claude Code run in the
+same folder later would send it.
 
 redactproxy checks for this. If your working directory matches one of
 your own block entries, the wizard warns when you set up and the proxy
-warns at startup and on every rule reload:
+warns at startup and on every rule reload. The warning names the agent
+that leaks it; a folder set up only for OpenCode on Chat Completions
+gets a note instead, since the path is redacted there:
 
 ```text
 level=WARN msg="current directory matches a block-list pattern and WILL be sent
@@ -60,27 +73,34 @@ A config file piped through `base64`, an `xxd` dump, Terraform state, a
 gzipped blob: all of it goes straight through. Encoded text does not
 look like a domain, an email, or a credential to a regex.
 
-Decode it locally and look at it first. The `CLAUDE.md` note tells
-Claude to decode to a file with `Bash` and read the file back, so the
-decoded content gets a normal pass through redaction instead of arriving
-unprotected in Claude's own output. See
-[Configuring Claude Code](../claude-code.md#the-claudemd-note).
+Decode it locally and look at it first. The placeholder note
+(`CLAUDE.md` or `AGENTS.md`) tells the model to decode to a file with a
+shell command and read the file back, so the decoded content gets a
+normal pass through redaction instead of arriving unprotected in the
+model's own output. See
+[the CLAUDE.md note](../claude-code.md#the-claudemd-note).
 
-## PDFs, images and other files Claude reads whole
+## Attachments, images, video and audio
 
-When Claude Code reads a PDF or an image, it sends the file itself to
-the API as a binary attachment. The proxy cannot redact inside one:
-there is no safe way to rewrite text in a PDF, and none at all in a
-picture. A client report, a scanned contract or a screenshot of an
-admin panel goes out exactly as it is on disk.
+When an agent reads a PDF or an image, it sends the file itself to the
+API. OpenCode can also send video and audio. The proxy cannot redact
+inside any of these: there is no safe way to rewrite text in a PDF, and
+none at all in a picture or a recording.
 
-Don't have Claude read client PDFs or screenshots directly. Extract the
-text locally first (`pdftotext report.pdf report.txt`) and have Claude
-read the text file, which gets a normal pass through redaction.
+So each is **blocked by default**, and a request carrying one is
+refused. If you allow one (`redactproxy rules images allow`, and so on),
+a client report, a scanned contract or a screenshot of an admin panel
+goes out exactly as it is on disk. A document's title, a file name and
+a plain-text document are redacted either way. See
+[Attachments, images, video and audio](../rules.md#attachments-images-video-and-audio).
 
-## Custom agent prompts and other system-prompt text
+Rather than allowing them, extract the text locally first (`pdftotext
+report.pdf report.txt`) and have the agent read the text file, which
+gets a normal pass through redaction.
 
-The `system` field is never scanned, and it is not only Claude Code's
+## Claude Code: custom agent prompts and other system-prompt text
+
+On the Messages API the `system` field is never scanned, and it is not only Claude Code's
 own text. Anything you add to the system prompt travels in it as you
 wrote it:
 
@@ -92,6 +112,33 @@ wrote it:
 Keep client names, hosts and addresses out of all of these. Put
 engagement details in `CLAUDE.md` or in the conversation, which are
 scanned.
+
+## The Messages API system prompt
+
+On the Messages API the system prompt travels in its own top-level
+field, and redactproxy never changes it. That keeps Claude Code's own
+prompt exactly as Claude Code sent it.
+
+Other agents put more there. OpenCode on the Messages API puts the
+working directory and the whole `AGENTS.md`, along with any other
+instruction files you configured, so all of it reaches the provider
+unredacted whatever your rules say. A client name in `AGENTS.md` or in
+the folder path goes out as written.
+
+**Use Chat Completions for OpenCode.** There the system prompt is an
+ordinary message and is scanned. It is the wizard's default and
+recommended choice for z.ai. The wizard warns when you pick the Messages
+API for OpenCode, and the proxy warns at startup in a folder whose
+OpenCode uses it:
+
+```text
+WARNING: this folder's OpenCode uses the Anthropic Messages API (zai-coding-plan). Its
+system prompt, with the working directory and the whole AGENTS.md, goes to the
+provider unredacted. Run `redactproxy wizard` here and choose Chat Completions.
+```
+
+OpenCode with Claude has only the Messages API. In that setup keep client
+details out of `AGENTS.md` and out of the folder path.
 
 ## Names and prose
 
@@ -118,7 +165,8 @@ normally; it is specifically the bare apex form that is excluded.
 
 ## `thinking` blocks
 
-Thinking content is signed by the API. The text and its signature
+This one is about the Messages API. Thinking content is signed by the
+API. The text and its signature
 together are a cryptographic proof the API validates on replay, so any
 edit invalidates it and the next request fails.
 
@@ -127,9 +175,13 @@ If a real value reaches the model some other way, the model can restate
 it in a thinking block, and that restatement is permanent for the life
 of the conversation. **Start a new conversation** if that happens.
 
+On Chat Completions there is no signature: reasoning text a client sends
+back is scanned like any other text.
+
 ## Parts of the request that are not scanned
 
-Besides `system`, these fields go to the API as sent:
+On the Messages API, besides `system`, these fields go to the API as
+sent:
 
 - **MCP server and tool names.** A tool is named
   `mcp__<server>__<tool>`, and the name is an identifier the API
@@ -141,32 +193,55 @@ Besides `system`, these fields go to the API as sent:
   use this field.
 - **`stop_sequences`** and **`metadata`**.
 
+On Chat Completions:
+
+- **Tool and function names.** The model calls a tool by name, so it
+  cannot be rewritten. Don't name a tool or an MCP server after the
+  client. Descriptions and schema text are scanned.
+- **A `response_format` schema**, which is your client's own output
+  schema, and the model name.
+- **The names of unrecognized fields whose value is a number, a boolean
+  or null.** The values cannot hold text, so such fields pass; an
+  unrecognized field with any other value blocks the request.
+
 ## HTTP headers
 
 Forwarded verbatim, never inspected. This is what makes credential
 passthrough work, and it means anything carried in a header is not
 redacted.
 
-## Claude Code's transcripts and your scrollback
+## The agent's transcripts and your scrollback
 
-Claude Code stores the real values you saw on screen, because
-detokenization happens before the response reaches it. Same for terminal
-scrollback. The proxy controls what reaches the provider, not what stays
+Claude Code and OpenCode both store the real values you saw on screen,
+because detokenization happens before the response reaches them. Same
+for terminal scrollback. The proxy controls what reaches the provider, not what stays
 on your machine.
 
 Handle those under the same rules as the rest of the engagement data.
 
-## Claude Code's non-proxied traffic
+## The agent's non-proxied traffic
 
-Feature flags, token refresh, and several tools do not go through
-`ANTHROPIC_BASE_URL` at all. The wizard's settings hardening closes what
-configuration can close: the `Artifact` tool (a confirmed leak path
-publishing unredacted to claude.ai), Remote Control, and the `WebFetch`
-preflight that sends target hostnames to Anthropic directly.
+Only model requests go through the proxy. Anything else an agent sends
+goes where it was going.
 
+**Claude Code.** Feature flags, token refresh, and several tools do not
+go through `ANTHROPIC_BASE_URL` at all. The wizard's settings hardening
+closes what configuration can close: the `Artifact` tool (a confirmed
+leak path publishing unredacted to claude.ai), Remote Control, and the
+`WebFetch` preflight that sends target hostnames to Anthropic directly.
 If you didn't run the wizard, the proxy warns at startup and lists
 exactly what is missing. See
 [Configuring Claude Code](../claude-code.md).
+
+**OpenCode.** Session sharing to opencode.ai, any provider other than
+the proxied one, and a small model on another provider all go around the
+proxy. Web search runs on your machine and sends the real query to its
+search service. The wizard's `opencode.json` closes the first three and
+asks about web search, and the proxy checks the file at startup. See
+[Configuring OpenCode](../opencode.md).
+
+**Other agents.** The proxy cannot see their settings. Go through the
+list in [Other agents](../other-agents.md).
 
 ## Over-redaction
 
@@ -199,7 +274,7 @@ paths, `domain\username`, LDAP DN components). See CONTRIBUTING.md.
 
 ## Where rules do and don't reach back
 
-Claude Code resends the whole conversation on every request, with the
+The agent resends the whole conversation on every request, with the
 real values in it, and the proxy redacts all of it each time. So a rule
 change applies to every request from then on, earlier turns included:
 

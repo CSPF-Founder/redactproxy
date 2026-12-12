@@ -1,15 +1,18 @@
 # RedactProxy
 
-A local, two-way redaction proxy for [Claude Code](https://claude.com/claude-code),
-or anything else that speaks the Anthropic Messages API. It sits
-between the client and the real API: on the way out it replaces real
-client data (domains, IPs, emails, credentials, and more) with stable
-fake values, and on the way back it puts the real ones in again. Claude
-only ever sees the fakes. Your tool calls still run against real
-infrastructure.
+A local, two-way redaction proxy for AI coding agents:
+[Claude Code](https://claude.com/claude-code),
+[OpenCode](https://opencode.ai), or any other agent that talks to its
+provider over the Anthropic Messages API or the OpenAI Chat Completions
+API. It sits between the agent and the provider (Claude, z.ai, or
+another): on the way out it replaces real client data (domains, IPs,
+emails, credentials, and more) with stable fake values, and on the way
+back it puts the real ones in again. The model only ever sees the
+fakes. Your tool calls still run against real infrastructure.
 
-Built for pentest and consulting teams who want to use Claude Code on a
-live engagement without that client's data reaching the model provider.
+Built for pentest and consulting teams who want to use an AI coding
+agent on a live engagement without that client's data reaching the
+model provider.
 
 ## Why
 
@@ -21,8 +24,8 @@ doesn't need the real hostname to reason about a finding. It needs one
 that stays the same every time it sees it.
 
 That is all redactproxy does. It rewrites the API traffic and nothing
-else: no added prompts, no tool restrictions, no change to how Claude
-Code behaves. It listens on loopback only, and refuses any other address
+else: no added prompts, no tool restrictions, no change to how the
+agent behaves. It listens on loopback only, and refuses any other address
 unless you explicitly pass `--allow-non-loopback` (see [Listening beyond
 loopback](#listening-beyond-loopback)).
 
@@ -35,9 +38,9 @@ loopback](#listening-beyond-loopback)).
   'noteBkgColor':'#48525c','noteTextColor':'#ffffff','noteBorderColor':'#6e7681',
   'lineColor':'#6e7681'}}}%%
 sequenceDiagram
-    participant CC as Claude Code
+    participant CC as Agent (Claude Code, OpenCode)
     participant RP as redactproxy
-    participant API as api.anthropic.com
+    participant API as Provider (Anthropic, z.ai)
 
     CC->>RP: request (real PII)
     Note over RP: find text fields, tokenize:<br/>real value -> stable fake
@@ -48,8 +51,8 @@ sequenceDiagram
 ```
 
 A given real value always maps to the same fake one for the life of an
-**engagement** (one client project), so Claude can still work out that
-two hosts belong to the same organization without ever seeing which
+**engagement** (one client project), so the model can still work out
+that two hosts belong to the same organization without ever seeing which
 organization. Each engagement keeps its own storage and shares nothing
 with the others.
 
@@ -66,7 +69,8 @@ context window is measured in.
 The full manual is in [`docs/`](docs/src/SUMMARY.md), published at
 <https://cspf-founder.github.io/redactproxy/>. The guides cover install
 and your first engagement, the `rules` and `tokens` commands, Claude
-Code configuration, and the threat model with its known gaps. The
+Code and OpenCode configuration, providers, and the threat model with
+its known gaps. The
 reference section documents the CLI, every detector category, the
 placeholder shapes, and `rules.json`.
 
@@ -107,26 +111,31 @@ redactproxy wizard --engagement eng-2026-014
 ```
 
 The wizard first collects the client names and domains you always want
-redacted, then asks which API this engagement talks to, either real
-Claude or another provider speaking the same Messages API (z.ai, for
-example). It finishes by offering two things for this folder: a
-`CLAUDE.md` note explaining the placeholder shapes, and a
-`.claude/settings.local.json` that points Claude Code at the proxy and
-closes a few client-side channels that bypass it entirely (see [What
-this doesn't protect](#what-this-doesnt-protect)).
+redacted, and whether to block attachments and images (both blocked by
+default, since their contents can't be redacted). Then it asks which
+agent you will run (Claude Code, OpenCode, both, or another) and which
+provider the engagement talks to (real Claude, z.ai, or another). It
+finishes by offering two things for this folder:
+
+- a note explaining the placeholder shapes, in `CLAUDE.md` for Claude
+  Code or `AGENTS.md` for OpenCode;
+- the agent's settings: `.claude/settings.local.json` for Claude Code,
+  `opencode.json` for OpenCode. They point the agent at the proxy and
+  close the agent's own channels that bypass it entirely (see [What this
+  doesn't protect](#what-this-doesnt-protect)).
 
 It also warns if the folder you run it in is named after the client.
-That path is embedded in every request in a part the proxy never scans,
-so no rule can redact it.
+Claude Code embeds that path in every request in a part the proxy never
+scans, so no rule can redact it.
 
 Then, in the same folder:
 
 ```bash
 redactproxy      # terminal 1
-claude           # terminal 2; the wizard already pointed it at the proxy
+claude           # terminal 2, or `opencode`; the wizard already pointed it at the proxy
 ```
 
-Or without the wizard:
+Or, for Claude Code, without the wizard:
 
 ```bash
 redactproxy --engagement eng-2026-014 &
@@ -140,13 +149,14 @@ terminal when you're done with the engagement (or `unset` it) to avoid
 an unrelated session later going through the same proxy by accident.
 
 `redactproxy memory` prints a short note worth pasting into the
-engagement's `CLAUDE.md`. It explains what the placeholder shapes mean,
-so Claude treats them as values to reuse verbatim instead of typos to
-correct.
+engagement's `CLAUDE.md` or `AGENTS.md`. It explains what the
+placeholder shapes mean, so the model treats them as values to reuse
+verbatim instead of typos to correct.
 
 Skipping the wizard is fine. You just lose those two conveniences, the
-`CLAUDE.md` note and the settings hardening, and have to do them
-yourself.
+note and the settings hardening, and have to do them yourself. For
+OpenCode, see
+[Configuring OpenCode](https://cspf-founder.github.io/redactproxy/opencode.html).
 
 ## Storage locations
 
@@ -159,7 +169,7 @@ $HOME/.redactproxy/
 └── engagements/
     └── eng-2026-014/
         ├── tokens.db      # real <-> fake mapping (bbolt), persists across runs
-        ├── rules.json     # enabled categories, custom block/allow entries
+        ├── rules.json     # enabled categories, block/allow entries, media settings
         ├── upstream.txt   # this engagement's API provider, if not Anthropic
         └── debug.log      # opt-in only, contains REAL values when enabled
 ```
@@ -178,8 +188,9 @@ backup.
 redactproxy [flags]             start the proxy
 redactproxy wizard [flags]      interactive engagement setup, start here
 redactproxy rules <subcommand>  show | validate | enable | disable | block | allow | remove
+                                attachments | images | video | audio
 redactproxy tokens <subcommand> show | remove, against already-minted tokens
-redactproxy memory [--write P]  print (or append) the CLAUDE.md placeholder note
+redactproxy memory [--write P]  print (or append) the placeholder note (CLAUDE.md, AGENTS.md)
 redactproxy version             print the build this binary was made from
 ```
 
@@ -200,12 +211,16 @@ show` lists all of them with descriptions. It also flags the
 `allowlist.*` categories, where disabling one means *more* gets
 redacted rather than less.
 
+`rules images allow` (and `attachments`, `video`, `audio`) lets that
+kind of media through. All four block by default, because the proxy
+can't redact inside a PDF, a picture or a recording.
+
 You can type the same things into a running proxy's terminal (`show`,
 `remove <value>`, `rules ...`, `help`) if you'd rather not interrupt a
 session to fix a mapping.
 
 Rule changes apply to everything sent from then on, including the
-earlier turns Claude Code resends with every request, because the proxy
+earlier turns the agent resends with every request, because the proxy
 re-redacts the whole history each time. That cuts both ways. A new
 `block` rule scrubs the value from every later request, but can't recall
 the requests that already carried it, so start a fresh conversation if
@@ -273,32 +288,37 @@ logged request body is the whole conversation history so far, so the
 log is rotated and gzipped once it passes `--debug-log-max-mb` (10 MiB
 by default).
 
-## Multiple engagements, multiple providers
+## Agents, providers and API formats
 
-`--upstream` accepts any base URL that speaks the Anthropic Messages
-API. It defaults to real Claude, and something like z.ai works with no
-changes on this side. The wizard sets this up interactively, including
-writing the provider's API key into the folder's
-`.claude/settings.local.json`, and each engagement remembers its own
-choice, so different client projects can run against different
-providers side by side.
+The proxy redacts two API formats: Anthropic Messages, which Claude Code
+uses, and OpenAI Chat Completions, which OpenCode uses with z.ai and
+most other providers. A request with a body sent to any other path is
+refused rather than forwarded, including the OpenAI Responses,
+Embeddings and legacy Completions APIs, so an agent that only speaks
+the Responses API, such as Codex CLI, does not work.
 
-A provider with a genuinely different wire format, such as the
-OpenAI-shaped tools Codex CLI uses, won't work. The detection and
-streaming code is built around the Messages API shape specifically;
-z.ai works because it deliberately exposes an Anthropic-compatible
-endpoint, not because this is provider-agnostic.
+`--upstream` takes the provider's base URL. It defaults to real Claude.
+The wizard sets up z.ai interactively, including the provider key and,
+for OpenCode, which API and which kind of z.ai key to use. Each
+engagement remembers its own choice, so different client projects can
+run against different providers side by side. See
+[Providers and API formats](https://cspf-founder.github.io/redactproxy/providers.html).
 
+For OpenCode, prefer Chat Completions: on the Messages API OpenCode puts
+the working directory and the whole `AGENTS.md` into the system prompt,
+which the proxy leaves untouched. The wizard and the proxy both warn
+about it.
+
+One proxy can serve Claude Code and OpenCode in the same folder at once.
 To run several engagements at once, start one `redactproxy` per
-engagement on its own `--listen` address and point each Claude Code
-session at the matching port. One process serves exactly one
-engagement.
+engagement on its own `--listen` address and point each agent at the
+matching port. One process serves exactly one engagement.
 
 ## Listening beyond loopback
 
 By default `--listen` must be a loopback address (`127.0.0.1`, `::1`,
 `localhost`), and anything else, including the bare `:8787` shorthand
-that binds every interface, is refused. If Claude Code genuinely runs on
+that binds every interface, is refused. If the agent genuinely runs on
 a different machine (a VM, a container, a jump box), add
 `--allow-non-loopback`:
 
@@ -323,12 +343,14 @@ refused.
 Detection is regex-based and only ever sees request and response
 bodies. Known gaps:
 
-- PDFs and images. Claude Code sends them to the API as files, and the
-  proxy can't redact inside one. Extract the text locally and have
-  Claude read that.
-- Custom agent prompts, output styles and `--append-system-prompt`.
-  They travel in the `system` field, which is never scanned, so keep
-  client details out of them.
+- PDFs, images, video and audio. The proxy can't redact inside them, so
+  each is blocked by default; allowing one sends it as it is. Extract
+  the text locally and have the agent read that.
+- The Messages API `system` field, which is never changed, so Claude
+  Code's own prompt goes out exactly as sent. Custom agent prompts,
+  output styles and `--append-system-prompt` travel in it, so keep
+  client details out of them. OpenCode on the Messages API puts the
+  working directory and `AGENTS.md` there; use Chat Completions.
 - Encoded data. A `.env` piped through `base64`, an `xxd` dump,
   Terraform state: all of it goes straight through. Decode it locally
   and look first.
@@ -341,15 +363,17 @@ bodies. Known gaps:
   directory in the `system` field, which is never scanned, so don't name
   an engagement folder after the client. redactproxy warns about it but
   can't fix it.
-- `thinking` blocks, which are signed by the API and so can't be
+- `thinking` blocks on the Messages API, which are signed by the API and so can't be
   rewritten. If a real value leaks some other way, the model can
   restate it there permanently. Start a new conversation.
 - HTTP headers, forwarded verbatim and never inspected.
-- Claude Code's own transcripts, which keep the real values you saw on
+- The agent's own transcripts, which keep the real values you saw on
   screen, same as terminal scrollback.
-- Claude Code's other traffic. Feature flags and token refresh don't go
-  through `ANTHROPIC_BASE_URL` at all. The wizard's settings hardening
-  closes what config can close.
+- The agent's other traffic. Claude Code's feature flags and token
+  refresh don't go through `ANTHROPIC_BASE_URL` at all; OpenCode can
+  share sessions, use other providers, and run web searches that send
+  real values straight to a search service. The wizard's settings close
+  what config can close, and the proxy checks them at startup.
 
 Found one that isn't on this list? Please open an
 [issue](https://github.com/CSPF-Founder/redactproxy/issues), describing

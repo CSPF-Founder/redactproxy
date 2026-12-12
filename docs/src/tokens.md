@@ -76,7 +76,7 @@ process can hold tokens.db open at a time; type "show" directly into that
 proxy's own terminal instead
 ```
 
-Stopping the proxy to fix a mapping would drop whatever Claude Code
+Stopping the proxy to fix a mapping would drop whatever agent
 request is in flight and force it to time out. So the proxy reads
 commands from its own stdin instead, operating on the store it already
 has open.

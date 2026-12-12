@@ -20,8 +20,8 @@ $HOME/.redactproxy/
 └── engagements/
     └── eng-2026-014/
         ├── tokens.db      # real <-> fake mapping (bbolt), persists across runs
-        ├── rules.json     # enabled categories, custom block/allow entries
-        ├── upstream.txt   # this engagement's API provider, if not Anthropic
+        ├── rules.json     # enabled categories, block/allow entries, media settings
+        ├── upstream.txt   # this engagement's API provider, if not Anthropic (never a key)
         └── debug.log      # opt-in only, contains REAL values when enabled
 ```
 
@@ -40,8 +40,8 @@ under that name starts from nothing.
 > drafts.
 
 Note that this directory defaults to `$HOME`, deliberately outside any
-project working folder, so a Claude Code session browsing its own
-working directory can't stumble into it.
+project working folder, so an agent session browsing its own working
+directory can't stumble into it.
 
 ## The folder marker
 
@@ -90,7 +90,7 @@ a running proxy.
 ## Running several engagements at once
 
 Start one `redactproxy` per engagement, each on its own `--listen`
-address, and point each Claude Code session at the matching port:
+address, and point each agent session at the matching port:
 
 ```bash
 # terminal 1
@@ -102,16 +102,19 @@ cd ~/engagements/other-client && redactproxy --listen 127.0.0.1:8788
 
 One process serves exactly one engagement. If you use a non-default port
 in a folder the wizard configured, re-run the wizard with the matching
-`--listen` so the settings file agrees, or the folder's Claude Code will
-keep pointing at the old port.
+`--listen` so the settings files agree, or the folder's agent will keep
+pointing at the old port.
+
+One process can serve Claude Code and OpenCode in the same folder at
+once: they share the engagement, so they see the same placeholders.
 
 `--listen` must be a loopback address unless you opt out. `127.0.0.1`,
 `::1` and `localhost` are accepted; anything else, including the bare
 `:8787` shorthand that binds every interface, is refused at startup.
 
-### Running Claude Code on another machine
+### Running the agent on another machine
 
-When Claude Code runs somewhere else (a VM, a container, a jump box),
+When the agent runs somewhere else (a VM, a container, a jump box),
 bind the proxy to an address that machine can reach and add
 `--allow-non-loopback`:
 
@@ -119,8 +122,9 @@ bind the proxy to an address that machine can reach and add
 redactproxy --listen 10.0.5.20:8787 --allow-non-loopback
 ```
 
-Then point that machine's Claude Code at it with
-`ANTHROPIC_BASE_URL=http://10.0.5.20:8787`.
+Then point that machine's agent at it: for Claude Code,
+`ANTHROPIC_BASE_URL=http://10.0.5.20:8787`; for OpenCode, the provider's
+`baseURL` in `opencode.json`, with the same path the wizard would write.
 
 If that machine reaches the proxy by DNS name rather than by IP address,
 also list the name with `--allow-host`, for example
@@ -134,7 +138,7 @@ placeholder values and read the real ones back. Treat the port like the
 token store itself:
 
 - bind a specific interface rather than `0.0.0.0` where you can,
-- firewall the port so only the machine running Claude Code can reach it,
+- firewall the port so only the machine running the agent can reach it,
 - never use it on a shared or untrusted network,
 - stop the proxy as soon as the session is over.
 
@@ -147,7 +151,9 @@ rm -rf ~/.redactproxy/engagements/eng-2026-014
 ```
 
 That removes the mappings, the rules, and the debug log if there is one.
-Also clean up the working folder's `.redactproxy-engagement`,
-`CLAUDE.md` note and `.claude/settings.local.json` if the folder itself
-is being kept for anything else, and remember that Claude Code's own
-transcripts still hold the real values you saw on screen.
+Also clean up the working folder's `.redactproxy-engagement`, the
+placeholder note in `CLAUDE.md` or `AGENTS.md`, and
+`.claude/settings.local.json` or `opencode.json` (which may hold your
+provider key) if the folder itself is being kept for anything else.
+Remember that the agent's own transcripts still hold the real values you
+saw on screen.

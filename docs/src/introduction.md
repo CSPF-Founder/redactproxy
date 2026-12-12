@@ -1,17 +1,19 @@
 # Introduction
 
-### Claude does the work. The client's data stays home.
+### The model does the work. The client's data stays home.
 
-redactproxy is a local, two-way redaction proxy for
-[Claude Code](https://claude.com/claude-code), or anything else that
-speaks the Anthropic Messages API. It sits between the client and the
-real API: on the way out it replaces real client data (domains, IPs,
+redactproxy is a local, two-way redaction proxy for AI coding agents:
+[Claude Code](https://claude.com/claude-code),
+[OpenCode](https://opencode.ai), or any other agent that talks to its
+provider over the Anthropic Messages API or the OpenAI Chat Completions
+API. It sits between the agent and the provider (Claude, z.ai, or
+another): on the way out it replaces real client data (domains, IPs,
 emails, credentials, and more) with stable fake values, and on the way
-back it puts the real ones in again. Claude only ever sees the fakes.
+back it puts the real ones in again. The model only ever sees the fakes.
 Your tool calls still run against real infrastructure.
 
 It rewrites API traffic and nothing else. No added prompts, no tool
-restrictions, no change to how Claude Code behaves. It listens on
+restrictions, no change to how the agent behaves. It listens on
 loopback only, and refuses any other address unless you explicitly pass
 `--allow-non-loopback`. There is no
 telemetry, no sync, and no backup: everything it stores stays on the
@@ -24,7 +26,8 @@ live engagement without that client's data reaching the model provider.
 
 **Getting started** takes you from install to a working engagement.
 **Running an engagement** covers the day-to-day: adding rules, fixing a
-bad mapping mid-session, pointing an engagement at a different provider.
+bad mapping mid-session, setting up Claude Code, OpenCode or another
+agent, pointing an engagement at a different provider.
 **Security** is the part worth reading before you point this at real
 client data: what it protects, what it does not, and why the debug log
 is dangerous. **Reference** holds the command line, the detector
@@ -43,15 +46,15 @@ every time it sees it.
 
 That stability is the whole design. A given real value always maps to
 the same fake one for the life of an **engagement** (one client
-project), so Claude can still work out that two hosts belong to the same
-organization without ever seeing which organization. Each engagement
+project), so the model can still work out that two hosts belong to the
+same organization without ever seeing which organization. Each engagement
 keeps its own storage and shares nothing with the others.
 
 The redaction is two-way and it happens in the right order. Real values
-go out as placeholders, and the placeholders in Claude's reply are
-swapped back to real values before the reply reaches Claude Code. So a
-`Bash` command Claude writes against a placeholder hostname runs against
-the real one, every time it runs, not just the first.
+go out as placeholders, and the placeholders in the model's reply are
+swapped back to real values before the reply reaches the agent. So a
+shell command the model writes against a placeholder hostname runs
+against the real one, every time it runs, not just the first.
 
 > [!WARNING]
 > **Authorised testing only.** This is a tool for testers working under

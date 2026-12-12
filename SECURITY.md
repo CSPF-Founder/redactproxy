@@ -68,8 +68,8 @@ against an unfixed vulnerability.
 
 ## Scope
 
-This tool inspects and rewrites Anthropic Messages API request and
-response *bodies*. It cannot protect data reaching the model through a
+This tool inspects and rewrites Anthropic Messages and OpenAI Chat
+Completions request and response *bodies*. It cannot protect data reaching the model through a
 channel it never sees, and the known gaps there are listed under ["What
 this doesn't protect"](README.md#what-this-doesnt-protect) in the
 README. A gap that isn't already on that list is worth an issue.

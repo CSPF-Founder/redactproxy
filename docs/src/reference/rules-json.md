@@ -2,7 +2,8 @@
 
 One per engagement, at
 `$HOME/.redactproxy/engagements/<name>/rules.json`. It holds which
-detector categories are enabled and any custom block and allow entries.
+detector categories are enabled, any custom block and allow entries, and
+the media settings.
 
 Hand-editing is supported and the file is written to be
 self-documenting: every known category appears in it with its
@@ -43,7 +44,11 @@ description and, where relevant, its warning. Run
       "regex": false,
       "note": "our own lab"
     }
-  ]
+  ],
+  "attachments": "block",
+  "images": "block",
+  "video": "block",
+  "audio": "allow"
 }
 ```
 
@@ -134,6 +139,25 @@ An invalid pattern fails `rules validate`, and on a live reload the
 proxy logs the error and **keeps the previous rules active** rather than
 starting to send unredacted traffic.
 
+## `attachments`, `images`, `video` and `audio`
+
+Strings, each `"block"` or `"allow"`. They say whether a request
+carrying that kind of media is refused, since the proxy cannot redact
+inside it:
+
+| Field | Covers |
+|---|---|
+| `attachments` | PDFs and other attached files |
+| `images` | screenshots and pictures |
+| `video` | Chat Completions `video_url` parts |
+| `audio` | Chat Completions `input_audio` parts |
+
+**Missing or empty means block**, so an engagement that never chose is
+protected. Any other value fails `rules validate`. Set them with
+`redactproxy rules attachments|images|video|audio allow|block`, or let
+the wizard ask. See
+[Attachments, images, video and audio](../rules.md#attachments-images-video-and-audio).
+
 ## Concurrency
 
 Every command that modifies the file does the whole load-modify-save
@@ -149,7 +173,8 @@ couple of seconds with no restart.
 
 - **Minted mappings** live in `tokens.db`. See [Tokens](../tokens.md).
 - **The upstream provider** lives in `upstream.txt`, one bare URL and
-  never a credential. See [Other API providers](../providers.md).
-- **Claude Code settings** live in the working folder's
-  `.claude/settings.local.json`. See
-  [Configuring Claude Code](../claude-code.md).
+  never a credential. See [Providers and API formats](../providers.md).
+- **Agent settings** live in the working folder: Claude Code's in
+  `.claude/settings.local.json`, OpenCode's in `opencode.json`. See
+  [Configuring Claude Code](../claude-code.md) and
+  [Configuring OpenCode](../opencode.md).

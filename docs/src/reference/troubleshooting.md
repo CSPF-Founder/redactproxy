@@ -59,7 +59,7 @@ show
 remove xyzcorp-fixture.internal
 ```
 
-Stopping the proxy would drop whatever Claude Code request is in flight.
+Stopping the proxy would drop whatever agent request is in flight.
 See [Tokens and the live console](../tokens.md#the-live-console).
 
 ## `--listen is not a loopback address; refusing to bind`
@@ -69,9 +69,9 @@ By default only `127.0.0.1`, `::1` and `localhost` are accepted. The bare
 interface, and this proxy handles real client data with no
 authentication in front of it.
 
-If Claude Code really does run on another machine, add
+If the agent really does run on another machine, add
 `--allow-non-loopback` and read the warning it prints first; see
-[Running Claude Code on another machine](../engagements.md#running-claude-code-on-another-machine).
+[Running the agent on another machine](../engagements.md#running-the-agent-on-another-machine).
 
 ## Claude Code isn't going through the proxy
 
@@ -92,6 +92,67 @@ order:
 
 Re-running `redactproxy wizard --listen <addr>` in the folder fixes a
 port mismatch.
+
+## OpenCode isn't going through the proxy
+
+Check, in order:
+
+1. Is `opencode.json` in the folder you start `opencode` from, and does
+   the provider's `baseURL` point at the proxy's address?
+   ```bash
+   grep baseURL opencode.json
+   ```
+2. Do `model` and `small_model` name that provider? A model from another
+   provider goes straight to it. The proxy's startup check flags this.
+3. Does `enabled_providers` list only that provider? Otherwise `/model`
+   can pick another one.
+
+Re-running `redactproxy wizard` in the folder fixes all three.
+
+## OpenCode answers with an authentication error
+
+With z.ai, the key is either in `opencode.json` or in OpenCode's own
+store. If you left the wizard's key prompt blank, save it once:
+
+```bash
+opencode auth login
+```
+
+and pick "Z.AI Coding Plan" or "Z.AI", matching the kind of key the
+wizard was told you have. A key saved under the other one is not used.
+
+## The proxy warns that OpenCode can send data around it
+
+```text
+WARNING: this folder's OpenCode can send data around this proxy. Run
+`redactproxy wizard` here to fix that, or set in opencode.json by hand:
+  - "share": "disabled"
+  ...
+```
+
+Something in `opencode.json` or `opencode.jsonc` lets requests skip the
+proxy: sharing on, another provider enabled, or a model on another
+provider. The warning lists each one. Re-run the wizard, or fix them by
+hand from [Configuring OpenCode](../opencode.md).
+
+## The proxy warns that OpenCode uses the Messages API
+
+```text
+WARNING: this folder's OpenCode uses the Anthropic Messages API (zai-coding-plan). Its
+system prompt, with the working directory and the whole AGENTS.md, goes to the
+provider unredacted. Run `redactproxy wizard` here and choose Chat Completions.
+```
+
+Working as described. Re-run the wizard and choose Chat Completions, or
+keep client details out of `AGENTS.md` and the folder path. See
+[Known gaps](../security/gaps.md#the-messages-api-system-prompt).
+
+## `could not read this folder's OpenCode config`
+
+`opencode.json` or `opencode.jsonc` is not valid, even allowing for the
+comments and trailing commas OpenCode accepts. The proxy skips its
+OpenCode checks until the file is fixed. OpenCode would most likely
+refuse it too.
 
 ## The proxy warns that this folder isn't hardened
 
@@ -114,21 +175,26 @@ to the upstream API unredacted..."
 ```
 
 Your working directory is named after the client. Claude Code puts a
-name built from its working directory into a part of every request the
-proxy deliberately never scans, so that name reaches the model on every request regardless
-of your rules.
+name built from its working directory, and OpenCode on the Messages API
+the full path, into a part of every request the proxy deliberately never
+scans, so that name reaches the model on every request regardless of
+your rules. The warning names the agent.
+
+A folder set up only for OpenCode on Chat Completions gets an `INFO`
+note instead: its path is scanned, so the rule you added redacts it.
 
 There is no fix in the tool. Rename the folder to an engagement code and
 work from there. This is the most important entry in
 [Known gaps](../security/gaps.md).
 
-## Claude keeps "correcting" the placeholder values
+## The model keeps "correcting" the placeholder values
 
-The `CLAUDE.md` note is missing, so the session has no idea what those
+The placeholder note is missing, so the session has no idea what those
 strings are.
 
 ```bash
-redactproxy memory --write ./CLAUDE.md
+redactproxy memory --write ./CLAUDE.md   # Claude Code
+redactproxy memory --write ./AGENTS.md   # OpenCode
 ```
 
 Then start a fresh session. See
@@ -145,6 +211,11 @@ First establish which kind of gap it is:
 - **A bare apex domain on a `.do`/`.ai`/`.rs`/`.sh` TLD**: expected.
   Use `rules block --domain`.
 - **Your folder name**: see above.
+- **OpenCode on the Messages API**, and the value was in `AGENTS.md` or
+  the folder path: expected; see
+  [Known gaps](../security/gaps.md#the-messages-api-system-prompt).
+- **Inside a PDF or an image you allowed**: expected. See
+  [Attachments, images, video and audio](../rules.md#attachments-images-video-and-audio).
 - **Anything else**: this is a bug. Open an
   [issue](https://github.com/CSPF-Founder/redactproxy/issues), and
   describe the shape of the value rather than the value itself.
@@ -204,7 +275,7 @@ Run `redactproxy rules show` for the exact current names.
 
 Working as intended, and the reason those four carry a warning.
 Disabling an allowlist category makes **more** get redacted, not less,
-so Claude starts seeing tokens where it used to recognize GitHub or a
+so the model starts seeing tokens where it used to recognize GitHub or a
 CDN host. Re-enable it:
 
 ```bash
@@ -219,6 +290,27 @@ Expected. A body that mints hundreds of new values at once, a
 full-subnet `nmap` being the obvious case, pays one committed write per
 value, which is what makes the store crash-safe. Sending the same output
 again costs nothing, because scan results are cached by content hash.
+
+## `blocked by the local proxy` (400 or 415)
+
+The proxy refused the request and told the agent why. The message says
+which case it is:
+
+- **`this engagement does not allow images`** (or file attachments,
+  video, audio): the request carried media, which is blocked by default.
+  Remove it, or allow it with the command the message names, such as
+  `redactproxy rules images allow`.
+- **`... is not an API it can redact`**, or **`the OpenAI Responses API
+  is not supported`**: the agent sent a body to a path the proxy has no
+  walker for. Point it at Chat Completions or the Messages API. See
+  [Providers and API formats](../providers.md).
+- **`has an unrecognized field`** or **`unrecognized type`**: a Chat
+  Completions field or Messages content block the proxy does not know,
+  usually from a newer client or provider feature. Turning the feature
+  off in the agent usually helps; otherwise open an issue naming the
+  field (not its value).
+- **`the request body is not JSON`** (415): a form upload or other
+  non-JSON body, which cannot be redacted.
 
 ## A request failed instead of going through
 
@@ -235,7 +327,7 @@ proxy with `--extended-ipv4-pool`.
 ## `403` with `refused by the local proxy`
 
 The request's `Host` header was a DNS name the proxy wasn't told about,
-or the request came from a web page. Point Claude Code at the proxy by
+or the request came from a web page. Point the agent at the proxy by
 IP address or `localhost`, or start the proxy with
 `--allow-host <name>` for the name you use. See the
 [CLI reference](./cli.md).
@@ -246,7 +338,7 @@ Caught at startup rather than surfacing later as a generic provider
 failure. Check `upstream.txt` for the engagement, or the `--upstream`
 value you passed. A `REPLACE-ME.example.com` here means the wizard wrote
 a manual-provider skeleton you have not filled in yet; see
-[Other API providers](../providers.md).
+[Providers and API formats](../providers.md).
 
 ## Increasing verbosity
 

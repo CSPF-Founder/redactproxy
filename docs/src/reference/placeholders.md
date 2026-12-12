@@ -5,7 +5,8 @@ collide with, a real value. Where the structure of a value carries
 context that is useful but not identifying, that structure is preserved.
 
 This is the same material `redactproxy memory` puts into an engagement's
-`CLAUDE.md`, in more detail and written for you rather than for Claude.
+`CLAUDE.md` or `AGENTS.md`, in more detail and written for you rather
+than for the model.
 If you are wondering whether a strange-looking string in a session is a
 placeholder, this is the page.
 
@@ -32,7 +33,7 @@ rahul.menon@xyzcorp-...        ->  user-428791a054d2@tok5198ede8bdbb1ada.interna
 ```
 
 The subdomain, the shared org token across hostname and email, and the
-host octet all survive. That is what lets Claude reason about
+host octet all survive. That is what lets the model reason about
 relationships between hosts without ever seeing whose they are.
 
 ### Why these ranges
@@ -69,7 +70,7 @@ because it cannot be told apart from a placeholder. That is harmless for
 > finding on a real external target.
 >
 > The shape invites the opposite inference, which is why the
-> `redactproxy memory` note tells Claude explicitly not to discount or
+> `redactproxy memory` note tells the model explicitly not to discount or
 > deprioritize one. A report that reaches you with placeholders still in
 > it describes real targets, not lab hosts.
 
@@ -154,7 +155,7 @@ its job, or an over-redaction of something merely domain-shaped
 value is substituted before execution, on every response rather than
 just the first, so the command runs correctly regardless. The real
 filesystem is ground truth here, since the proxy only ever inspects API
-traffic, which is why the memory note points Claude at `Bash` and `Read`
+traffic, which is why the memory note points the model at `Bash` and `Read`
 rather than at reasoning around the token.
 
 ## Capacity limits

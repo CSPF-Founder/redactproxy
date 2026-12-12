@@ -21,7 +21,7 @@ a couple of seconds. No restart, and no dropped in-flight request.
 
 > [!IMPORTANT]
 > Rule changes apply to everything sent from then on, including the
-> earlier turns Claude Code resends with every request. A new block rule
+> earlier turns the agent resends with every request. A new block rule
 > scrubs the value from later requests but cannot recall the ones that
 > already carried it; start a fresh conversation if that matters.
 > Disabling a category or adding an allow entry **un-redacts** earlier
@@ -152,8 +152,8 @@ Four categories work backwards from the rest:
 | `allowlist.security_testing_services` | Burp Collaborator, interact.sh, webhook.site and similar |
 | `allowlist.third_party_saas` | specific vendor products a client integrates with |
 
-These exist so Claude can recognize infrastructure that carries no
-client identity. It is useful for Claude to know that a domain is
+These exist so the model can recognize infrastructure that carries no
+client identity. It is useful for the model to know that a domain is
 GitHub, or that a callback host is Burp Collaborator and therefore your
 own tooling rather than the client's.
 
@@ -166,6 +166,43 @@ since seeing a vendor domain does reveal something about the client's
 tech stack, just not the client's identity. It is a separate category so
 you can disable that one alone on an engagement where even tech-stack
 fingerprinting should stay hidden.
+
+## Attachments, images, video and audio
+
+Some content the proxy cannot read, so it cannot redact it: a PDF or
+other attached file, an image, a video, a recording. Each has its own
+setting, and each **blocks by default**: a request carrying one is
+refused, with a message saying how to allow it.
+
+```bash
+redactproxy rules attachments allow   # PDFs and other files
+redactproxy rules images allow        # screenshots and pictures
+redactproxy rules video allow         # Chat Completions video parts
+redactproxy rules audio allow         # Chat Completions audio parts
+redactproxy rules images block        # and back
+```
+
+Text around and inside them is redacted either way: a document's title,
+a file name, a plain-text document. Video and audio exist only in the
+Chat Completions API; Claude Code cannot send them.
+
+The agent sees the refusal as an API error:
+
+```text
+blocked by the local proxy: this engagement does not allow images, because what
+they show cannot be redacted. Remove the image, or allow them with
+`redactproxy rules images allow`
+```
+
+Allow one only for an engagement where it can't carry client data, or
+for a short task, and block it again afterwards. To have the agent read
+a client PDF, extract the text locally (`pdftotext report.pdf
+report.txt`) and point it at the text file, which is redacted like
+anything else.
+
+`rules show` lists the four settings, and the wizard asks about them.
+Like every rule change they reach a running proxy within a couple of
+seconds.
 
 ## Disabling a category for one run
 
@@ -181,7 +218,7 @@ run, use `rules disable`.
 ## Reviewing what's active
 
 ```bash
-redactproxy rules show        # categories, block list, allow list
+redactproxy rules show        # categories, block and allow lists, media settings
 redactproxy rules validate    # check rules.json without starting the proxy
 ```
 

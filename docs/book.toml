@@ -1,7 +1,7 @@
 [book]
 title = "RedactProxy Documentation"
 authors = ["Cyber Security & Privacy Foundation (CSPF)"]
-description = "User manual for redactproxy, a local two-way redaction proxy for Claude Code and the Anthropic Messages API"
+description = "User manual for redactproxy, a local two-way redaction proxy for AI coding agents (Claude Code, OpenCode) on the Anthropic Messages and OpenAI Chat Completions APIs"
 language = "en"
 src = "src"
 
