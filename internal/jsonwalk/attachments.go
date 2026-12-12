@@ -72,7 +72,8 @@ func TokenizeWith(raw []byte, tf func(string) (string, error), opts Options) ([]
 
 // TokenizeChatWith is TokenizeChat with opts applied.
 func TokenizeChatWith(raw []byte, tf func(string) (string, error), opts Options) ([]byte, error) {
-	// One check per media part type contentPart accepts (see chatMediaParts).
+	// One check per media part type contentPart in chat.go accepts;
+	// TestTokenizeChatWith_EachMediaTypeHasItsOwnBlock covers each.
 	if err := checkMedia(raw,
 		mediaCheck{opts.BlockAttachments, isChatFilePart, ErrAttachmentBlocked},
 		mediaCheck{opts.BlockImages, isChatPart("image_url"), ErrImageBlocked},
