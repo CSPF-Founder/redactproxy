@@ -242,7 +242,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// release; that path genuinely buffers up to maxBodyBytes and
 		// still needs the guard.
 		release()
-		s.proxySSE(w, resp, r.URL.Path)
+		if isChatCompletions(r.URL.Path) {
+			s.proxyChatSSE(w, resp, r.URL.Path)
+		} else {
+			s.proxySSE(w, resp, r.URL.Path)
+		}
 		return
 	}
 	s.proxyBuffered(w, resp, r.URL.Path)

@@ -1,0 +1,355 @@
+package proxyserver
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/CSPF-Founder/redactproxy/internal/jsonwalk"
+)
+
+// This file streams a Chat Completions response (a run of
+// "data: {chat.completion.chunk}" frames ending in "data: [DONE]"),
+// restoring tokens as it goes. It is the Chat Completions counterpart of
+// proxySSE and follows the same rules.
+//
+// Text (content, reasoning, refusal) is held back per choice until no
+// token can be split across what has been sent and what is still to come,
+// using the same two checks proxySSE uses: the engine's SafeFlushPoint and
+// textFlushBoundary. What can be released goes out in the chunk that
+// brought it.
+//
+// A tool call's arguments are JSON text arriving in fragments that can
+// split anywhere, so they are held whole until the choice finishes. The
+// rest of each tool-call delta (its index, id, type and name) goes out at
+// once with the arguments taken out, so the client sees the call start;
+// the restored arguments follow in one piece, in the chunk carrying the
+// choice's finish_reason. A client reassembles arguments by appending
+// fragments for the same index, so one whole fragment reads the same as
+// many.
+//
+// The response direction fails open, as everywhere in this proxy: a chunk
+// this code cannot parse is forwarded as it came.
+
+// chatTextFields are the delta fields holding streamed text. "reasoning"
+// is the name some providers use for what z.ai calls reasoning_content.
+var chatTextFields = []string{"content", "reasoning_content", "reasoning", "refusal"}
+
+// chatChoiceState is what one choice is holding back.
+type chatChoiceState struct {
+	text  map[string][]byte // per chatTextFields entry
+	tools map[int]*chatToolState
+}
+
+type chatToolState struct {
+	args       strings.Builder
+	overflowed bool // see the cap in takeArguments
+}
+
+type chatStream struct {
+	s        *Server
+	w        http.ResponseWriter
+	flusher  http.Flusher
+	path     string
+	choices  map[int]*chatChoiceState
+	envelope map[string]any // the latest chunk, for chunks this code has to make up
+}
+
+func (s *Server) proxyChatSSE(w http.ResponseWriter, resp *http.Response, path string) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		s.logger.Error("response writer does not support flushing; cannot stream SSE")
+		writeAPIError(w, http.StatusInternalServerError, "api_error", "proxy cannot stream this response")
+		return
+	}
+	copyHeader(w.Header(), resp.Header)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(resp.StatusCode)
+	flusher.Flush()
+
+	cs := &chatStream{s: s, w: w, flusher: flusher, path: path, choices: map[int]*chatChoiceState{}}
+	reader := bufio.NewReader(resp.Body)
+	for {
+		event, data, ok, err := readSSEFrame(reader)
+		if err != nil {
+			s.logger.Error("sse read error", "err", err)
+			cs.flushAll()
+			return
+		}
+		if !ok {
+			cs.flushAll()
+			return
+		}
+		if sseDebugTrace {
+			fmt.Fprintf(os.Stderr, "DEBUG-IN event=%q data=%q\n", event, data)
+		}
+		s.debug.FullSSEFrame(path, "upstream", event, data)
+		if strings.TrimSpace(data) == "[DONE]" {
+			cs.flushAll()
+			cs.write(event, data)
+			continue
+		}
+		cs.chunk(event, data)
+	}
+}
+
+// chunk handles one data frame.
+func (cs *chatStream) chunk(event, data string) {
+	dec := json.NewDecoder(strings.NewReader(data))
+	dec.UseNumber() // keep ids and timestamps exactly as sent
+	var evt map[string]any
+	if err := dec.Decode(&evt); err != nil {
+		cs.write(event, data)
+		return
+	}
+	cs.envelope = evt
+	choices, _ := evt["choices"].([]any)
+	if len(choices) == 0 {
+		// The usage chunk, or an error object. A choice that never got a
+		// finish_reason is flushed first, so its held text is not lost
+		// behind the end of the stream.
+		if _, isErr := evt["error"]; isErr {
+			cs.flushAll()
+		}
+		cs.write(event, data)
+		return
+	}
+	changed := false
+	for _, c := range choices {
+		choice, _ := c.(map[string]any)
+		if choice == nil {
+			continue
+		}
+		if cs.choiceDelta(choice) {
+			changed = true
+		}
+	}
+	if !changed {
+		cs.write(event, data)
+		return
+	}
+	cs.writeJSON(event, evt)
+}
+
+// choiceDelta rewrites one choice's delta in place: text gets only what
+// is safe to release, restored; tool-call arguments are taken out and
+// held; and on the choice's finish everything held goes back in. It
+// reports whether it changed anything.
+func (cs *chatStream) choiceDelta(choice map[string]any) bool {
+	idx := jsonIndex(choice["index"])
+	delta, _ := choice["delta"].(map[string]any)
+	finishing := choice["finish_reason"] != nil
+	st := cs.choices[idx]
+	if delta == nil && !finishing {
+		return false
+	}
+	if st == nil {
+		st = &chatChoiceState{text: map[string][]byte{}, tools: map[int]*chatToolState{}}
+		cs.choices[idx] = st
+	}
+	if delta == nil {
+		delta = map[string]any{}
+	}
+	changed := false
+
+	for _, f := range chatTextFields {
+		piece, isText := delta[f].(string)
+		if !isText && (!finishing || len(st.text[f]) == 0) {
+			continue
+		}
+		buf := append(st.text[f], piece...)
+		n := len(buf)
+		if !finishing {
+			n = cs.flushLen(buf)
+		}
+		out := cs.s.engine.Detokenize(string(buf[:n]))
+		st.text[f] = append([]byte(nil), buf[n:]...)
+		if isText && out == piece {
+			continue
+		}
+		changed = true
+		if out == "" {
+			delete(delta, f) // all of it is held back for now
+		} else {
+			delta[f] = out
+		}
+	}
+
+	if calls, ok := delta["tool_calls"].([]any); ok {
+		kept := calls[:0]
+		for _, c := range calls {
+			call, _ := c.(map[string]any)
+			if call == nil {
+				kept = append(kept, c)
+				continue
+			}
+			if cs.holdArguments(st, call) {
+				changed = true
+				if !hasToolHeader(call) {
+					continue // it carried only an argument fragment
+				}
+			}
+			kept = append(kept, call)
+		}
+		if len(kept) == 0 {
+			delete(delta, "tool_calls")
+		} else {
+			delta["tool_calls"] = kept
+		}
+	}
+
+	if finishing {
+		if released := cs.releaseArguments(st); len(released) > 0 {
+			changed = true
+			existing, _ := delta["tool_calls"].([]any)
+			delta["tool_calls"] = append(existing, released...)
+		}
+		delete(cs.choices, idx)
+	}
+	if changed {
+		choice["delta"] = delta
+	}
+	return changed
+}
+
+// holdArguments moves a tool-call delta's argument fragment into st. It
+// reports whether the delta changed.
+func (cs *chatStream) holdArguments(st *chatChoiceState, call map[string]any) bool {
+	fn, _ := call["function"].(map[string]any)
+	frag, ok := fn["arguments"].(string)
+	if !ok {
+		return false
+	}
+	ti := jsonIndex(call["index"])
+	ts := st.tools[ti]
+	if ts == nil {
+		ts = &chatToolState{}
+		st.tools[ti] = ts
+	}
+	if ts.overflowed {
+		return false // past the cap: fragments go through as they come
+	}
+	ts.args.WriteString(frag)
+	if int64(ts.args.Len()) > cs.s.maxBodyBytes {
+		// The same cap and the same fail-open choice as a tool_use input
+		// in proxySSE: send what is held unrestored, and pass the rest
+		// through as it arrives.
+		cs.s.logger.Error("tool call arguments exceeded the proxy's size limit mid-stream; forwarding them without detokenizing",
+			"max", cs.s.maxBodyBytes, "index", ti, "path", cs.path)
+		ts.overflowed = true
+		fn["arguments"] = ts.args.String()
+		ts.args.Reset()
+		return true
+	}
+	delete(fn, "arguments")
+	return true
+}
+
+// releaseArguments returns a tool-call delta per held call, carrying its
+// whole arguments restored, in index order, and forgets them.
+func (cs *chatStream) releaseArguments(st *chatChoiceState) []any {
+	var out []any
+	for _, ti := range slices.Sorted(maps.Keys(st.tools)) {
+		ts := st.tools[ti]
+		delete(st.tools, ti)
+		if ts.overflowed || ts.args.Len() == 0 {
+			continue
+		}
+		args := jsonwalk.DetokenizeJSONText(ts.args.String(), cs.s.engine.Detokenize)
+		out = append(out, map[string]any{"index": ti, "function": map[string]any{"arguments": args}})
+	}
+	return out
+}
+
+// flushAll releases everything still held, for a stream that ends without
+// finishing every choice: cut off, or ended by an error. It sends one
+// made-up chunk per choice, shaped like the last real chunk.
+func (cs *chatStream) flushAll() {
+	if len(cs.choices) == 0 {
+		return
+	}
+	for _, idx := range slices.Sorted(maps.Keys(cs.choices)) {
+		st := cs.choices[idx]
+		delta := map[string]any{}
+		for _, f := range chatTextFields {
+			if len(st.text[f]) > 0 {
+				delta[f] = cs.s.engine.Detokenize(string(st.text[f]))
+			}
+		}
+		if released := cs.releaseArguments(st); len(released) > 0 {
+			delta["tool_calls"] = released
+		}
+		delete(cs.choices, idx)
+		if len(delta) == 0 {
+			continue
+		}
+		evt := map[string]any{}
+		for _, k := range []string{"id", "object", "created", "model", "system_fingerprint"} {
+			if v, ok := cs.envelope[k]; ok {
+				evt[k] = v
+			}
+		}
+		evt["choices"] = []any{map[string]any{"index": idx, "delta": delta, "finish_reason": nil}}
+		cs.writeJSON("", evt)
+	}
+}
+
+// flushLen is how much of buf can be released now: the smaller of what
+// the engine's SafeFlushPoint and textFlushBoundary allow, as in proxySSE.
+func (cs *chatStream) flushLen(buf []byte) int {
+	n := cs.s.engine.SafeFlushPoint(buf)
+	if b := textFlushBoundary(buf); b < n {
+		n = b
+	}
+	return n
+}
+
+func (cs *chatStream) write(event, data string) {
+	writeSSEFrame(cs.w, event, data)
+	cs.flusher.Flush()
+}
+
+func (cs *chatStream) writeJSON(event string, v any) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		cs.s.logger.Error("marshal rebuilt chat completion chunk", "err", err)
+		return
+	}
+	data := strings.TrimSuffix(b.String(), "\n")
+	cs.s.debug.FullSSEFrame(cs.path, "client", event, data)
+	cs.write(event, data)
+}
+
+// hasToolHeader reports whether a tool-call delta carries more than an
+// argument fragment: an id, a type, or a function name.
+func hasToolHeader(call map[string]any) bool {
+	if _, ok := call["id"]; ok {
+		return true
+	}
+	if _, ok := call["type"]; ok {
+		return true
+	}
+	fn, _ := call["function"].(map[string]any)
+	_, ok := fn["name"]
+	return ok
+}
+
+// jsonIndex reads an "index" decoded with UseNumber; a missing or odd one
+// reads as 0, the only index a single-choice stream uses.
+func jsonIndex(v any) int {
+	if n, ok := v.(json.Number); ok {
+		if i, err := n.Int64(); err == nil {
+			return int(i)
+		}
+	}
+	return 0
+}

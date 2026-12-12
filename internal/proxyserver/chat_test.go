@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/CSPF-Founder/redactproxy/internal/debuglog"
 	"github.com/tidwall/gjson"
 )
 
@@ -117,5 +118,190 @@ func TestProxy_ChatCompletions_RoutedByPath(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || calls != 1 {
 		t.Fatalf("messages request: status %d, upstream calls %d; want it forwarded", resp.StatusCode, calls)
+	}
+}
+
+// chatStreamCase runs frames (built once the engine has minted tok for
+// email) through a Chat Completions stream and returns the client's view:
+// each data frame's raw payload, in order.
+func chatStreamCase(t *testing.T, email string, frames func(tok string) []string) (tok string, got []string) {
+	t.Helper()
+	var send []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, f := range send {
+			_, _ = io.WriteString(w, f)
+			w.(http.Flusher).Flush()
+		}
+	}))
+	defer upstream.Close()
+	proxy, _, engine := newTestServerWithDebug(t, upstream, debuglog.Off)
+	tok, err := engine.Tokenize(email)
+	if err != nil || tok == email {
+		t.Fatalf("no token for %q: %q, %v", email, tok, err)
+	}
+	send = frames(tok)
+
+	resp, err := http.Post(proxy.URL+"/v1/chat/completions", "application/json",
+		strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}],"stream":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	for _, line := range strings.Split(string(body), "\n") {
+		if d, ok := strings.CutPrefix(line, "data: "); ok {
+			got = append(got, d)
+		}
+	}
+	return tok, got
+}
+
+// chatFrame is one upstream chunk carrying delta for choice 0.
+func chatFrame(delta string, finish string) string {
+	f := "null"
+	if finish != "" {
+		f = `"` + finish + `"`
+	}
+	return `data: {"id":"c1","object":"chat.completion.chunk","created":1765500000,"model":"m","choices":[{"index":0,"delta":` + delta + `,"finish_reason":` + f + `}]}` + "\n\n"
+}
+
+// splitEvery cuts s into pieces of n bytes, the way a provider can cut a
+// token across chunks.
+func splitEvery(s string, n int) []string {
+	var out []string
+	for len(s) > n {
+		out = append(out, s[:n])
+		s = s[n:]
+	}
+	return append(out, s)
+}
+
+func jsonStr(s string) string { b, _ := json.Marshal(s); return string(b) }
+
+// reassemble rebuilds what a client accumulates from the chunks: the text
+// per field and each tool call's id, name and arguments.
+func reassemble(t *testing.T, frames []string) (text map[string]string, calls map[int64][3]string, finish string) {
+	t.Helper()
+	text = map[string]string{}
+	calls = map[int64][3]string{}
+	for _, f := range frames {
+		if f == "[DONE]" {
+			continue
+		}
+		if !gjson.Valid(f) {
+			t.Fatalf("client got invalid JSON: %s", f)
+		}
+		gjson.Get(f, "choices").ForEach(func(_, ch gjson.Result) bool {
+			for _, k := range []string{"content", "reasoning_content"} {
+				text[k] += ch.Get("delta." + k).String()
+			}
+			ch.Get("delta.tool_calls").ForEach(func(_, tc gjson.Result) bool {
+				i := tc.Get("index").Int()
+				c := calls[i]
+				if id := tc.Get("id").String(); id != "" {
+					c[0] = id
+				}
+				c[1] += tc.Get("function.name").String()
+				c[2] += tc.Get("function.arguments").String()
+				calls[i] = c
+				return true
+			})
+			if r := ch.Get("finish_reason").String(); r != "" {
+				finish = r
+			}
+			return true
+		})
+	}
+	return text, calls, finish
+}
+
+func TestProxy_ChatStream_TextSplitAcrossTinyChunksIsRestored(t *testing.T) {
+	const email = "jane.roe@acmecorp-fixture.com"
+	_, got := chatStreamCase(t, email, func(tok string) []string {
+		frames := []string{chatFrame(`{"role":"assistant","content":""}`, "")}
+		for _, p := range splitEvery("thinking about "+tok+" now", 3) {
+			frames = append(frames, chatFrame(`{"reasoning_content":`+jsonStr(p)+`}`, ""))
+		}
+		for _, p := range splitEvery("mail "+tok+", done", 2) {
+			frames = append(frames, chatFrame(`{"content":`+jsonStr(p)+`}`, ""))
+		}
+		frames = append(frames, chatFrame(`{}`, "stop"),
+			`data: {"id":"c1","object":"chat.completion.chunk","choices":[],"usage":{"prompt_tokens":3}}`+"\n\n",
+			"data: [DONE]\n\n")
+		return frames
+	})
+	text, _, finish := reassemble(t, got)
+	if text["content"] != "mail "+email+", done" {
+		t.Errorf("content = %q", text["content"])
+	}
+	if text["reasoning_content"] != "thinking about "+email+" now" {
+		t.Errorf("reasoning = %q", text["reasoning_content"])
+	}
+	if finish != "stop" {
+		t.Errorf("finish_reason = %q", finish)
+	}
+	if last := got[len(got)-1]; last != "[DONE]" {
+		t.Errorf("last frame = %q", last)
+	}
+	if !strings.Contains(got[len(got)-2], `"usage":{"prompt_tokens":3}`) {
+		t.Errorf("usage chunk not forwarded as sent: %s", got[len(got)-2])
+	}
+}
+
+func TestProxy_ChatStream_ToolArgumentsHeldAndRestoredWhole(t *testing.T) {
+	const email = "jane.roe@acmecorp-fixture.com"
+	_, got := chatStreamCase(t, email, func(tok string) []string {
+		frames := []string{
+			chatFrame(`{"role":"assistant","content":null,"tool_calls":[{"index":0,"id":"call_9","type":"function","function":{"name":"mail","arguments":""}}]}`, ""),
+		}
+		for _, p := range splitEvery(`{"to": "`+tok+`", "path": "C:\\tmp"}`, 4) {
+			frames = append(frames, chatFrame(`{"tool_calls":[{"index":0,"function":{"arguments":`+jsonStr(p)+`}}]}`, ""))
+		}
+		return append(frames, chatFrame(`{}`, "tool_calls"), "data: [DONE]\n\n")
+	})
+	_, calls, finish := reassemble(t, got)
+	c := calls[0]
+	if c[0] != "call_9" || c[1] != "mail" {
+		t.Errorf("tool call header = %q %q", c[0], c[1])
+	}
+	if want := `{"to": "` + email + `", "path": "C:\\tmp"}`; c[2] != want {
+		t.Errorf("arguments = %s\nwant %s", c[2], want)
+	}
+	if finish != "tool_calls" {
+		t.Errorf("finish_reason = %q", finish)
+	}
+	// No partial argument fragment reaches the client before the finish.
+	for _, f := range got[:len(got)-2] {
+		if a := gjson.Get(f, "choices.0.delta.tool_calls.0.function.arguments").String(); a != "" {
+			t.Errorf("argument fragment sent before the call finished: %s", f)
+		}
+	}
+}
+
+func TestProxy_ChatStream_CutOffStreamFlushesHeldText(t *testing.T) {
+	const email = "jane.roe@acmecorp-fixture.com"
+	_, got := chatStreamCase(t, email, func(tok string) []string {
+		return []string{
+			chatFrame(`{"content":"to `+tok[:5]+`"}`, ""),
+			chatFrame(`{"content":`+jsonStr(tok[5:])+`}`, ""),
+			chatFrame(`{"tool_calls":[{"index":0,"id":"c","type":"function","function":{"name":"n","arguments":"{\"a\":"}}]}`, ""),
+		}
+	})
+	text, calls, _ := reassemble(t, got)
+	if text["content"] != "to "+email {
+		t.Errorf("content = %q", text["content"])
+	}
+	if calls[0][2] != `{"a":` {
+		t.Errorf("held arguments not flushed as they were: %q", calls[0][2])
+	}
+}
+
+func TestProxy_ChatStream_UnparsableFrameForwarded(t *testing.T) {
+	_, got := chatStreamCase(t, "jane.roe@acmecorp-fixture.com", func(string) []string {
+		return []string{"data: not json\n\n", "data: [DONE]\n\n"}
+	})
+	if len(got) != 2 || got[0] != "not json" {
+		t.Errorf("got %q", got)
 	}
 }

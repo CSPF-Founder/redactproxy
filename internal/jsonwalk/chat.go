@@ -494,7 +494,8 @@ func collectChatResponse(root gjson.Result) (c chatPaths) {
 				return true
 			})
 		}
-		for _, f := range []string{"refusal", "reasoning_content"} {
+		// "reasoning" is the name some providers use for reasoning_content.
+		for _, f := range []string{"refusal", "reasoning_content", "reasoning"} {
 			if m.Get(f).Type == gjson.String {
 				c.text = append(c.text, base+"."+f)
 			}
