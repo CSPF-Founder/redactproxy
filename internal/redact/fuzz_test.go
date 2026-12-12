@@ -2,6 +2,7 @@ package redact
 
 import (
 	"path/filepath"
+	"regexp"
 	"testing"
 	"unicode/utf8"
 
@@ -45,7 +46,9 @@ func FuzzEngineTokenizeDetokenize(f *testing.F) {
 		f.Fatalf("tokenstore.Open: %v", err)
 	}
 	f.Cleanup(func() { store.Close() })
-	e := New(store, DefaultDetectors()...)
+	// With a block rule, so the passes that act on block tokens (the
+	// final block-list pass, the cut-email pass) run too.
+	e := New(store, append(DefaultDetectors(), NewBlockDetector([]*regexp.Regexp{regexp.MustCompile(`(?i)widgetcorp`)}))...)
 
 	for _, seed := range fuzzSeeds {
 		f.Add(seed)
@@ -161,6 +164,9 @@ func FuzzEngineDetokenizeArbitrary(f *testing.F) {
 // inputs.
 var fuzzSeeds = []string{
 	"",
+	"row: jane.roe@widgetcorp-fix\nrow: ops@WidgetCorp-fixtu",
+	"a@b@widgetcorp x@@widgetcorp-fixture.com .@widgetcorp",
+	"GET /app/Login.do?user=x notes.md:12:hit For Login.do: GET",
 	" ",
 	"\n\t\r",
 	"plain prose with no PII at all, nothing to see here",
