@@ -34,25 +34,28 @@ import (
 // as JSON, key by key and value by value (see jsonTextTransform), the same
 // as a tool_use input in the Messages walk.
 //
+// It scans every tool definition's description and schema text. The
+// Messages walk scans only MCP tools, which Claude Code marks with a name
+// prefix. A Chat Completions client has no such marker, and OpenCode's own
+// tool descriptions can carry the working directory.
+//
 // Prompt caching. Chat Completions providers cache by exact prefix, so a
 // request must redact to the same bytes every time it is resent. Tokens
-// are deterministic per value, apply splices only the changed values, and
-// tool definitions (the client's own, like Claude Code's built-in tools)
-// are never rewritten, so a conversation's earlier turns come out
+// are deterministic per value and apply splices only the changed values,
+// so a conversation's earlier turns, and its tool definitions, come out
 // byte-identical on every turn.
 
-// chatTopLevelFields are the request fields this walker knows. "messages"
-// and "tools" are walked below. The rest hold a model name, enums, stop
-// sequences, token biases, or a cache key, and are passed through as they
-// are. Free-form fields such as "user", "metadata", "response_format" and
-// "prediction" are left out on purpose, so a request carrying one is
-// blocked.
+// chatTopLevelFields are the request fields this walker knows. Each one
+// whose value can be an object, an array or free text is checked or walked
+// in collectChatRequest; the rest hold a model name, an enum or a cache
+// key. Free-form fields such as "metadata" and "prediction" are left out on
+// purpose, so a request carrying one is blocked.
 var chatTopLevelFields = map[string]bool{
 	"model": true, "messages": true, "tools": true, "tool_choice": true,
 	"stop": true, "stream_options": true, "reasoning_effort": true,
 	"thinking": true, "service_tier": true, "prompt_cache_key": true,
 	"modalities": true, "audio": true, "logit_bias": true,
-	"verbosity": true,
+	"verbosity": true, "user": true, "response_format": true,
 }
 
 // chatMessageFields are the fields a request message is known to have.
@@ -282,17 +285,131 @@ func collectChatRequest(root gjson.Result) (c chatPaths, problem string) {
 		return c, problem
 	}
 
+	// "user" is an end-user label the client may set, which can be a name
+	// or an email address.
+	switch u := root.Get("user"); {
+	case u.Type == gjson.String:
+		c.text = append(c.text, "user")
+	case u.Exists() && u.Type != gjson.Null:
+		return c, `has a "user" that is not a string`
+	}
+	if p := responseFormatProblem(root.Get("response_format")); p != "" {
+		return c, "has a response_format " + p
+	}
+	// Stop sequences are matched against the model's output, which carries
+	// tokens, so tokenizing them keeps them matching what they did.
+	switch stop := root.Get("stop"); {
+	case stop.Type == gjson.String:
+		c.text = append(c.text, "stop")
+	case stop.IsArray():
+		stop.ForEach(func(i, v gjson.Result) bool {
+			if v.Type != gjson.String {
+				problem = `has a "stop" entry that is not a string`
+			}
+			c.text = append(c.text, fmt.Sprintf("stop.%d", i.Int()))
+			return problem == ""
+		})
+		if problem != "" {
+			return c, problem
+		}
+	case stop.Exists() && stop.Type != gjson.Null:
+		return c, `has a "stop" that is neither a string nor an array`
+	}
+	if p := chatOptionsProblem(root); p != "" {
+		return c, p
+	}
+
 	tools := root.Get("tools")
 	if tools.Exists() && tools.Type != gjson.Null && !tools.IsArray() {
 		return c, `has a "tools" field that is not an array`
 	}
 	tools.ForEach(func(i, tool gjson.Result) bool {
-		if p := chatToolProblem(tool); p != "" {
+		if p := c.tool(tool, fmt.Sprintf("tools.%d", i.Int())); p != "" {
 			problem = fmt.Sprintf("tool %d %s", i.Int(), p)
 		}
 		return problem == ""
 	})
 	return c, problem
+}
+
+// chatOptionsProblem checks the known top-level fields whose value can be
+// an object or an array, other than those collectChatRequest walks. None
+// of them carries conversation text, but each is checked down to its
+// leaves, so a subfield added later blocks the request instead of riding
+// through unexamined.
+func chatOptionsProblem(root gjson.Result) string {
+	scalarLeaves := func(v gjson.Result, allowed ...string) string {
+		if !v.Exists() || v.Type == gjson.Null {
+			return ""
+		}
+		if p := shapeProblem(v, allowed...); p != "" {
+			return p
+		}
+		var problem string
+		v.ForEach(func(k, val gjson.Result) bool {
+			if !isScalar(val) && val.Type != gjson.String {
+				problem = fmt.Sprintf("field %q that is not a plain value", k.String())
+			}
+			return problem == ""
+		})
+		return problem
+	}
+	if p := scalarLeaves(root.Get("stream_options"), "include_usage", "include_obfuscation"); p != "" {
+		return "has stream_options with " + p
+	}
+	if p := scalarLeaves(root.Get("thinking"), "type", "budget_tokens", "clear_thinking"); p != "" {
+		return "has thinking with " + p
+	}
+	if p := scalarLeaves(root.Get("audio"), "voice", "format"); p != "" {
+		return "has audio with " + p
+	}
+	if lb := root.Get("logit_bias"); lb.Exists() && lb.Type != gjson.Null {
+		if !lb.IsObject() {
+			return "has a logit_bias that is not an object"
+		}
+		var problem string
+		lb.ForEach(func(k, v gjson.Result) bool {
+			if v.Type != gjson.Number {
+				problem = "has a logit_bias value that is not a number"
+			}
+			return problem == ""
+		})
+		if problem != "" {
+			return problem
+		}
+	}
+	if m := root.Get("modalities"); m.Exists() && m.Type != gjson.Null {
+		var problem string
+		if !m.IsArray() {
+			return "has modalities that are not an array"
+		}
+		m.ForEach(func(_, v gjson.Result) bool {
+			if s := v.String(); v.Type != gjson.String || (s != "text" && s != "audio") {
+				problem = fmt.Sprintf("has an unrecognized modality %s", v.Raw)
+			}
+			return problem == ""
+		})
+		if problem != "" {
+			return problem
+		}
+	}
+	switch tc := root.Get("tool_choice"); {
+	case !tc.Exists() || tc.Type == gjson.Null, tc.Type == gjson.String:
+	case tc.IsObject():
+		if p := shapeProblem(tc, "type", "function", "custom"); p != "" {
+			return "has a tool_choice with " + p
+		}
+		for _, k := range []string{"function", "custom"} {
+			if f := tc.Get(k); f.Exists() {
+				if p := shapeProblem(f, "name"); p != "" {
+					return fmt.Sprintf("has a tool_choice %s with %s", k, p)
+				}
+			}
+		}
+	default:
+		return "has a tool_choice that is neither a string nor an object"
+	}
+	return ""
 }
 
 // message collects one request message's redactable fields, or returns
@@ -403,9 +520,24 @@ func (c *chatPaths) contentPart(part gjson.Result, base string) string {
 		if p := shapeProblem(part, "type", typ, "cache_control"); p != "" {
 			return fmt.Sprintf("of type %q has %s", typ, p)
 		}
+	case "file":
+		// An attached file, a PDF in practice. Its data is passed as it is,
+		// the same as a document block in the Messages walk; its filename
+		// is free text that can name the client, so it is scanned.
+		if p := shapeProblem(part, "type", "file", "cache_control"); p != "" {
+			return "of type \"file\" has " + p
+		}
+		f := part.Get("file")
+		if p := shapeProblem(f, "filename", "file_data", "file_id"); p != "" {
+			return "of type \"file\" has a file with " + p
+		}
+		switch fn := f.Get("filename"); {
+		case fn.Type == gjson.String:
+			c.text = append(c.text, base+".file.filename")
+		case fn.Exists() && fn.Type != gjson.Null:
+			return "of type \"file\" has a filename that is not a string"
+		}
 	default:
-		// "file" lands here on purpose: its filename is free text that
-		// can name the client.
 		return fmt.Sprintf("has an unrecognized type %q", typ)
 	}
 	return ""
@@ -413,8 +545,18 @@ func (c *chatPaths) contentPart(part gjson.Result, base string) string {
 
 // toolCall collects one entry of an assistant message's tool_calls.
 func (c *chatPaths) toolCall(tc gjson.Result, base string) string {
-	if p := shapeProblem(tc, "id", "type", "function", "custom", "index"); p != "" {
+	if p := shapeProblem(tc, "id", "type", "function", "custom", "index", "extra_content"); p != "" {
 		return "has " + p
+	}
+	// Gemini's thought signature, an opaque value the model needs back,
+	// like a thinking block's signature in the Messages walk.
+	if ec := tc.Get("extra_content"); ec.Exists() {
+		if p := shapeProblem(ec, "google"); p != "" {
+			return "has extra_content with " + p
+		}
+		if p := shapeProblem(ec.Get("google"), "thought_signature"); p != "" {
+			return "has extra_content with " + p
+		}
 	}
 	typ := tc.Get("type").String()
 	if typ == "" && tc.Get("function").Exists() && !tc.Get("custom").Exists() {
@@ -459,19 +601,53 @@ func (c *chatPaths) arguments(v gjson.Result, path string) string {
 	return ""
 }
 
-// chatToolProblem checks one tool definition's shape. Definitions are the
-// client's own tooling, like Claude Code's built-in tools, so they are not
-// scanned, but a definition of a kind this walker does not know blocks the
-// request rather than riding through unexamined.
-func chatToolProblem(tool gjson.Result) string {
+// tool collects one tool definition's free text: its description, and
+// the description, title and sample values in its parameter schema (see
+// collectSchemaPaths). Names and the schema's structure are left alone, so
+// the tool still validates the same calls. A definition of a kind this
+// walker does not know blocks the request.
+func (c *chatPaths) tool(tool gjson.Result, base string) string {
 	if p := shapeProblem(tool, "type", "function", "cache_control"); p != "" {
 		return "has " + p
 	}
 	if t := tool.Get("type").String(); t != "function" {
 		return fmt.Sprintf("has an unrecognized type %q", t)
 	}
-	if p := shapeProblem(tool.Get("function"), "name", "description", "parameters", "strict"); p != "" {
+	fn := tool.Get("function")
+	if p := shapeProblem(fn, "name", "description", "parameters", "strict"); p != "" {
 		return "has a function with " + p
+	}
+	switch d := fn.Get("description"); {
+	case d.Type == gjson.String:
+		c.text = append(c.text, base+".function.description")
+	case d.Exists() && d.Type != gjson.Null:
+		return "has a description that is not a string"
+	}
+	collectSchemaPaths(fn.Get("parameters"), base+".function.parameters", &c.text)
+	return ""
+}
+
+// responseFormatProblem checks a requested output format. Like a tool
+// definition it is the client's own schema, not conversation content, so
+// it is checked for shape but not rewritten.
+func responseFormatProblem(rf gjson.Result) string {
+	if !rf.Exists() || rf.Type == gjson.Null {
+		return ""
+	}
+	if p := shapeProblem(rf, "type", "json_schema"); p != "" {
+		return "with " + p
+	}
+	switch t := rf.Get("type").String(); t {
+	case "text", "json_object":
+		if rf.Get("json_schema").Exists() {
+			return fmt.Sprintf("of type %q with a json_schema", t)
+		}
+	case "json_schema":
+		if p := shapeProblem(rf.Get("json_schema"), "name", "description", "schema", "strict"); p != "" {
+			return "with a json_schema with " + p
+		}
+	default:
+		return fmt.Sprintf("of unrecognized type %q", t)
 	}
 	return ""
 }
