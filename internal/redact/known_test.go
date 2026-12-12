@@ -1,6 +1,8 @@
 package redact
 
 import (
+	"fmt"
+	"math/rand"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -168,5 +170,84 @@ func TestKnownValues_CacheThenManualBlock(t *testing.T) {
 	}
 	if strings.Contains(out, "Zorgonex") {
 		t.Fatalf("manual block not applied to cached text: %q", out)
+	}
+}
+
+// A secret removed with `tokens remove` and then found by its label again
+// must be redacted in a text that was cached while it was gone, when the
+// text still holds it in clear. Found in review: the cache remembered only
+// when a value was first seen, so the re-added value looked old.
+func TestKnownValues_CacheAfterRemoveAndReadd(t *testing.T) {
+	e, store := newTestEngine(t)
+	const secret = "Winter#2024x"
+	if _, err := e.Tokenize("password: " + secret); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Tokenize("warm up"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := store.Delete(secret); err != nil || !ok {
+		t.Fatalf("delete: %v %v", ok, err)
+	}
+	text := "the decoded file says it is " + secret + " here"
+	if out, _ := e.Tokenize(text); out != text {
+		t.Fatalf("while removed the value is not known, so the text stays as is: %q", out)
+	}
+	if _, err := e.Tokenize("password: " + secret); err != nil {
+		t.Fatal(err)
+	}
+	out, err := e.Tokenize(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, secret) {
+		t.Fatalf("cached text served with the re-added secret in clear: %q", out)
+	}
+}
+
+// Random runs of new secrets, removals, re-adds and history texts: the
+// cached engine must always give what a fresh engine on the same store
+// gives, which has no cache.
+func TestKnownValues_CacheMatchesRescan(t *testing.T) {
+	secrets := []string{"Winter#2024x", "Autumn#2031y", "Spring$2027z", "Ce1lar!Door9"}
+	for seed := int64(1); seed <= 25; seed++ {
+		rng := rand.New(rand.NewSource(seed))
+		e, store := newTestEngine(t)
+		var texts []string
+		for i := 0; i < 8; i++ {
+			text := fmt.Sprintf("history %d:", i)
+			for _, s := range secrets {
+				if rng.Intn(2) == 0 {
+					text += " notes mention " + s + ","
+				}
+			}
+			texts = append(texts, text)
+		}
+		for step := 0; step < 120; step++ {
+			s := secrets[rng.Intn(len(secrets))]
+			switch rng.Intn(4) {
+			case 0:
+				if _, err := e.Tokenize("password: " + s); err != nil {
+					t.Fatal(err)
+				}
+			case 1:
+				if _, err := store.Delete(s); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				text := texts[rng.Intn(len(texts))]
+				got, err := e.Tokenize(text)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want, err := New(store, DefaultDetectors()...).Tokenize(text)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got != want {
+					t.Fatalf("seed %d step %d: cached %q, rescan %q", seed, step, got, want)
+				}
+			}
+		}
 	}
 }

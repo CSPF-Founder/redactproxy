@@ -30,12 +30,14 @@ type knownValues struct {
 	ver uint64
 	re  *regexp.Regexp
 	typ map[string]tokenstore.EntityType
-	// order lists every eligible value in the order this type first saw
-	// it, with orderVer the store version it was first seen at: never
-	// lower than the version that added it. See addedSinceIn.
+	// order lists every eligible value in the order this type saw it
+	// arrive, with orderVer the store version it arrived at: never lower
+	// than the version that added it. A value removed (`tokens remove`)
+	// and added again is appended again, at its new version: a text
+	// cached while it was gone holds it in clear and must be rescanned.
+	// See knownAddedSinceIn.
 	order    []string
 	orderVer []uint64
-	seen     map[string]bool
 }
 
 // knownValueMinLen and knownValueEligible keep this pass from turning a
@@ -97,12 +99,11 @@ func (k *knownValues) current(store *tokenstore.Store) (*regexp.Regexp, map[stri
 		}
 		re = regexp.MustCompile(strings.Join(quoted, "|"))
 	}
-	if k.seen == nil {
-		k.seen = map[string]bool{}
-	}
+	// Appended when absent from the previous set, not only when never
+	// seen before. A removal between two calls is always observed: a text
+	// cached in between was tokenized, which calls current.
 	for _, a := range alts {
-		if !k.seen[a] {
-			k.seen[a] = true
+		if _, had := k.typ[a]; !had {
 			k.order = append(k.order, a)
 			k.orderVer = append(k.orderVer, ver)
 		}
@@ -111,7 +112,7 @@ func (k *knownValues) current(store *tokenstore.Store) (*regexp.Regexp, map[stri
 	return re, typ
 }
 
-// addedSinceIn reports whether text contains a value that became known
+// knownAddedSinceIn reports whether text contains a value that became known
 // after store version since. Tokenize's output depends on the known
 // values only through the ones its text contains, so a result cached at
 // version since is still exact when this is false; see Engine.Tokenize.
