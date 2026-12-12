@@ -136,24 +136,27 @@ func run(args []string) error {
 }
 
 func printTopLevelUsage() {
-	fmt.Println(`redactproxy: local redaction proxy between Claude Code and its upstream API
+	fmt.Println(`redactproxy: local redaction proxy between a coding agent (Claude Code, OpenCode, or
+another agent on the Anthropic Messages or OpenAI Chat Completions API) and its provider
 (Claude/Anthropic by default; z.ai or another provider if configured; see 'redactproxy wizard').
 
 Usage:
   redactproxy [flags]              start the proxy (flags listed below)
   redactproxy wizard [flags]       interactively set up an engagement (customer names/domains,
-                                    CLAUDE.md note, .claude/settings.local.json); start here
-  redactproxy rules <subcommand>   show|validate|enable|disable|block|allow|remove against a saved rules.json
+                                    media settings, provider, the agent's settings and
+                                    placeholder note); start here
+  redactproxy rules <subcommand>   show|validate|enable|disable|block|allow|remove, and
+                                    attachments|images|video|audio allow|block
   redactproxy tokens <subcommand>  show|remove against an engagement's already-minted token store
-  redactproxy memory [--write ...] print (or write) the placeholder-value CLAUDE.md note
+  redactproxy memory [--write ...] print (or write) the placeholder note for CLAUDE.md or AGENTS.md
   redactproxy version              print the build this binary was made from
 
 Run any of the above with -h for its own flags, e.g. 'redactproxy wizard -h'.
 
 Typical first run in a new engagement folder:
-  redactproxy wizard --engagement xyz-example-corp
+  redactproxy wizard --engagement eng-2026-014
   redactproxy
-  claude   (in another shell, or automatically, if the wizard configured .claude/settings.local.json)
+  claude  or  opencode   (in another shell, in the same folder; the wizard configured it)
 
 You only need to pass --engagement explicitly once per folder. It's remembered
 in a local .redactproxy-engagement marker, so later commands run from the same
@@ -522,7 +525,7 @@ func runProxy(args []string) error {
 	}
 	if !projectHasClaudeMemoryNote() && !projectHasMemoryNoteIn("AGENTS.md") {
 		fmt.Fprintln(os.Stderr, "Tip: the model sees placeholder values (tokens) instead of real ones. Run")
-		fmt.Fprintln(os.Stderr, "`redactproxy memory` for a suggested CLAUDE.md note explaining what they mean.")
+		fmt.Fprintln(os.Stderr, "`redactproxy memory` for a suggested CLAUDE.md or AGENTS.md note explaining what they mean.")
 	}
 	if missing := missingSecuritySettings(); len(missing) > 0 && (claudeConfigured || (!openCodeConfigured && !otherAgentFolder && len(openCodeProblems) == 0)) {
 		fmt.Fprintln(os.Stderr, "WARNING: this folder's Claude Code isn't fully hardened against channels that")

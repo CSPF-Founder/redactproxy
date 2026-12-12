@@ -80,7 +80,7 @@ Placeholder shapes:
 func runMemory(args []string) error {
 	fs := flag.NewFlagSet("redactproxy memory", flag.ExitOnError)
 	setUsage(fs)
-	write := fs.String("write", "", "write the snippet to this file instead of printing it (e.g. ./CLAUDE.md); appends if the file already exists")
+	write := fs.String("write", "", "write the snippet to this file instead of printing it (./CLAUDE.md for Claude Code, ./AGENTS.md for OpenCode and most other agents); appends if the file already exists")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -88,13 +88,15 @@ func runMemory(args []string) error {
 	if *write == "" {
 		fmt.Print(claudeMemorySnippet)
 		fmt.Fprintln(os.Stderr, "\n---")
-		fmt.Fprintln(os.Stderr, "Suggestion: add this to the engagement's own project-level ./CLAUDE.md, not the")
-		fmt.Fprintln(os.Stderr, "user-level ~/.claude/CLAUDE.md. That one loads for every Claude Code session on")
-		fmt.Fprintln(os.Stderr, "this machine, including sessions with no proxy in front of them at all. With the")
-		fmt.Fprintln(os.Stderr, "note in place, Claude understands the placeholder values it sees instead of")
+		fmt.Fprintln(os.Stderr, "Suggestion: add this to the engagement folder's own project file: ./CLAUDE.md for")
+		fmt.Fprintln(os.Stderr, "Claude Code, ./AGENTS.md for OpenCode and most other agents. Not a user-level one")
+		fmt.Fprintln(os.Stderr, "(~/.claude/CLAUDE.md, ~/.config/opencode/AGENTS.md): that loads for every session")
+		fmt.Fprintln(os.Stderr, "on this machine, including sessions with no proxy in front of them at all. With the")
+		fmt.Fprintln(os.Stderr, "note in place, the model understands the placeholder values it sees instead of")
 		fmt.Fprintln(os.Stderr, "getting confused by them.")
 		fmt.Fprintln(os.Stderr, "Run with --write <path> to append it directly, e.g.:")
 		fmt.Fprintln(os.Stderr, "  redactproxy memory --write ./CLAUDE.md")
+		fmt.Fprintln(os.Stderr, "  redactproxy memory --write ./AGENTS.md")
 		return nil
 	}
 

@@ -36,7 +36,7 @@ func runWizard(args []string) error {
 	setUsage(fs)
 	engagementFlag := fs.String("engagement", "", "engagement name (interactive picker if omitted and this folder has no marker yet; see .redactproxy-engagement)")
 	dataDir := fs.String("data-dir", "", "base directory for engagement data (default: $HOME/.redactproxy)")
-	listen := fs.String("listen", defaultListenAddr, "address the proxy will listen on; used to pre-configure this folder's Claude Code settings, must match what you actually start redactproxy with")
+	listen := fs.String("listen", defaultListenAddr, "address the proxy will listen on; used to pre-configure this folder's agent settings (Claude Code, OpenCode), must match what you actually start redactproxy with")
 	promptReminder := fs.Bool("prompt-reminder", false, "add the per-prompt reminder without asking: a Claude Code hook in this folder's settings that repeats a one-line reminder of the placeholder rules on every prompt. Helps in long sessions, where the CLAUDE.md note is far back in the conversation; costs about 60 words of input per prompt. Without this flag the wizard asks")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -878,7 +878,7 @@ func offerManualSkeletonSettings() (upstream string, envSet map[string]string, e
 	fmt.Println("  - .claude/settings.local.json's env block (currently REPLACE-ME")
 	fmt.Println("    values) to match your provider's own base URL, auth token, and")
 	fmt.Println("    model names")
-	fmt.Println("See the README's \"Multiple engagements, multiple providers\" section.")
+	fmt.Println("See https://cspf-founder.github.io/redactproxy/providers.html")
 	env := map[string]string{
 		"ANTHROPIC_API_KEY":    "", // see offerProviderSettings' doc comment
 		"ANTHROPIC_AUTH_TOKEN": manualValuePlaceholder,
