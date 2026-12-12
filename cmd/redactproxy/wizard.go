@@ -111,6 +111,8 @@ func runWizard(args []string) error {
 	// upgrade.
 	total += promptLines(reader, "Domains (one per line, blank line to finish):", "wizard "+dateStr+", domain", true, &newEntries)
 
+	attachments := offerAttachmentsSetting(reader, path)
+
 	if err := rules.WithLock(path, func() error {
 		cfg, err := rules.Load(path)
 		if err != nil {
@@ -123,8 +125,13 @@ func runWizard(args []string) error {
 		categoriesChanged, dropped := cfg.EnsureAllCategories(redact.AllCategoryInfo())
 		warnDroppedCategories(dropped)
 		cfg.Block = append(cfg.Block, newEntries...)
+		attachmentsChanged := false
+		if attachments != "" && attachments != cfg.Attachments {
+			cfg.Attachments = attachments
+			attachmentsChanged = true
+		}
 
-		if total == 0 && !categoriesChanged {
+		if total == 0 && !categoriesChanged && !attachmentsChanged {
 			fmt.Println("no entries added, nothing to save")
 			return nil
 		}
@@ -136,6 +143,8 @@ func runWizard(args []string) error {
 		}
 		if total > 0 {
 			fmt.Printf("\nsaved %d new entr%s to %s\n", total, plural(total), path)
+		} else if attachmentsChanged {
+			fmt.Printf("\nsaved the attachments setting to %s\n", path)
 		} else {
 			fmt.Printf("\nsaved %s (categories initialized, no block entries added)\n", path)
 		}
@@ -215,6 +224,27 @@ func runWizard(args []string) error {
 		fmt.Println("(run `redactproxy memory --write ./CLAUDE.md` any time to add the placeholder-value explanation)")
 	}
 	return nil
+}
+
+// offerAttachmentsSetting asks whether requests carrying a file the proxy
+// cannot redact, such as a PDF, should be blocked, defaulting to the
+// engagement's current setting (allow for a new one). It returns the
+// setting to save, or "" if the current one could not be read, in which
+// case nothing is changed.
+func offerAttachmentsSetting(r *bufio.Reader, path string) string {
+	cfg, err := rules.Load(path)
+	if err != nil {
+		fmt.Printf("(couldn't read the current attachments setting, leaving it as it is: %v)\n", err)
+		return ""
+	}
+	fmt.Println()
+	fmt.Println("File attachments (PDFs and other files) can't be redacted: the proxy")
+	fmt.Println("can't read inside them, so a client name in a PDF reaches the provider.")
+	fmt.Println("Their titles and file names, and plain-text documents, are redacted either way.")
+	if promptYesNo(r, "Block any request that carries a file attachment?", cfg.Attachments == rules.AttachmentsBlock) {
+		return rules.AttachmentsBlock
+	}
+	return rules.AttachmentsAllow
 }
 
 // offerClaudeMemory asks whether to append the placeholder-value

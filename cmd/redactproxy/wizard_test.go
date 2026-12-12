@@ -901,3 +901,20 @@ func TestOfferPromptReminder(t *testing.T) {
 		}
 	})
 }
+
+func TestOfferAttachmentsSetting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rules.json")
+	if got := offerAttachmentsSetting(bufio.NewReader(strings.NewReader("\n")), path); got != rules.AttachmentsAllow {
+		t.Errorf("bare Enter on a new engagement = %q, want allow", got)
+	}
+	if got := offerAttachmentsSetting(bufio.NewReader(strings.NewReader("y\n")), path); got != rules.AttachmentsBlock {
+		t.Errorf("yes = %q, want block", got)
+	}
+	// Re-running the wizard keeps the current setting on a bare Enter.
+	if err := (&rules.Config{Attachments: rules.AttachmentsBlock}).Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := offerAttachmentsSetting(bufio.NewReader(strings.NewReader("\n")), path); got != rules.AttachmentsBlock {
+		t.Errorf("bare Enter with block saved = %q, want block", got)
+	}
+}

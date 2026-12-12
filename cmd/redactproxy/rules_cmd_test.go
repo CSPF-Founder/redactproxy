@@ -396,3 +396,20 @@ func TestAOrAn(t *testing.T) {
 		t.Errorf("aOrAn(%q) = %q, want %q", "block", got, "")
 	}
 }
+
+func TestSetAttachmentsCore(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rules.json")
+	if err := setAttachmentsCore(path, "block"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := rules.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Attachments != rules.AttachmentsBlock {
+		t.Errorf("saved %q, want block", cfg.Attachments)
+	}
+	if err := setAttachmentsCore(path, "deny"); err == nil {
+		t.Error("an unknown value should be refused")
+	}
+}

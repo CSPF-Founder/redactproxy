@@ -427,3 +427,52 @@ func TestProxy_ChatStream_OversizedArgumentsForwardedWhole(t *testing.T) {
 		t.Errorf("arguments lost bytes: got %d bytes, want %d", len(calls[0][2]), len(args))
 	}
 }
+
+// With attachments blocked, a request carrying a PDF never reaches the
+// provider, on either API; the setting can change while running.
+func TestProxy_BlockAttachments(t *testing.T) {
+	var calls int
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer upstream.Close()
+	store, err := tokenstore.Open(filepath.Join(t.TempDir(), "tokens.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	upstreamURL, _ := url.Parse(upstream.URL)
+	srv := New(Config{Upstream: upstreamURL, Engine: redact.New(store, redact.DefaultDetectors()...)})
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	cases := map[string]string{
+		"/v1/messages":         `{"messages":[{"role":"user","content":[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"JVBERi0="}}]}]}`,
+		"/v1/chat/completions": `{"messages":[{"role":"user","content":[{"type":"file","file":{"filename":"a.pdf","file_data":"data:application/pdf;base64,JVBERi0="}}]}]}`,
+	}
+	post := func(path, body string) int {
+		resp, err := http.Post(ts.URL+path, "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	for path, body := range cases {
+		if code := post(path, body); code != http.StatusOK {
+			t.Errorf("%s allowed by default: status %d", path, code)
+		}
+	}
+	srv.SetBlockAttachments(true)
+	before := calls
+	for path, body := range cases {
+		if code := post(path, body); code != http.StatusBadRequest {
+			t.Errorf("%s with attachments blocked: status %d, want 400", path, code)
+		}
+	}
+	if calls != before {
+		t.Errorf("a blocked request reached the provider")
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -19,6 +20,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/CSPF-Founder/redactproxy/internal/debuglog"
@@ -69,6 +71,17 @@ type Server struct {
 	logger       *slog.Logger
 	debug        *debuglog.Logger
 	allowedHosts map[string]bool
+	// blockAttachments mirrors the engagement's attachments setting (see
+	// SetBlockAttachments); atomic because rules.json reloads change it
+	// while requests are in flight.
+	blockAttachments atomic.Bool
+}
+
+// SetBlockAttachments sets whether a request carrying file data the proxy
+// cannot read, such as a PDF, is refused (see jsonwalk.Options). Safe to
+// call while the server is handling requests.
+func (s *Server) SetBlockAttachments(block bool) {
+	s.blockAttachments.Store(block)
 }
 
 // Config configures a new Server. Upstream and Engine are required;
@@ -189,11 +202,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// all can still be parsed as JSON upstream, so trusting the header
 	// alone forwarded it with every real value intact.
 	if len(reqBody) > 0 && (looksLikeJSON(r.Header.Get("Content-Type")) || startsLikeJSON(reqBody)) {
-		tokenize := jsonwalk.Tokenize
+		tokenize := jsonwalk.TokenizeWith
 		if isChatCompletions(r.URL.Path) {
-			tokenize = jsonwalk.TokenizeChat
+			tokenize = jsonwalk.TokenizeChatWith
 		}
-		tokenized, err := tokenize(reqBody, s.engine.Tokenize)
+		tokenized, err := tokenize(reqBody, s.engine.Tokenize, jsonwalk.Options{BlockAttachments: s.blockAttachments.Load()})
+		if errors.Is(err, jsonwalk.ErrAttachmentBlocked) {
+			s.logger.Warn("request blocked: it carries a file attachment and this engagement blocks attachments", "err", err, "path", r.URL.Path)
+			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: this engagement does not allow file attachments such as PDFs, because their contents cannot be redacted. Remove the attachment, or set \"attachments\" to \"allow\" in the engagement's rules")
+			return
+		}
 		if err != nil {
 			// Fail closed: a redaction failure must never result in the
 			// original (possibly real-PII-bearing) body being forwarded.

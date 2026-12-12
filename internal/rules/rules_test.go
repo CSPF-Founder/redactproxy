@@ -701,3 +701,19 @@ func TestWithLock_TimesOutIfAlreadyHeld(t *testing.T) {
 		t.Fatal("expected an error when the lock is already held")
 	}
 }
+
+func TestAttachments_ValidateAndCompile(t *testing.T) {
+	for _, v := range []string{"", AttachmentsAllow, AttachmentsBlock} {
+		c := &Config{Attachments: v}
+		compiled, err := c.Compile()
+		if err != nil {
+			t.Fatalf("attachments %q: %v", v, err)
+		}
+		if compiled.BlockAttachments != (v == AttachmentsBlock) {
+			t.Errorf("attachments %q: BlockAttachments = %v", v, compiled.BlockAttachments)
+		}
+	}
+	if err := (&Config{Attachments: "deny"}).Validate(); err == nil {
+		t.Error("an unknown attachments value should not validate")
+	}
+}

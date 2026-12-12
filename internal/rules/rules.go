@@ -85,7 +85,19 @@ type Config struct {
 	// Allow entries are never redacted, even if a built-in detector
 	// would otherwise catch them, e.g. the team's own lab domain.
 	Allow []Entry `json:"allow,omitempty"`
+	// Attachments says what happens to a request carrying file data the
+	// proxy cannot read, such as a PDF: AttachmentsAllow (the default,
+	// also when empty) sends it with that data as it is, AttachmentsBlock
+	// refuses the request. Text around and inside attachments, such as a
+	// document's title or a plain-text document, is redacted either way.
+	Attachments string `json:"attachments,omitempty"`
 }
+
+// The values Config.Attachments takes.
+const (
+	AttachmentsAllow = "allow"
+	AttachmentsBlock = "block"
+)
 
 // EnsureAllCategories reconciles cfg.Categories against all (typically
 // redact.AllCategoryInfo()): every category in all gets an entry if it
@@ -306,6 +318,11 @@ func (c *Config) Save(path string) error {
 // redaction off for the whole engagement. On the block side it makes
 // every request fail. Both are rejected.
 func (c *Config) Validate() error {
+	switch c.Attachments {
+	case "", AttachmentsAllow, AttachmentsBlock:
+	default:
+		return fmt.Errorf("attachments: %q is not %q or %q", c.Attachments, AttachmentsAllow, AttachmentsBlock)
+	}
 	for i, e := range c.Block {
 		if e.Value == "" {
 			return fmt.Errorf("block[%d]: empty value -- as a non-regex entry this would match every possible input", i)
@@ -362,6 +379,9 @@ type Compiled struct {
 	// first).
 	ForcedDomains map[string]bool
 
+	// BlockAttachments is Config.Attachments == AttachmentsBlock.
+	BlockAttachments bool
+
 	// UnresolvedDomainEntries lists the Value of every Block entry with
 	// IsDomain set that DIDN'T resolve to a real domain (not domain-
 	// shaped at all, or an RFC-reserved example domain) -- these fall
@@ -382,8 +402,9 @@ func (c *Config) Compile() (*Compiled, error) {
 		return nil, err
 	}
 	out := &Compiled{
-		Disabled:      make(map[string]bool, len(c.Categories)),
-		ForcedDomains: make(map[string]bool),
+		Disabled:         make(map[string]bool, len(c.Categories)),
+		ForcedDomains:    make(map[string]bool),
+		BlockAttachments: c.Attachments == AttachmentsBlock,
 	}
 	for name, state := range c.Categories {
 		if !state.Enabled {

@@ -427,6 +427,7 @@ func runProxy(args []string) error {
 		DebugLogger:   debugLogger,
 		AllowedHosts:  splitHostList(*allowHost),
 	})
+	proxy.SetBlockAttachments(compiled.BlockAttachments)
 
 	httpServer := &http.Server{
 		Addr:              *listen,
@@ -454,6 +455,7 @@ func runProxy(args []string) error {
 		}
 		engine.SetDetectors(buildDetectors(newCompiled))
 		engine.SetAllowPatterns(effectiveAllowPatterns(newCompiled))
+		proxy.SetBlockAttachments(newCompiled.BlockAttachments)
 		logRulesState(logger, "reloaded", prevCompiled, newCompiled)
 		prevCompiled = newCompiled
 
@@ -790,6 +792,7 @@ func logRulesState(logger *slog.Logger, verb string, prev, cur *rules.Compiled) 
 		"disabled_count", len(cur.Disabled),
 		"block_entries", len(cur.Block),
 		"allow_entries", len(cur.Allow),
+		"block_attachments", cur.BlockAttachments,
 	)
 	prevDisabled := map[string]bool{}
 	if prev != nil {
