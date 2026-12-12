@@ -516,7 +516,9 @@ func (c *chatPaths) contentPart(part gjson.Result, base string) string {
 		c.text = append(c.text, base+"."+typ)
 	case "image_url", "input_audio", "video_url":
 		// Media: a URL or a base64 payload, with no text to redact, the
-		// same as an image or document block in the Messages walk.
+		// same as an image or document block in the Messages walk. Each
+		// type has its own block setting in TokenizeChatWith; a new type
+		// added here needs one there too.
 		if p := shapeProblem(part, "type", typ, "cache_control"); p != "" {
 			return fmt.Sprintf("of type %q has %s", typ, p)
 		}

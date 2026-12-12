@@ -115,3 +115,34 @@ func TestTokenizeWith_BlockImages(t *testing.T) {
 		t.Errorf("chat image: err = %v, want ErrImageBlocked", err)
 	}
 }
+
+// Every media part type the Chat walker accepts is stopped by its own
+// setting, and only by it. Found in review: video_url and input_audio went
+// out with images and attachments both blocked.
+func TestTokenizeChatWith_EachMediaTypeHasItsOwnBlock(t *testing.T) {
+	id := func(s string) (string, error) { return s, nil }
+	parts := map[string]struct {
+		part string
+		opts Options
+		err  error
+	}{
+		"image_url":   {`{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}`, Options{BlockImages: true}, ErrImageBlocked},
+		"video_url":   {`{"type":"video_url","video_url":{"url":"data:video/mp4;base64,AAAA"}}`, Options{BlockVideo: true}, ErrVideoBlocked},
+		"input_audio": {`{"type":"input_audio","input_audio":{"data":"AAAA","format":"wav"}}`, Options{BlockAudio: true}, ErrAudioBlocked},
+		"file":        {`{"type":"file","file":{"file_data":"data:application/pdf;base64,AAAA"}}`, Options{BlockAttachments: true}, ErrAttachmentBlocked},
+	}
+	for typ, c := range parts {
+		body := []byte(`{"model":"m","messages":[{"role":"user","content":[{"type":"text","text":"hi"},` + c.part + `]}]}`)
+		if _, err := TokenizeChatWith(body, id, c.opts); !errors.Is(err, c.err) {
+			t.Errorf("%s with its own block: err = %v, want %v", typ, err, c.err)
+		}
+		for other, o := range parts {
+			if other == typ {
+				continue
+			}
+			if _, err := TokenizeChatWith(body, id, o.opts); err != nil {
+				t.Errorf("%s blocked by the %s setting: %v", typ, other, err)
+			}
+		}
+	}
+}

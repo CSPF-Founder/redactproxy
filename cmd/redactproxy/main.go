@@ -429,6 +429,8 @@ func runProxy(args []string) error {
 	})
 	proxy.SetBlockAttachments(compiled.BlockAttachments)
 	proxy.SetBlockImages(compiled.BlockImages)
+	proxy.SetBlockVideo(compiled.BlockVideo)
+	proxy.SetBlockAudio(compiled.BlockAudio)
 
 	httpServer := &http.Server{
 		Addr:              *listen,
@@ -458,6 +460,8 @@ func runProxy(args []string) error {
 		engine.SetAllowPatterns(effectiveAllowPatterns(newCompiled))
 		proxy.SetBlockAttachments(newCompiled.BlockAttachments)
 		proxy.SetBlockImages(newCompiled.BlockImages)
+		proxy.SetBlockVideo(newCompiled.BlockVideo)
+		proxy.SetBlockAudio(newCompiled.BlockAudio)
 		logRulesState(logger, "reloaded", prevCompiled, newCompiled)
 		prevCompiled = newCompiled
 
@@ -838,6 +842,8 @@ func logRulesState(logger *slog.Logger, verb string, prev, cur *rules.Compiled) 
 		"allow_entries", len(cur.Allow),
 		"block_attachments", cur.BlockAttachments,
 		"block_images", cur.BlockImages,
+		"block_video", cur.BlockVideo,
+		"block_audio", cur.BlockAudio,
 	)
 	prevDisabled := map[string]bool{}
 	if prev != nil {

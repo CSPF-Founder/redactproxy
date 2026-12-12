@@ -77,6 +77,20 @@ type Server struct {
 	// rules.json reloads change them while requests are in flight.
 	blockAttachments atomic.Bool
 	blockImages      atomic.Bool
+	blockVideo       atomic.Bool
+	blockAudio       atomic.Bool
+}
+
+// SetBlockVideo sets whether a request carrying a video is refused (see
+// jsonwalk.Options). Safe to call while the server is handling requests.
+func (s *Server) SetBlockVideo(block bool) {
+	s.blockVideo.Store(block)
+}
+
+// SetBlockAudio sets whether a request carrying audio is refused (see
+// jsonwalk.Options). Safe to call while the server is handling requests.
+func (s *Server) SetBlockAudio(block bool) {
+	s.blockAudio.Store(block)
 }
 
 // SetBlockImages sets whether a request carrying an image is refused (see
@@ -236,15 +250,27 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		tokenized, err := tokenize(reqBody, s.engine.Tokenize, jsonwalk.Options{
 			BlockAttachments: s.blockAttachments.Load(),
 			BlockImages:      s.blockImages.Load(),
+			BlockVideo:       s.blockVideo.Load(),
+			BlockAudio:       s.blockAudio.Load(),
 		})
 		if errors.Is(err, jsonwalk.ErrAttachmentBlocked) {
 			s.logger.Warn("request blocked: it carries a file attachment and this engagement blocks attachments", "err", err, "path", r.URL.Path)
-			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: this engagement does not allow file attachments such as PDFs, because their contents cannot be redacted. Remove the attachment, or set \"attachments\" to \"allow\" in the engagement's rules")
+			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: this engagement does not allow file attachments such as PDFs, because their contents cannot be redacted. Remove the attachment, or allow them with `redactproxy rules attachments allow`")
+			return
+		}
+		if errors.Is(err, jsonwalk.ErrVideoBlocked) {
+			s.logger.Warn("request blocked: it carries a video and this engagement blocks video", "err", err, "path", r.URL.Path)
+			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: this engagement does not allow video, because what it shows cannot be redacted. Remove the video, or allow it with `redactproxy rules video allow`")
+			return
+		}
+		if errors.Is(err, jsonwalk.ErrAudioBlocked) {
+			s.logger.Warn("request blocked: it carries audio and this engagement blocks audio", "err", err, "path", r.URL.Path)
+			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: this engagement does not allow audio, because what it says cannot be redacted. Remove the audio, or allow it with `redactproxy rules audio allow`")
 			return
 		}
 		if errors.Is(err, jsonwalk.ErrImageBlocked) {
 			s.logger.Warn("request blocked: it carries an image and this engagement blocks images", "err", err, "path", r.URL.Path)
-			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: this engagement does not allow images, because what they show cannot be redacted. Remove the image, or set \"images\" to \"allow\" in the engagement's rules")
+			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: this engagement does not allow images, because what they show cannot be redacted. Remove the image, or allow them with `redactproxy rules images allow`")
 			return
 		}
 		if err != nil {

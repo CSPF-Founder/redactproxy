@@ -709,7 +709,8 @@ func TestAttachments_ValidateAndCompile(t *testing.T) {
 		if err != nil {
 			t.Fatalf("attachments %q: %v", v, err)
 		}
-		if compiled.BlockAttachments != (v == AttachmentsBlock) {
+		// Unset blocks: an engagement that never chose is protected.
+		if compiled.BlockAttachments != (v != AttachmentsAllow) {
 			t.Errorf("attachments %q: BlockAttachments = %v", v, compiled.BlockAttachments)
 		}
 	}
@@ -719,7 +720,17 @@ func TestAttachments_ValidateAndCompile(t *testing.T) {
 	if err := (&Config{Images: "deny"}).Validate(); err == nil {
 		t.Error("an unknown images value should not validate")
 	}
-	if c, err := (&Config{Images: MediaBlock}).Compile(); err != nil || !c.BlockImages || c.BlockAttachments {
+	if c, err := (&Config{Images: MediaBlock, Attachments: MediaAllow}).Compile(); err != nil || !c.BlockImages || c.BlockAttachments {
 		t.Errorf("images block: BlockImages=%v BlockAttachments=%v err=%v", c != nil && c.BlockImages, c != nil && c.BlockAttachments, err)
+	}
+	// Video and audio: their own settings, blocked unless allowed.
+	if c, err := (&Config{}).Compile(); err != nil || !c.BlockVideo || !c.BlockAudio || !c.BlockImages {
+		t.Errorf("unset: %+v %v", c, err)
+	}
+	if c, err := (&Config{Video: MediaAllow}).Compile(); err != nil || c.BlockVideo || !c.BlockAudio {
+		t.Errorf("video allow: %+v %v", c, err)
+	}
+	if err := (&Config{Audio: "deny"}).Validate(); err == nil {
+		t.Error("an unknown audio value should not validate")
 	}
 }

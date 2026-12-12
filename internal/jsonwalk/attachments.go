@@ -3,6 +3,7 @@ package jsonwalk
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/tidwall/gjson"
 )
@@ -25,6 +26,12 @@ type Options struct {
 	// Completions image_url part. A screenshot or a pasted picture can
 	// show client data the proxy cannot redact.
 	BlockImages bool
+	// BlockVideo blocks any request carrying a video: a Chat Completions
+	// video_url part. A video shows client data as an image does.
+	BlockVideo bool
+	// BlockAudio blocks any request carrying audio: a Chat Completions
+	// input_audio part. Recorded speech can name clients and hosts.
+	BlockAudio bool
 }
 
 // ErrAttachmentBlocked is returned, wrapped, when Options.BlockAttachments
@@ -35,9 +42,29 @@ var ErrAttachmentBlocked = errors.New("request carries a file attachment, and th
 // request.
 var ErrImageBlocked = errors.New("request carries an image, and this engagement blocks images")
 
+// ErrVideoBlocked is returned, wrapped, when Options.BlockVideo stops a
+// request.
+var ErrVideoBlocked = errors.New("request carries a video, and this engagement blocks video")
+
+// ErrAudioBlocked is returned, wrapped, when Options.BlockAudio stops a
+// request.
+var ErrAudioBlocked = errors.New("request carries audio, and this engagement blocks audio")
+
+// mediaCheck is one kind of media, how an API shape marks it, and whether
+// it is blocked.
+type mediaCheck struct {
+	block   bool
+	matches func(gjson.Result) bool
+	err     error
+}
+
 // TokenizeWith is Tokenize with opts applied.
 func TokenizeWith(raw []byte, tf func(string) (string, error), opts Options) ([]byte, error) {
-	if err := checkMedia(raw, opts, isOpaqueDocument, isImageBlock); err != nil {
+	// The Messages API has no video or audio blocks.
+	if err := checkMedia(raw,
+		mediaCheck{opts.BlockAttachments, isOpaqueDocument, ErrAttachmentBlocked},
+		mediaCheck{opts.BlockImages, isImageBlock, ErrImageBlocked},
+	); err != nil {
 		return nil, err
 	}
 	return Tokenize(raw, tf)
@@ -45,27 +72,31 @@ func TokenizeWith(raw []byte, tf func(string) (string, error), opts Options) ([]
 
 // TokenizeChatWith is TokenizeChat with opts applied.
 func TokenizeChatWith(raw []byte, tf func(string) (string, error), opts Options) ([]byte, error) {
-	if err := checkMedia(raw, opts, isChatFilePart, isChatImagePart); err != nil {
+	// One check per media part type contentPart accepts (see chatMediaParts).
+	if err := checkMedia(raw,
+		mediaCheck{opts.BlockAttachments, isChatFilePart, ErrAttachmentBlocked},
+		mediaCheck{opts.BlockImages, isChatPart("image_url"), ErrImageBlocked},
+		mediaCheck{opts.BlockVideo, isChatPart("video_url"), ErrVideoBlocked},
+		mediaCheck{opts.BlockAudio, isChatPart("input_audio"), ErrAudioBlocked},
+	); err != nil {
 		return nil, err
 	}
 	return TokenizeChat(raw, tf)
 }
 
-// checkMedia applies opts' blocks to raw, given how this API shape marks
-// an attachment and an image.
-func checkMedia(raw []byte, opts Options, isAttachment, isImage func(gjson.Result) bool) error {
-	if (!opts.BlockAttachments && !opts.BlockImages) || !gjson.ValidBytes(raw) {
+// checkMedia returns the error of the first blocked kind of media found
+// in raw, in the order given.
+func checkMedia(raw []byte, checks ...mediaCheck) error {
+	if !slices.ContainsFunc(checks, func(c mediaCheck) bool { return c.block }) || !gjson.ValidBytes(raw) {
 		return nil
 	}
 	root := gjson.ParseBytes(raw)
-	if opts.BlockAttachments {
-		if where := findAttachment(root, isAttachment); where != "" {
-			return fmt.Errorf("%w (at %s)", ErrAttachmentBlocked, where)
+	for _, c := range checks {
+		if !c.block {
+			continue
 		}
-	}
-	if opts.BlockImages {
-		if where := findAttachment(root, isImage); where != "" {
-			return fmt.Errorf("%w (at %s)", ErrImageBlocked, where)
+		if where := findAttachment(root, c.matches); where != "" {
+			return fmt.Errorf("%w (at %s)", c.err, where)
 		}
 	}
 	return nil
@@ -76,9 +107,13 @@ func isImageBlock(v gjson.Result) bool {
 	return v.Get("type").String() == "image" && v.Get("source").IsObject()
 }
 
-// isChatImagePart reports whether v is a Chat Completions image part.
-func isChatImagePart(v gjson.Result) bool {
-	return v.Get("type").String() == "image_url" && v.Get("image_url").Exists()
+// isChatPart returns a test for a Chat Completions content part of the
+// given media type: image_url, video_url or input_audio, each carrying its
+// payload in a field named after the type.
+func isChatPart(typ string) func(gjson.Result) bool {
+	return func(v gjson.Result) bool {
+		return v.Get("type").String() == typ && v.Get(typ).Exists()
+	}
 }
 
 // findAttachment returns the path of the first object anywhere in v that

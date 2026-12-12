@@ -58,16 +58,16 @@ func runRules(args []string) error {
 		return rulesAdd(args[1:], true)
 	case "remove":
 		return rulesRemove(args[1:])
-	case "attachments", "images":
+	case "attachments", "images", "video", "audio":
 		return rulesMedia(args[0], args[1:])
 	case "-h", "-help", "--help", "help":
 		printRulesUsage()
 		return nil
 	default:
 		if strings.HasPrefix(args[0], "-") {
-			return fmt.Errorf("no rules subcommand given (got the flag %q first); the subcommand (show, validate, enable, disable, block, allow, remove, attachments, or images) must come immediately after \"rules\", before any flags, e.g. \"redactproxy rules show --engagement foo\"", args[0])
+			return fmt.Errorf("no rules subcommand given (got the flag %q first); the subcommand (show, validate, enable, disable, block, allow, remove, attachments, images, video, or audio) must come immediately after \"rules\", before any flags, e.g. \"redactproxy rules show --engagement foo\"", args[0])
 		}
-		return fmt.Errorf("unknown rules subcommand %q (want show, validate, enable, disable, block, allow, remove, attachments, or images; run `redactproxy rules` with no arguments for details)", args[0])
+		return fmt.Errorf("unknown rules subcommand %q (want show, validate, enable, disable, block, allow, remove, attachments, images, video, or audio; run `redactproxy rules` with no arguments for details)", args[0])
 	}
 }
 
@@ -96,13 +96,15 @@ silently do the wrong thing:
     redactproxy rules remove [--engagement NAME] [--data-dir DIR] <value>
       removes the value from block and/or allow, whichever it's in.
 
-  FILE ATTACHMENTS AND IMAGES: a PDF, another file, or an image, whose
-  contents the proxy cannot read, so cannot redact. Text around and inside
-  attachments is redacted either way.
+  ATTACHMENTS, IMAGES, VIDEO AND AUDIO: a PDF or another file, an image, a
+  video or a recording, whose contents the proxy cannot read, so cannot
+  redact. Text around and inside attachments is redacted either way.
     redactproxy rules attachments [--engagement NAME] [--data-dir DIR] allow|block
     redactproxy rules images      [--engagement NAME] [--data-dir DIR] allow|block
-      allow (the default) sends them as they are; block refuses any request
-      carrying one.
+    redactproxy rules video       [--engagement NAME] [--data-dir DIR] allow|block
+    redactproxy rules audio       [--engagement NAME] [--data-dir DIR] allow|block
+      block (the default) refuses any request carrying one; allow sends
+      them as they are.
 
 Also: ` + "`rules validate`" + ` (checks rules.json without starting the proxy).
 
@@ -155,13 +157,16 @@ func showRulesCore(engagement, path string) error {
 	fmt.Println()
 	printEntries("Allow", cfg.Allow, cfg.Block, false)
 	fmt.Println()
-	for _, kind := range []string{"attachments", "images"} {
+	for _, kind := range mediaKindOrder {
 		fmt.Printf("%s: %s\n", mediaKinds[kind].label, mediaSetting(cfg, kind))
 	}
 	return nil
 }
 
-// mediaKinds are the settings `rules attachments` and `rules images`
+// mediaKindOrder is the order rules show lists the media settings in.
+var mediaKindOrder = []string{"attachments", "images", "video", "audio"}
+
+// mediaKinds are the settings `rules attachments|images|video|audio`
 // change: for each, how rules show describes it, and its field.
 var mediaKinds = map[string]struct {
 	label string
@@ -169,11 +174,13 @@ var mediaKinds = map[string]struct {
 }{
 	"attachments": {"File attachments (PDFs and other files the proxy cannot redact)", func(c *rules.Config) *string { return &c.Attachments }},
 	"images":      {"Images (screenshots and pictures, which can show client data)", func(c *rules.Config) *string { return &c.Images }},
+	"video":       {"Video (which can show client data)", func(c *rules.Config) *string { return &c.Video }},
+	"audio":       {"Audio (recorded speech, which can name clients and hosts)", func(c *rules.Config) *string { return &c.Audio }},
 }
 
 // mediaSetting is one of cfg's media settings as rules show prints it.
 func mediaSetting(cfg *rules.Config, kind string) string {
-	if *mediaKinds[kind].field(cfg) == rules.MediaBlock {
+	if rules.MediaBlocked(*mediaKinds[kind].field(cfg)) {
 		return "block (requests carrying one are refused)"
 	}
 	return "allow (sent as they are)"
@@ -191,7 +198,7 @@ func rulesMedia(kind string, args []string) error {
 	return setMediaCore(path, kind, ef.fs.Arg(0))
 }
 
-// setMediaCore sets the engagement's attachments or images setting (kind)
+// setMediaCore sets one of the engagement's media settings (kind)
 // to value, "allow" or "block". Split out so the running proxy's console
 // can call it too; see showRulesCore.
 func setMediaCore(path, kind, value string) error {
@@ -207,12 +214,10 @@ func setMediaCore(path, kind, value string) error {
 		if err != nil {
 			return err
 		}
+		// Compared with what is written, so "block" on an unset setting
+		// (block by default) is saved explicitly.
 		field := mk.field(cfg)
-		current := *field
-		if current == "" {
-			current = rules.MediaAllow
-		}
-		if current == value {
+		if *field == value {
 			fmt.Printf("%s are already set to %s, nothing to do\n", kind, value)
 			return nil
 		}

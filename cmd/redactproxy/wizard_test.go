@@ -916,8 +916,8 @@ func TestOfferPromptReminder(t *testing.T) {
 
 func TestOfferMediaSettings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rules.json")
-	if a, i := offerMediaSettings(bufio.NewReader(strings.NewReader("\n\n")), path); a != rules.MediaAllow || i != rules.MediaAllow {
-		t.Errorf("bare Enter on a new engagement = %q, %q, want allow, allow", a, i)
+	if a, i := offerMediaSettings(bufio.NewReader(strings.NewReader("\n\n")), path); a != rules.MediaBlock || i != rules.MediaBlock {
+		t.Errorf("bare Enter on a new engagement = %q, %q, want block, block", a, i)
 	}
 	if a, i := offerMediaSettings(bufio.NewReader(strings.NewReader("y\nn\n")), path); a != rules.MediaBlock || i != rules.MediaAllow {
 		t.Errorf("yes, no = %q, %q, want block, allow", a, i)

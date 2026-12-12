@@ -85,18 +85,27 @@ type Config struct {
 	// Allow entries are never redacted, even if a built-in detector
 	// would otherwise catch them, e.g. the team's own lab domain.
 	Allow []Entry `json:"allow,omitempty"`
-	// Attachments says what happens to a request carrying file data the
-	// proxy cannot read, such as a PDF: AttachmentsAllow (the default,
-	// also when empty) sends it with that data as it is, AttachmentsBlock
-	// refuses the request. Text around and inside attachments, such as a
-	// document's title or a plain-text document, is redacted either way.
+	// Attachments, Images, Video and Audio say what happens to a request
+	// carrying that kind of media, whose contents the proxy cannot read and
+	// so cannot redact: MediaBlock (the default, also when empty) refuses
+	// the request, MediaAllow sends it as it is. Text around and inside
+	// them, such as a document's title or a plain-text document, is
+	// redacted either way.
+	//
+	// Attachments: file data such as a PDF.
 	Attachments string `json:"attachments,omitempty"`
-	// Images says what happens to a request carrying an image, such as a
-	// screenshot, which can show client data the proxy cannot redact:
-	// MediaAllow (the default, also when empty) sends it, MediaBlock
-	// refuses the request.
+	// Images: a screenshot or picture, which can show client data.
 	Images string `json:"images,omitempty"`
+	// Video: a video (Chat Completions video_url).
+	Video string `json:"video,omitempty"`
+	// Audio: recorded sound (Chat Completions input_audio), which can name
+	// clients and hosts.
+	Audio string `json:"audio,omitempty"`
 }
+
+// MediaBlocked reports whether a media setting blocks: anything but an
+// explicit MediaAllow, so an engagement that never set it is protected.
+func MediaBlocked(setting string) bool { return setting != MediaAllow }
 
 // The values Config.Attachments and Config.Images take.
 const (
@@ -326,7 +335,7 @@ func (c *Config) Save(path string) error {
 // redaction off for the whole engagement. On the block side it makes
 // every request fail. Both are rejected.
 func (c *Config) Validate() error {
-	for name, v := range map[string]string{"attachments": c.Attachments, "images": c.Images} {
+	for name, v := range map[string]string{"attachments": c.Attachments, "images": c.Images, "video": c.Video, "audio": c.Audio} {
 		switch v {
 		case "", MediaAllow, MediaBlock:
 		default:
@@ -389,10 +398,12 @@ type Compiled struct {
 	// first).
 	ForcedDomains map[string]bool
 
-	// BlockAttachments is Config.Attachments == MediaBlock.
+	// BlockAttachments, BlockImages, BlockVideo and BlockAudio are the
+	// media settings, each MediaBlocked.
 	BlockAttachments bool
-	// BlockImages is Config.Images == MediaBlock.
-	BlockImages bool
+	BlockImages      bool
+	BlockVideo       bool
+	BlockAudio       bool
 
 	// UnresolvedDomainEntries lists the Value of every Block entry with
 	// IsDomain set that DIDN'T resolve to a real domain (not domain-
@@ -416,8 +427,10 @@ func (c *Config) Compile() (*Compiled, error) {
 	out := &Compiled{
 		Disabled:         make(map[string]bool, len(c.Categories)),
 		ForcedDomains:    make(map[string]bool),
-		BlockAttachments: c.Attachments == MediaBlock,
-		BlockImages:      c.Images == MediaBlock,
+		BlockAttachments: MediaBlocked(c.Attachments),
+		BlockImages:      MediaBlocked(c.Images),
+		BlockVideo:       MediaBlocked(c.Video),
+		BlockAudio:       MediaBlocked(c.Audio),
 	}
 	for name, state := range c.Categories {
 		if !state.Enabled {

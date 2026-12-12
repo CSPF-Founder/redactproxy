@@ -164,6 +164,9 @@ func runWizard(args []string) error {
 
 	fmt.Println()
 	client := offerClientChoice(reader)
+	if client != clientClaudeCode {
+		offerVideoAudioSettings(reader, path)
+	}
 
 	if client.claudeCode() {
 		fmt.Println()
@@ -298,7 +301,7 @@ func runWizard(args []string) error {
 
 // offerMediaSettings asks whether requests carrying a file attachment
 // (such as a PDF) or an image should be blocked, each defaulting to the
-// engagement's current setting (allow for a new one). It returns the
+// engagement's current setting (block for a new one). It returns the
 // settings to save, or "" for both if the current ones could not be read,
 // in which case nothing is changed. Both can be changed later with
 // `redactproxy rules attachments|images allow|block`.
@@ -319,9 +322,47 @@ func offerMediaSettings(r *bufio.Reader, path string) (attachments, images strin
 	fmt.Println("proxy can't read inside them, so a client name in a PDF or a screenshot")
 	fmt.Println("reaches the provider. Titles, file names and plain-text documents are")
 	fmt.Println("redacted either way. Blocking one refuses any request that carries it.")
-	attachments = pick(promptYesNo(r, "Block file attachments?", cfg.Attachments == rules.MediaBlock))
-	images = pick(promptYesNo(r, "Block images (this also stops screenshots and pasted pictures)?", cfg.Images == rules.MediaBlock))
+	attachments = pick(promptYesNo(r, "Block file attachments?", rules.MediaBlocked(cfg.Attachments)))
+	images = pick(promptYesNo(r, "Block images (this also stops screenshots and pasted pictures)?", rules.MediaBlocked(cfg.Images)))
 	return attachments, images
+}
+
+// offerVideoAudioSettings asks whether requests carrying a video or audio
+// should be blocked, each defaulting to the current setting (block for a
+// new engagement), and saves the answers. Only OpenCode and other agents
+// on the Chat Completions API can send these; Claude Code cannot, so it is
+// not asked for a Claude Code-only folder.
+func offerVideoAudioSettings(r *bufio.Reader, path string) {
+	cfg, err := rules.Load(path)
+	if err != nil {
+		fmt.Printf("(couldn't read the current video and audio settings, leaving them as they are: %v)\n", err)
+		return
+	}
+	pick := func(block bool) string {
+		if block {
+			return rules.MediaBlock
+		}
+		return rules.MediaAllow
+	}
+	fmt.Println()
+	fmt.Println("OpenCode can also send video and audio, which can't be redacted either.")
+	video := pick(promptYesNo(r, "Block video?", rules.MediaBlocked(cfg.Video)))
+	audio := pick(promptYesNo(r, "Block audio (recordings and voice clips)?", rules.MediaBlocked(cfg.Audio)))
+	if video == cfg.Video && audio == cfg.Audio {
+		return
+	}
+	if err := rules.WithLock(path, func() error {
+		cfg, err := rules.Load(path)
+		if err != nil {
+			return err
+		}
+		cfg.Video, cfg.Audio = video, audio
+		return cfg.Save(path)
+	}); err != nil {
+		fmt.Printf("could not save the video and audio settings: %v\n", err)
+		return
+	}
+	fmt.Printf("saved the video and audio settings to %s\n", path)
 }
 
 // offerClaudeMemory asks whether to append the placeholder-value
