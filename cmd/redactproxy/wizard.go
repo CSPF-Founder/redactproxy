@@ -380,6 +380,8 @@ const (
 	zaiPrimaryModel      = "glm-5.4[1m]"
 	zaiBackgroundModel   = "glm-5.3-flash[1m]"
 	zaiAPITimeoutMS      = "3000000"
+	zaiModelsCheckedOn   = "2026-12-12"
+	zaiModelsDocsURL     = "https://docs.z.ai/devpack/tool/claude"
 	zaiAutoCompactWindow = "1000000"
 )
 
@@ -473,6 +475,9 @@ func offerProviderSettings(r *bufio.Reader, currentUpstream string) (upstream st
 func offerZAISettings(r *bufio.Reader) (upstream string, envSet map[string]string, envRemove []string) {
 	fmt.Printf("z.ai: using its published endpoint (%s) and model names\n", zaiUpstreamURL)
 	fmt.Printf("(%s for the main model, %s for background/haiku tasks).\n", zaiPrimaryModel, zaiBackgroundModel)
+	fmt.Printf("NOTE: these model names were current on %s and z.ai changes them over time.\n", zaiModelsCheckedOn)
+	fmt.Printf("Check %s and, if they differ, edit the model\n", zaiModelsDocsURL)
+	fmt.Println("values in this folder's .claude/settings.local.json after the wizard finishes.")
 	fmt.Println("Enter your z.ai API key (blank to keep this folder's existing one, if any):")
 	fmt.Print("> ")
 	token, _ := r.ReadString('\n')
