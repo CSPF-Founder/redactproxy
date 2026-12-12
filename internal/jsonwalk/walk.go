@@ -35,7 +35,11 @@ import (
 //     server-executed: web search/fetch, code execution, and tool
 //     search all run on Anthropic's own infrastructure and never touch
 //     local real client data, so there's nothing here to protect.
-//   - Images and documents are binary/base64 payloads, not text PII.
+//   - Images are binary/base64 payloads, not text.
+//
+// Documents are not here: their title and context are text, and so is a
+// plain-text or content-block source, so they get their own routing (see
+// documentPaths). Only a document's binary data passes unscanned.
 //
 // mcp_tool_use / mcp_tool_result are deliberately NOT here: unlike the
 // server-executed tools above, an MCP server is local infrastructure the
@@ -56,7 +60,6 @@ var skipBlockTypes = map[string]bool{
 	"text_editor_code_execution_tool_result": true,
 	"tool_search_tool_result":                true,
 	"image":                                  true,
-	"document":                               true,
 	"container_upload":                       true,
 }
 
@@ -802,6 +805,15 @@ func collectBlockArrayPaths(blocks gjson.Result, basePath string, paths *[]strin
 		switch typ {
 		case "text":
 			*paths = append(*paths, blockBase+".text")
+		case "document":
+			docPaths, p := documentPaths(block, blockBase)
+			if p != "" {
+				if unknownType == "" {
+					unknownType = fmt.Sprintf("document (%s)", p)
+				}
+			} else {
+				*paths = append(*paths, docPaths...)
+			}
 		case "tool_result", "mcp_tool_result":
 			tc := block.Get("content")
 			if tc.Type == gjson.String {
@@ -814,6 +826,15 @@ func collectBlockArrayPaths(blocks gjson.Result, basePath string, paths *[]strin
 						*paths = append(*paths, fmt.Sprintf("%s.content.%d.text", blockBase, ti.Int()))
 					case skipBlockTypes[subType]:
 						// intentionally skipped, e.g. an image sub-block
+					case subType == "document":
+						docPaths, p := documentPaths(sub, fmt.Sprintf("%s.content.%d", blockBase, ti.Int()))
+						if p != "" {
+							if unknownType == "" {
+								unknownType = fmt.Sprintf("document (%s)", p)
+							}
+						} else {
+							*paths = append(*paths, docPaths...)
+						}
 					case subType == "tool_reference":
 						// Client-side tool search (Claude Code's
 						// ToolSearch) returns these to load a deferred
