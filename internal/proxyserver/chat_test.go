@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CSPF-Founder/redactproxy/internal/debuglog"
 	"github.com/CSPF-Founder/redactproxy/internal/redact"
@@ -550,5 +551,47 @@ func TestProxy_UnwalkedOpenAIPathsBlocked(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || calls != 1 {
 		t.Errorf("GET /v1/models: status %d, calls %d; want it forwarded", resp.StatusCode, calls)
+	}
+}
+
+// TestProxy_ChatStream_EndsAtDone: the relay must finish at [DONE] even
+// when the upstream keeps the connection open after it, instead of waiting
+// for an end of body that a client like OpenCode, which hangs up on [DONE],
+// never waits for.
+func TestProxy_ChatStream_EndsAtDone(t *testing.T) {
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, chatFrame(`{"content":"hello"}`, "stop"))
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+		w.(http.Flusher).Flush()
+		select { // hold the connection open after [DONE]
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer upstream.Close()
+	defer close(release)
+	proxy, _, _ := newTestServerWithDebug(t, upstream, debuglog.Off)
+
+	done := make(chan []byte, 1)
+	go func() {
+		resp, err := http.Post(proxy.URL+"/v1/chat/completions", "application/json",
+			strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}],"stream":true}`))
+		if err != nil {
+			done <- nil
+			return
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		done <- b
+	}()
+	select {
+	case b := <-done:
+		if !strings.Contains(string(b), "[DONE]") || !strings.Contains(string(b), "hello") {
+			t.Fatalf("stream incomplete: %q", b)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the proxy kept the stream open after [DONE]")
 	}
 }

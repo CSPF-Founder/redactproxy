@@ -3,6 +3,7 @@ package proxyserver
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -158,7 +159,7 @@ func (s *Server) proxySSE(w http.ResponseWriter, resp *http.Response, path strin
 	for {
 		event, data, ok, err := readSSEFrame(reader)
 		if err != nil {
-			s.logger.Error("sse read error", "err", err)
+			s.logSSEReadError(err)
 			s.flushOpenBlocks(w, flusher, blocks, path)
 			return
 		}
@@ -434,6 +435,17 @@ func indexOf(evt map[string]any) int {
 // readSSEFrame reads one SSE frame (a run of "event:"/"data:" lines
 // terminated by a blank line) from r. ok is false only on a clean EOF
 // with no partial frame pending.
+// logSSEReadError logs a failed read of an upstream stream. A read
+// canceled because the client hung up is the client's choice, not a
+// fault, so it is logged at debug level; anything else is an error.
+func (s *Server) logSSEReadError(err error) {
+	if errors.Is(err, context.Canceled) {
+		s.logger.Debug("client closed the stream before it ended", "err", err)
+		return
+	}
+	s.logger.Error("sse read error", "err", err)
+}
+
 func readSSEFrame(r *bufio.Reader) (event, data string, ok bool, err error) {
 	var dataLines []string
 	sawAnyField := false

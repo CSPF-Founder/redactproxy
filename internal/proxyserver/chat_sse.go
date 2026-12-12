@@ -79,7 +79,7 @@ func (s *Server) proxyChatSSE(w http.ResponseWriter, resp *http.Response, path s
 	for {
 		event, data, ok, err := readSSEFrame(reader)
 		if err != nil {
-			s.logger.Error("sse read error", "err", err)
+			s.logSSEReadError(err)
 			cs.flushAll()
 			return
 		}
@@ -92,9 +92,13 @@ func (s *Server) proxyChatSSE(w http.ResponseWriter, resp *http.Response, path s
 		}
 		s.debug.FullSSEFrame(path, "upstream", event, data)
 		if strings.TrimSpace(data) == "[DONE]" {
+			// [DONE] is the end of the stream. Clients such as OpenCode
+			// close the connection on it, so reading on, for an end of
+			// the body the client no longer waits for, only turned their
+			// normal hang-up into a logged error.
 			cs.flushAll()
 			cs.write(event, data)
-			continue
+			return
 		}
 		cs.chunk(event, data)
 	}
