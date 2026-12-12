@@ -76,9 +76,13 @@ const (
 )
 
 // zaiPlan says which of z.ai's OpenAI-format endpoints a key belongs on.
-// z.ai's docs give a separate endpoint for the GLM Coding Plan and warn
-// that a wrong base URL loses the plan's quota. Its Anthropic endpoint is
-// the same for both.
+// z.ai issues two kinds of key: Coding Plan keys, made on the Coding Plan
+// page, and standard API keys for pay-as-you-go. Its docs give the Coding
+// Plan its own endpoint. A call to the pay-as-you-go endpoint is billed
+// to the account balance even with a Coding Plan key, and z.ai answers it
+// normally, so nothing at request time shows the mistake (checked against
+// a billing export, 2026-12-12). Its Anthropic endpoint is the same for
+// both.
 type zaiPlan struct{ coding bool }
 
 func (p zaiPlan) chatPath() string {
@@ -102,12 +106,13 @@ func (p zaiPlan) openCodeLoginChoice() string {
 	return "Z.AI"
 }
 
-// offerZAIPlan asks which z.ai plan the key is on. The Coding Plan is the
-// default: it is what z.ai sells for coding agents.
+// offerZAIPlan asks which kind of z.ai key will be used, as z.ai's own
+// key pages name them. A Coding Plan key is the default: it is what z.ai
+// sells for coding agents.
 func offerZAIPlan(r *bufio.Reader) zaiPlan {
-	fmt.Println("Which z.ai plan is your API key on?")
-	fmt.Println("  1) GLM Coding Plan (uses " + zaiCodingPath + ")")
-	fmt.Println("  2) Pay-as-you-go API (uses " + zaiGeneralPath + ")")
+	fmt.Println("Which kind of z.ai API key do you have?")
+	fmt.Println("  1) Coding Plan key")
+	fmt.Println("  2) Standard API key (pay-as-you-go)")
 	fmt.Print("> ")
 	line, _ := r.ReadString('\n')
 	switch choice := strings.TrimSpace(line); choice {
@@ -116,7 +121,7 @@ func offerZAIPlan(r *bufio.Reader) zaiPlan {
 	case "2":
 		return zaiPlan{coding: false}
 	default:
-		fmt.Printf("  %q not recognized as 1 or 2; using the GLM Coding Plan\n", choice)
+		fmt.Printf("  %q not recognized as 1 or 2; using a Coding Plan key\n", choice)
 		return zaiPlan{coding: true}
 	}
 }
@@ -186,7 +191,7 @@ func reportZAIKeyCheck(key string, plan *zaiPlan) {
 	if err := zaiKeyCheck(key, plan); err != nil {
 		fmt.Printf("WARNING: the key check failed: %v\n", err)
 		if plan != nil {
-			fmt.Println("Check the key, and that the plan you picked is the one it belongs to.")
+			fmt.Println("Check the key, and that it is the kind of key you picked.")
 		}
 		return
 	}
