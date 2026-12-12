@@ -480,11 +480,11 @@ func isChatCompletions(path string) bool {
 }
 
 // blockedRequestReason is what the client is told when redaction fails.
-// Only causes whose message cannot carry a request value are named: the
-// walker's shape errors, and running out of IPv4 network placeholders.
-// Any other error (a detector or a token mint failing) can quote the
-// value it failed on, so it gets the generic message; the console log
-// has the detail.
+// Named causes: the walker's shape errors, whose message may quote an
+// unrecognized key or type from the request (see jsonwalk.ShapeError),
+// and running out of IPv4 network placeholders. Any other error (a
+// detector or a token mint failing) can quote a detected real value, so
+// it gets the generic message; the console log has the detail.
 func blockedRequestReason(err error) (status int, kind, msg string) {
 	var shape *jsonwalk.ShapeError
 	switch {

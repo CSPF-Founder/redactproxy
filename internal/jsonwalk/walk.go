@@ -97,8 +97,11 @@ func Tokenize(raw []byte, tf func(string) (string, error)) ([]byte, error) {
 
 // ShapeError is a request refused for its shape: invalid JSON or UTF-8,
 // a duplicate key, or a field or block type a walker does not know. Its
-// message names only structure (field names, types, positions), never a
-// value from the request, so the proxy can pass it to the client.
+// message names the structure: field names, positions, and the key or
+// type value that was not recognized, which comes from the request. The
+// proxy passes it back to the client that sent it, which has that text
+// already; it is not sent upstream, and if the client sends it back as
+// history it is redacted like any other text.
 type ShapeError struct{ msg string }
 
 func (e *ShapeError) Error() string { return e.msg }
