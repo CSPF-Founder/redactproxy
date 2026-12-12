@@ -58,16 +58,16 @@ func runRules(args []string) error {
 		return rulesAdd(args[1:], true)
 	case "remove":
 		return rulesRemove(args[1:])
-	case "attachments":
-		return rulesAttachments(args[1:])
+	case "attachments", "images":
+		return rulesMedia(args[0], args[1:])
 	case "-h", "-help", "--help", "help":
 		printRulesUsage()
 		return nil
 	default:
 		if strings.HasPrefix(args[0], "-") {
-			return fmt.Errorf("no rules subcommand given (got the flag %q first); the subcommand (show, validate, enable, disable, block, allow, remove, or attachments) must come immediately after \"rules\", before any flags, e.g. \"redactproxy rules show --engagement foo\"", args[0])
+			return fmt.Errorf("no rules subcommand given (got the flag %q first); the subcommand (show, validate, enable, disable, block, allow, remove, attachments, or images) must come immediately after \"rules\", before any flags, e.g. \"redactproxy rules show --engagement foo\"", args[0])
 		}
-		return fmt.Errorf("unknown rules subcommand %q (want show, validate, enable, disable, block, allow, remove, or attachments; run `redactproxy rules` with no arguments for details)", args[0])
+		return fmt.Errorf("unknown rules subcommand %q (want show, validate, enable, disable, block, allow, remove, attachments, or images; run `redactproxy rules` with no arguments for details)", args[0])
 	}
 }
 
@@ -96,11 +96,13 @@ silently do the wrong thing:
     redactproxy rules remove [--engagement NAME] [--data-dir DIR] <value>
       removes the value from block and/or allow, whichever it's in.
 
-  FILE ATTACHMENTS: a PDF or other file the proxy cannot read, so cannot
-  redact. Text around and inside attachments is redacted either way.
+  FILE ATTACHMENTS AND IMAGES: a PDF, another file, or an image, whose
+  contents the proxy cannot read, so cannot redact. Text around and inside
+  attachments is redacted either way.
     redactproxy rules attachments [--engagement NAME] [--data-dir DIR] allow|block
-      allow (the default) sends the file's data as it is; block refuses any
-      request carrying one.
+    redactproxy rules images      [--engagement NAME] [--data-dir DIR] allow|block
+      allow (the default) sends them as they are; block refuses any request
+      carrying one.
 
 Also: ` + "`rules validate`" + ` (checks rules.json without starting the proxy).
 
@@ -153,55 +155,72 @@ func showRulesCore(engagement, path string) error {
 	fmt.Println()
 	printEntries("Allow", cfg.Allow, cfg.Block, false)
 	fmt.Println()
-	fmt.Printf("File attachments (PDFs and other files the proxy cannot redact): %s\n", attachmentsSetting(cfg))
+	for _, kind := range []string{"attachments", "images"} {
+		fmt.Printf("%s: %s\n", mediaKinds[kind].label, mediaSetting(cfg, kind))
+	}
 	return nil
 }
 
-// attachmentsSetting is cfg's attachments setting as rules show prints it.
-func attachmentsSetting(cfg *rules.Config) string {
-	if cfg.Attachments == rules.AttachmentsBlock {
+// mediaKinds are the settings `rules attachments` and `rules images`
+// change: for each, how rules show describes it, and its field.
+var mediaKinds = map[string]struct {
+	label string
+	field func(*rules.Config) *string
+}{
+	"attachments": {"File attachments (PDFs and other files the proxy cannot redact)", func(c *rules.Config) *string { return &c.Attachments }},
+	"images":      {"Images (screenshots and pictures, which can show client data)", func(c *rules.Config) *string { return &c.Images }},
+}
+
+// mediaSetting is one of cfg's media settings as rules show prints it.
+func mediaSetting(cfg *rules.Config, kind string) string {
+	if *mediaKinds[kind].field(cfg) == rules.MediaBlock {
 		return "block (requests carrying one are refused)"
 	}
 	return "allow (sent as they are)"
 }
 
-func rulesAttachments(args []string) error {
-	ef := newEngagementFlags("redactproxy rules attachments")
+func rulesMedia(kind string, args []string) error {
+	ef := newEngagementFlags("redactproxy rules " + kind)
 	_, path, err := ef.parse(args, rulesPathFor)
 	if err != nil {
 		return err
 	}
 	if ef.fs.NArg() != 1 {
-		return fmt.Errorf("usage: redactproxy rules attachments allow|block; flags must come before the value")
+		return fmt.Errorf("usage: redactproxy rules %s allow|block; flags must come before the value", kind)
 	}
-	return setAttachmentsCore(path, ef.fs.Arg(0))
+	return setMediaCore(path, kind, ef.fs.Arg(0))
 }
 
-// setAttachmentsCore sets the engagement's attachments setting to value,
-// "allow" or "block". Split out so the running proxy's console can call it
-// too; see showRulesCore.
-func setAttachmentsCore(path, value string) error {
-	if value != rules.AttachmentsAllow && value != rules.AttachmentsBlock {
-		return fmt.Errorf("attachments must be %q or %q, not %q", rules.AttachmentsAllow, rules.AttachmentsBlock, value)
+// setMediaCore sets the engagement's attachments or images setting (kind)
+// to value, "allow" or "block". Split out so the running proxy's console
+// can call it too; see showRulesCore.
+func setMediaCore(path, kind, value string) error {
+	mk, ok := mediaKinds[kind]
+	if !ok {
+		return fmt.Errorf("unknown setting %q", kind)
+	}
+	if value != rules.MediaAllow && value != rules.MediaBlock {
+		return fmt.Errorf("%s must be %q or %q, not %q", kind, rules.MediaAllow, rules.MediaBlock, value)
 	}
 	return rules.WithLock(path, func() error {
 		cfg, err := rules.Load(path)
 		if err != nil {
 			return err
 		}
-		current := cfg.Attachments
+		field := mk.field(cfg)
+		current := *field
 		if current == "" {
-			current = rules.AttachmentsAllow
+			current = rules.MediaAllow
 		}
 		if current == value {
-			fmt.Printf("attachments are already set to %s, nothing to do\n", value)
+			fmt.Printf("%s are already set to %s, nothing to do\n", kind, value)
 			return nil
 		}
-		cfg.Attachments = value
+		*field = value
 		if err := cfg.Save(path); err != nil {
 			return err
 		}
-		fmt.Printf("file attachments: %s\n", attachmentsSetting(cfg))
+		fmt.Printf("%s: %s\n", mk.label, mediaSetting(cfg, kind))
 		fmt.Println("if redactproxy is already running for this engagement, this applies within a couple of seconds, no restart needed")
 		return nil
 	})

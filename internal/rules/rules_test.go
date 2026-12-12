@@ -716,4 +716,10 @@ func TestAttachments_ValidateAndCompile(t *testing.T) {
 	if err := (&Config{Attachments: "deny"}).Validate(); err == nil {
 		t.Error("an unknown attachments value should not validate")
 	}
+	if err := (&Config{Images: "deny"}).Validate(); err == nil {
+		t.Error("an unknown images value should not validate")
+	}
+	if c, err := (&Config{Images: MediaBlock}).Compile(); err != nil || !c.BlockImages || c.BlockAttachments {
+		t.Errorf("images block: BlockImages=%v BlockAttachments=%v err=%v", c != nil && c.BlockImages, c != nil && c.BlockAttachments, err)
+	}
 }

@@ -91,12 +91,20 @@ type Config struct {
 	// refuses the request. Text around and inside attachments, such as a
 	// document's title or a plain-text document, is redacted either way.
 	Attachments string `json:"attachments,omitempty"`
+	// Images says what happens to a request carrying an image, such as a
+	// screenshot, which can show client data the proxy cannot redact:
+	// MediaAllow (the default, also when empty) sends it, MediaBlock
+	// refuses the request.
+	Images string `json:"images,omitempty"`
 }
 
-// The values Config.Attachments takes.
+// The values Config.Attachments and Config.Images take.
 const (
-	AttachmentsAllow = "allow"
-	AttachmentsBlock = "block"
+	MediaAllow = "allow"
+	MediaBlock = "block"
+
+	AttachmentsAllow = MediaAllow
+	AttachmentsBlock = MediaBlock
 )
 
 // EnsureAllCategories reconciles cfg.Categories against all (typically
@@ -318,10 +326,12 @@ func (c *Config) Save(path string) error {
 // redaction off for the whole engagement. On the block side it makes
 // every request fail. Both are rejected.
 func (c *Config) Validate() error {
-	switch c.Attachments {
-	case "", AttachmentsAllow, AttachmentsBlock:
-	default:
-		return fmt.Errorf("attachments: %q is not %q or %q", c.Attachments, AttachmentsAllow, AttachmentsBlock)
+	for name, v := range map[string]string{"attachments": c.Attachments, "images": c.Images} {
+		switch v {
+		case "", MediaAllow, MediaBlock:
+		default:
+			return fmt.Errorf("%s: %q is not %q or %q", name, v, MediaAllow, MediaBlock)
+		}
 	}
 	for i, e := range c.Block {
 		if e.Value == "" {
@@ -379,8 +389,10 @@ type Compiled struct {
 	// first).
 	ForcedDomains map[string]bool
 
-	// BlockAttachments is Config.Attachments == AttachmentsBlock.
+	// BlockAttachments is Config.Attachments == MediaBlock.
 	BlockAttachments bool
+	// BlockImages is Config.Images == MediaBlock.
+	BlockImages bool
 
 	// UnresolvedDomainEntries lists the Value of every Block entry with
 	// IsDomain set that DIDN'T resolve to a real domain (not domain-
@@ -404,7 +416,8 @@ func (c *Config) Compile() (*Compiled, error) {
 	out := &Compiled{
 		Disabled:         make(map[string]bool, len(c.Categories)),
 		ForcedDomains:    make(map[string]bool),
-		BlockAttachments: c.Attachments == AttachmentsBlock,
+		BlockAttachments: c.Attachments == MediaBlock,
+		BlockImages:      c.Images == MediaBlock,
 	}
 	for name, state := range c.Categories {
 		if !state.Enabled {

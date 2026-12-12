@@ -90,3 +90,28 @@ func TestTokenizeWith_BlockAttachments(t *testing.T) {
 		t.Errorf("chat image should not count as an attachment: %v", err)
 	}
 }
+
+func TestTokenizeWith_BlockImages(t *testing.T) {
+	block := Options{BlockImages: true}
+	msgs := map[string]string{
+		"image":          `{"messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"x"}}]}]}`,
+		"in tool result": `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"x"}}]}]}]}`,
+		"in document":    `{"messages":[{"role":"user","content":[{"type":"document","source":{"type":"content","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"x"}}]}}]}]}`,
+	}
+	for name, body := range msgs {
+		if _, err := TokenizeWith([]byte(body), markTransform, block); !errors.Is(err, ErrImageBlocked) {
+			t.Errorf("%s: err = %v, want ErrImageBlocked", name, err)
+		}
+		if _, err := TokenizeWith([]byte(body), markTransform, Options{BlockAttachments: true}); err != nil {
+			t.Errorf("%s: blocking attachments alone should not block an image: %v", name, err)
+		}
+	}
+	pdf := `{"messages":[{"role":"user","content":[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"x"}}]}]}`
+	if _, err := TokenizeWith([]byte(pdf), markTransform, block); err != nil {
+		t.Errorf("blocking images alone should not block a PDF: %v", err)
+	}
+	chatImage := `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,x"}}]}]}`
+	if _, err := TokenizeChatWith([]byte(chatImage), markTransform, block); !errors.Is(err, ErrImageBlocked) {
+		t.Errorf("chat image: err = %v, want ErrImageBlocked", err)
+	}
+}

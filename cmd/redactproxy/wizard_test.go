@@ -902,19 +902,19 @@ func TestOfferPromptReminder(t *testing.T) {
 	})
 }
 
-func TestOfferAttachmentsSetting(t *testing.T) {
+func TestOfferMediaSettings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rules.json")
-	if got := offerAttachmentsSetting(bufio.NewReader(strings.NewReader("\n")), path); got != rules.AttachmentsAllow {
-		t.Errorf("bare Enter on a new engagement = %q, want allow", got)
+	if a, i := offerMediaSettings(bufio.NewReader(strings.NewReader("\n\n")), path); a != rules.MediaAllow || i != rules.MediaAllow {
+		t.Errorf("bare Enter on a new engagement = %q, %q, want allow, allow", a, i)
 	}
-	if got := offerAttachmentsSetting(bufio.NewReader(strings.NewReader("y\n")), path); got != rules.AttachmentsBlock {
-		t.Errorf("yes = %q, want block", got)
+	if a, i := offerMediaSettings(bufio.NewReader(strings.NewReader("y\nn\n")), path); a != rules.MediaBlock || i != rules.MediaAllow {
+		t.Errorf("yes, no = %q, %q, want block, allow", a, i)
 	}
-	// Re-running the wizard keeps the current setting on a bare Enter.
-	if err := (&rules.Config{Attachments: rules.AttachmentsBlock}).Save(path); err != nil {
+	// Re-running the wizard keeps the current settings on a bare Enter.
+	if err := (&rules.Config{Attachments: rules.MediaBlock, Images: rules.MediaBlock}).Save(path); err != nil {
 		t.Fatal(err)
 	}
-	if got := offerAttachmentsSetting(bufio.NewReader(strings.NewReader("\n")), path); got != rules.AttachmentsBlock {
-		t.Errorf("bare Enter with block saved = %q, want block", got)
+	if a, i := offerMediaSettings(bufio.NewReader(strings.NewReader("\n\n")), path); a != rules.MediaBlock || i != rules.MediaBlock {
+		t.Errorf("bare Enter with both blocked = %q, %q, want block, block", a, i)
 	}
 }

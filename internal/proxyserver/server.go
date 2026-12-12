@@ -71,10 +71,17 @@ type Server struct {
 	logger       *slog.Logger
 	debug        *debuglog.Logger
 	allowedHosts map[string]bool
-	// blockAttachments mirrors the engagement's attachments setting (see
-	// SetBlockAttachments); atomic because rules.json reloads change it
-	// while requests are in flight.
+	// blockAttachments and blockImages mirror the engagement's settings
+	// (see SetBlockAttachments and SetBlockImages); atomic because
+	// rules.json reloads change them while requests are in flight.
 	blockAttachments atomic.Bool
+	blockImages      atomic.Bool
+}
+
+// SetBlockImages sets whether a request carrying an image is refused (see
+// jsonwalk.Options). Safe to call while the server is handling requests.
+func (s *Server) SetBlockImages(block bool) {
+	s.blockImages.Store(block)
 }
 
 // SetBlockAttachments sets whether a request carrying file data the proxy
@@ -206,10 +213,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if isChatCompletions(r.URL.Path) {
 			tokenize = jsonwalk.TokenizeChatWith
 		}
-		tokenized, err := tokenize(reqBody, s.engine.Tokenize, jsonwalk.Options{BlockAttachments: s.blockAttachments.Load()})
+		tokenized, err := tokenize(reqBody, s.engine.Tokenize, jsonwalk.Options{
+			BlockAttachments: s.blockAttachments.Load(),
+			BlockImages:      s.blockImages.Load(),
+		})
 		if errors.Is(err, jsonwalk.ErrAttachmentBlocked) {
 			s.logger.Warn("request blocked: it carries a file attachment and this engagement blocks attachments", "err", err, "path", r.URL.Path)
 			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: this engagement does not allow file attachments such as PDFs, because their contents cannot be redacted. Remove the attachment, or set \"attachments\" to \"allow\" in the engagement's rules")
+			return
+		}
+		if errors.Is(err, jsonwalk.ErrImageBlocked) {
+			s.logger.Warn("request blocked: it carries an image and this engagement blocks images", "err", err, "path", r.URL.Path)
+			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: this engagement does not allow images, because what they show cannot be redacted. Remove the image, or set \"images\" to \"allow\" in the engagement's rules")
 			return
 		}
 		if err != nil {

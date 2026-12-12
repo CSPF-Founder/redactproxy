@@ -118,7 +118,7 @@ func handleConsoleLine(store *tokenstore.Store, engagement, dbPath, rulesPath, l
 		fmt.Println(`token commands: show | remove <real-value>
 rules commands: rules show | rules enable <category> | rules disable <category>
                 | rules block <value> | rules allow <value> | rules remove <value>
-                | rules attachments allow|block
+                | rules attachments allow|block | rules images allow|block
   (rules block/allow here don't support --regex/--note; use the standalone
   "redactproxy rules block/allow" command for those)`)
 	default:
@@ -135,7 +135,7 @@ rules commands: rules show | rules enable <category> | rules disable <category>
 // those uses the standalone CLI form in a second terminal instead.
 func handleRulesConsoleLine(engagement, rulesPath string, args []string) {
 	if len(args) == 0 {
-		fmt.Println(`usage: rules show | rules enable <category> | rules disable <category> | rules block <value> | rules allow <value> | rules remove <value> | rules attachments allow|block`)
+		fmt.Println(`usage: rules show | rules enable <category> | rules disable <category> | rules block <value> | rules allow <value> | rules remove <value> | rules attachments allow|block | rules images allow|block`)
 		return
 	}
 	verb, rest := args[0], args[1:]
@@ -163,9 +163,9 @@ func handleRulesConsoleLine(engagement, rulesPath string, args []string) {
 		err = requireOneArg(rest, "rules remove <value>", func(v string) error {
 			return removeRuleValueCore(rulesPath, v)
 		})
-	case "attachments":
-		err = requireOneArg(rest, "rules attachments allow|block", func(v string) error {
-			return setAttachmentsCore(rulesPath, v)
+	case "attachments", "images":
+		err = requireOneArg(rest, "rules "+verb+" allow|block", func(v string) error {
+			return setMediaCore(rulesPath, verb, v)
 		})
 	default:
 		fmt.Printf("unknown rules command %q; type \"help\"\n", verb)

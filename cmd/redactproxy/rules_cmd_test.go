@@ -397,19 +397,25 @@ func TestAOrAn(t *testing.T) {
 	}
 }
 
-func TestSetAttachmentsCore(t *testing.T) {
+func TestSetMediaCore(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rules.json")
-	if err := setAttachmentsCore(path, "block"); err != nil {
+	if err := setMediaCore(path, "attachments", "block"); err != nil {
+		t.Fatal(err)
+	}
+	if err := setMediaCore(path, "images", "block"); err != nil {
+		t.Fatal(err)
+	}
+	if err := setMediaCore(path, "images", "allow"); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := rules.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Attachments != rules.AttachmentsBlock {
-		t.Errorf("saved %q, want block", cfg.Attachments)
+	if cfg.Attachments != rules.MediaBlock || cfg.Images != rules.MediaAllow {
+		t.Errorf("saved attachments=%q images=%q, want block and allow", cfg.Attachments, cfg.Images)
 	}
-	if err := setAttachmentsCore(path, "deny"); err == nil {
+	if err := setMediaCore(path, "attachments", "deny"); err == nil {
 		t.Error("an unknown value should be refused")
 	}
 }

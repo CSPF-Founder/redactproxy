@@ -452,6 +452,10 @@ func TestProxy_BlockAttachments(t *testing.T) {
 		"/v1/messages":         `{"messages":[{"role":"user","content":[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"JVBERi0="}}]}]}`,
 		"/v1/chat/completions": `{"messages":[{"role":"user","content":[{"type":"file","file":{"filename":"a.pdf","file_data":"data:application/pdf;base64,JVBERi0="}}]}]}`,
 	}
+	images := map[string]string{
+		"/v1/messages":         `{"messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw=="}}]}]}`,
+		"/v1/chat/completions": `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw=="}}]}]}`,
+	}
 	post := func(path, body string) int {
 		resp, err := http.Post(ts.URL+path, "application/json", strings.NewReader(body))
 		if err != nil {
@@ -474,5 +478,20 @@ func TestProxy_BlockAttachments(t *testing.T) {
 	}
 	if calls != before {
 		t.Errorf("a blocked request reached the provider")
+	}
+	for path, body := range images {
+		if code := post(path, body); code != http.StatusOK {
+			t.Errorf("%s image with only attachments blocked: status %d", path, code)
+		}
+	}
+	srv.SetBlockImages(true)
+	before = calls
+	for path, body := range images {
+		if code := post(path, body); code != http.StatusBadRequest {
+			t.Errorf("%s image with images blocked: status %d, want 400", path, code)
+		}
+	}
+	if calls != before {
+		t.Errorf("a blocked image request reached the provider")
 	}
 }

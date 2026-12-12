@@ -7,11 +7,11 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-// This file covers attachments: documents in a Messages request, and file
-// parts in a Chat Completions one. Everything readable in them is redacted
-// like any other text. What is not readable, a PDF's or other file's own
-// data, cannot be, and Options.BlockAttachments decides whether a request
-// carrying such data goes out at all.
+// This file covers attachments and images: documents and images in a
+// Messages request, file and image parts in a Chat Completions one.
+// Everything readable in them is redacted like any other text. What is not
+// readable, a PDF's or an image's own data, cannot be, and Options decides
+// whether a request carrying such data goes out at all.
 
 // Options adjusts what a Tokenize call lets through.
 type Options struct {
@@ -20,30 +20,65 @@ type Options struct {
 	// base64, a URL or an uploaded file id, or a Chat Completions file
 	// part. Text in or around an attachment is redacted either way.
 	BlockAttachments bool
+	// BlockImages blocks any request carrying an image: a Messages image
+	// block (also inside a tool result or a document), or a Chat
+	// Completions image_url part. A screenshot or a pasted picture can
+	// show client data the proxy cannot redact.
+	BlockImages bool
 }
 
 // ErrAttachmentBlocked is returned, wrapped, when Options.BlockAttachments
 // stops a request.
 var ErrAttachmentBlocked = errors.New("request carries a file attachment, and this engagement blocks attachments the proxy cannot redact")
 
+// ErrImageBlocked is returned, wrapped, when Options.BlockImages stops a
+// request.
+var ErrImageBlocked = errors.New("request carries an image, and this engagement blocks images")
+
 // TokenizeWith is Tokenize with opts applied.
 func TokenizeWith(raw []byte, tf func(string) (string, error), opts Options) ([]byte, error) {
-	if opts.BlockAttachments && gjson.ValidBytes(raw) {
-		if where := findAttachment(gjson.ParseBytes(raw), isOpaqueDocument); where != "" {
-			return nil, fmt.Errorf("%w (at %s)", ErrAttachmentBlocked, where)
-		}
+	if err := checkMedia(raw, opts, isOpaqueDocument, isImageBlock); err != nil {
+		return nil, err
 	}
 	return Tokenize(raw, tf)
 }
 
 // TokenizeChatWith is TokenizeChat with opts applied.
 func TokenizeChatWith(raw []byte, tf func(string) (string, error), opts Options) ([]byte, error) {
-	if opts.BlockAttachments && gjson.ValidBytes(raw) {
-		if where := findAttachment(gjson.ParseBytes(raw), isChatFilePart); where != "" {
-			return nil, fmt.Errorf("%w (at %s)", ErrAttachmentBlocked, where)
-		}
+	if err := checkMedia(raw, opts, isChatFilePart, isChatImagePart); err != nil {
+		return nil, err
 	}
 	return TokenizeChat(raw, tf)
+}
+
+// checkMedia applies opts' blocks to raw, given how this API shape marks
+// an attachment and an image.
+func checkMedia(raw []byte, opts Options, isAttachment, isImage func(gjson.Result) bool) error {
+	if (!opts.BlockAttachments && !opts.BlockImages) || !gjson.ValidBytes(raw) {
+		return nil
+	}
+	root := gjson.ParseBytes(raw)
+	if opts.BlockAttachments {
+		if where := findAttachment(root, isAttachment); where != "" {
+			return fmt.Errorf("%w (at %s)", ErrAttachmentBlocked, where)
+		}
+	}
+	if opts.BlockImages {
+		if where := findAttachment(root, isImage); where != "" {
+			return fmt.Errorf("%w (at %s)", ErrImageBlocked, where)
+		}
+	}
+	return nil
+}
+
+// isImageBlock reports whether v is a Messages image block.
+func isImageBlock(v gjson.Result) bool {
+	return v.Get("type").String() == "image" && v.Get("source").IsObject()
+}
+
+// isChatImagePart reports whether v is a Chat Completions image part.
+func isChatImagePart(v gjson.Result) bool {
+	return v.Get("type").String() == "image_url" && v.Get("image_url").Exists()
 }
 
 // findAttachment returns the path of the first object anywhere in v that

@@ -111,7 +111,7 @@ func runWizard(args []string) error {
 	// upgrade.
 	total += promptLines(reader, "Domains (one per line, blank line to finish):", "wizard "+dateStr+", domain", true, &newEntries)
 
-	attachments := offerAttachmentsSetting(reader, path)
+	attachments, images := offerMediaSettings(reader, path)
 
 	if err := rules.WithLock(path, func() error {
 		cfg, err := rules.Load(path)
@@ -130,6 +130,10 @@ func runWizard(args []string) error {
 			cfg.Attachments = attachments
 			attachmentsChanged = true
 		}
+		if images != "" && images != cfg.Images {
+			cfg.Images = images
+			attachmentsChanged = true
+		}
 
 		if total == 0 && !categoriesChanged && !attachmentsChanged {
 			fmt.Println("no entries added, nothing to save")
@@ -144,7 +148,7 @@ func runWizard(args []string) error {
 		if total > 0 {
 			fmt.Printf("\nsaved %d new entr%s to %s\n", total, plural(total), path)
 		} else if attachmentsChanged {
-			fmt.Printf("\nsaved the attachments setting to %s\n", path)
+			fmt.Printf("\nsaved the attachments and images settings to %s\n", path)
 		} else {
 			fmt.Printf("\nsaved %s (categories initialized, no block entries added)\n", path)
 		}
@@ -226,25 +230,32 @@ func runWizard(args []string) error {
 	return nil
 }
 
-// offerAttachmentsSetting asks whether requests carrying a file the proxy
-// cannot redact, such as a PDF, should be blocked, defaulting to the
+// offerMediaSettings asks whether requests carrying a file attachment
+// (such as a PDF) or an image should be blocked, each defaulting to the
 // engagement's current setting (allow for a new one). It returns the
-// setting to save, or "" if the current one could not be read, in which
-// case nothing is changed.
-func offerAttachmentsSetting(r *bufio.Reader, path string) string {
+// settings to save, or "" for both if the current ones could not be read,
+// in which case nothing is changed. Both can be changed later with
+// `redactproxy rules attachments|images allow|block`.
+func offerMediaSettings(r *bufio.Reader, path string) (attachments, images string) {
 	cfg, err := rules.Load(path)
 	if err != nil {
-		fmt.Printf("(couldn't read the current attachments setting, leaving it as it is: %v)\n", err)
-		return ""
+		fmt.Printf("(couldn't read the current attachments and images settings, leaving them as they are: %v)\n", err)
+		return "", ""
+	}
+	pick := func(block bool) string {
+		if block {
+			return rules.MediaBlock
+		}
+		return rules.MediaAllow
 	}
 	fmt.Println()
-	fmt.Println("File attachments (PDFs and other files) can't be redacted: the proxy")
-	fmt.Println("can't read inside them, so a client name in a PDF reaches the provider.")
-	fmt.Println("Their titles and file names, and plain-text documents, are redacted either way.")
-	if promptYesNo(r, "Block any request that carries a file attachment?", cfg.Attachments == rules.AttachmentsBlock) {
-		return rules.AttachmentsBlock
-	}
-	return rules.AttachmentsAllow
+	fmt.Println("File attachments (PDFs and other files) and images can't be redacted: the")
+	fmt.Println("proxy can't read inside them, so a client name in a PDF or a screenshot")
+	fmt.Println("reaches the provider. Titles, file names and plain-text documents are")
+	fmt.Println("redacted either way. Blocking one refuses any request that carries it.")
+	attachments = pick(promptYesNo(r, "Block file attachments?", cfg.Attachments == rules.MediaBlock))
+	images = pick(promptYesNo(r, "Block images (this also stops screenshots and pasted pictures)?", cfg.Images == rules.MediaBlock))
+	return attachments, images
 }
 
 // offerClaudeMemory asks whether to append the placeholder-value
