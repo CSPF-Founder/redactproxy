@@ -30,6 +30,12 @@ type knownValues struct {
 	ver uint64
 	re  *regexp.Regexp
 	typ map[string]tokenstore.EntityType
+	// order lists every eligible value in the order this type first saw
+	// it, with orderVer the store version it was first seen at: never
+	// lower than the version that added it. See addedSinceIn.
+	order    []string
+	orderVer []uint64
+	seen     map[string]bool
 }
 
 // knownValueMinLen and knownValueEligible keep this pass from turning a
@@ -91,8 +97,38 @@ func (k *knownValues) current(store *tokenstore.Store) (*regexp.Regexp, map[stri
 		}
 		re = regexp.MustCompile(strings.Join(quoted, "|"))
 	}
+	if k.seen == nil {
+		k.seen = map[string]bool{}
+	}
+	for _, a := range alts {
+		if !k.seen[a] {
+			k.seen[a] = true
+			k.order = append(k.order, a)
+			k.orderVer = append(k.orderVer, ver)
+		}
+	}
 	k.ver, k.re, k.typ = ver, re, typ
 	return re, typ
+}
+
+// addedSinceIn reports whether text contains a value that became known
+// after store version since. Tokenize's output depends on the known
+// values only through the ones its text contains, so a result cached at
+// version since is still exact when this is false; see Engine.Tokenize.
+// A plain substring test, looser than knownValueDetections' boundary
+// rules, so it can only send a text to a full rescan it did not need.
+func (e *Engine) knownAddedSinceIn(text string, since uint64) bool {
+	e.known.current(e.store)
+	k := &e.known
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	i, _ := slices.BinarySearch(k.orderVer, since+1)
+	for ; i < len(k.order); i++ {
+		if strings.Contains(text, k.order[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 // knownValueDetections returns a detection for every occurrence in text

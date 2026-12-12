@@ -145,12 +145,24 @@ func (e *Engine) Tokenize(text string) (string, error) {
 	// `tokens remove` (the running proxy's console does this live) a
 	// cached output can hold a token whose mapping is gone. Both counters
 	// only grow, so their sum identifies a configuration-and-store state
-	// no earlier entry can share. So does the label-only version (see
-	// knownValueDetections): text cached before a secret became known
-	// must be scanned again for it.
-	gen := e.gen.Load() + e.store.DeleteCount() + e.store.LabelOnlyVersion()
-	if cached, ok := e.cache.get(text, gen); ok {
-		return cached, nil
+	// no earlier entry can share.
+	//
+	// The label-only version (see knownValueDetections) is kept apart:
+	// it moves every time a new password or other label-only secret is
+	// minted, and treating that as a miss rescanned the whole history on
+	// the next request, seconds per request in a long session. Text
+	// cached before a secret became known is scanned again only if it
+	// contains that secret; otherwise the cached output is still exact.
+	gen := e.gen.Load() + e.store.DeleteCount()
+	labelVer := e.store.LabelOnlyVersion()
+	if cached, ver, ok := e.cache.get(text, gen); ok {
+		if ver == labelVer {
+			return cached, nil
+		}
+		if !e.knownAddedSinceIn(text, ver) {
+			e.cache.put(text, cached, gen, labelVer)
+			return cached, nil
+		}
 	}
 
 	// A detector's regex slices a byte span straight out of text without
@@ -202,7 +214,7 @@ func (e *Engine) Tokenize(text string) (string, error) {
 	}
 
 	if cacheable {
-		e.cache.put(text, result, gen)
+		e.cache.put(text, result, gen, labelVer)
 	}
 	return result, nil
 }

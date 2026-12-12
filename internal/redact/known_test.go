@@ -2,6 +2,7 @@ package redact
 
 import (
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -111,5 +112,61 @@ func TestKnownValues_SurviveRestartAndRemoval(t *testing.T) {
 	}
 	if out, _ := e.Tokenize(in); out != in {
 		t.Fatalf("removed value still redacted without its label: %q", out)
+	}
+}
+
+// A text cached before a label-only secret became known is scanned again
+// when it contains that secret, and kept from the cache when it does not.
+func TestKnownValues_CacheAfterNewSecret(t *testing.T) {
+	e, store := newTestEngine(t)
+	early := "the backup script mentions Summer#2031q somewhere"
+	other := "nothing secret in this tool output at all"
+	for _, s := range []string{early, other} {
+		out, err := e.Tokenize(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out != s {
+			t.Fatalf("setup: %q was changed to %q", s, out)
+		}
+	}
+	if _, err := e.Tokenize("password: Summer#2031q"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := e.Tokenize(early)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "Summer#2031q") {
+		t.Fatalf("cached text served without the newly known secret: %q", out)
+	}
+	if out2, _ := e.Tokenize(other); out2 != other {
+		t.Fatalf("unrelated text changed: %q", out2)
+	}
+	gen := e.gen.Load() + store.DeleteCount()
+	if _, ver, ok := e.cache.get(other, gen); !ok || ver != store.LabelOnlyVersion() {
+		t.Fatalf("unrelated text should stay cached and move to the new version: ok %v ver %d want %d", ok, ver, store.LabelOnlyVersion())
+	}
+}
+
+// A block rule added by hand after a text was cached applies to that text
+// on its next request, also when label-only secrets were found in between
+// (the cache entry is then behind on both counts).
+func TestKnownValues_CacheThenManualBlock(t *testing.T) {
+	e, _ := newTestEngine(t)
+	text := "status page for Zorgonex shows build 41 healthy"
+	if out, err := e.Tokenize(text); err != nil || out != text {
+		t.Fatalf("setup: %q, %v", out, err)
+	}
+	if _, err := e.Tokenize("password: Autumn#2032z"); err != nil {
+		t.Fatal(err)
+	}
+	e.SetDetectors(append(DefaultDetectors(), NewBlockDetector([]*regexp.Regexp{regexp.MustCompile(`(?i)zorgonex`)})))
+	out, err := e.Tokenize(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "Zorgonex") {
+		t.Fatalf("manual block not applied to cached text: %q", out)
 	}
 }
