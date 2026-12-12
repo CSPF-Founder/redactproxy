@@ -1,0 +1,382 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// clientChoice is the coding agent the operator runs in this folder. The
+// proxy itself serves every client the same way; the choice only decides
+// which client config files the wizard writes.
+type clientChoice int
+
+const (
+	clientClaudeCode clientChoice = iota
+	clientOpenCode
+	clientBoth
+	clientOther
+)
+
+func (c clientChoice) claudeCode() bool { return c == clientClaudeCode || c == clientBoth }
+func (c clientChoice) openCode() bool   { return c == clientOpenCode || c == clientBoth }
+
+// offerClientChoice asks which coding agent runs in this folder. Claude
+// Code is the default, since every engagement set up before this question
+// existed is a Claude Code one.
+func offerClientChoice(r *bufio.Reader) clientChoice {
+	fmt.Println("Which coding agent will you run in this folder?")
+	fmt.Println("  1) Claude Code")
+	fmt.Println("  2) OpenCode")
+	fmt.Println("  3) Both")
+	fmt.Println("  4) Other: the wizard prints the values to set by hand at the end")
+	fmt.Print("> ")
+	line, _ := r.ReadString('\n')
+	switch choice := strings.TrimSpace(line); choice {
+	case "", "1":
+		return clientClaudeCode
+	case "2":
+		return clientOpenCode
+	case "3":
+		return clientBoth
+	case "4":
+		return clientOther
+	default:
+		fmt.Printf("  %q not recognized as 1, 2, 3 or 4; using Claude Code\n", choice)
+		return clientClaudeCode
+	}
+}
+
+// z.ai serves each API under its own path below one host, so the proxy's
+// upstream is the bare host and each client's base URL carries the path
+// (docs.z.ai/devpack/tool/others, checked 2026-12-12). One upstream then
+// serves Claude Code and OpenCode at the same time.
+const (
+	zaiAnthropicPath = "/api/anthropic"
+	zaiCodingPath    = "/api/coding/paas/v4"
+	zaiGeneralPath   = "/api/paas/v4"
+	// zaiLegacyUpstreamURL is the upstream earlier versions of the wizard
+	// saved for z.ai, with Claude Code's base URL left at the bare listen
+	// address. It still works and is left alone until the wizard runs
+	// again; see migrateLegacyZAIClaudeBaseURL.
+	zaiLegacyUpstreamURL = "https://api.z.ai/api/anthropic"
+	// OpenCode's own provider ids for z.ai (its models.dev catalog): the
+	// key saved by `opencode auth login` is stored under the provider
+	// picked there, so opencode.json must name the same one.
+	openCodeZAICodingProvider  = "zai-coding-plan"
+	openCodeZAIGeneralProvider = "zai"
+)
+
+// zaiPlan says which of z.ai's OpenAI-format endpoints a key belongs on.
+// z.ai's docs give a separate endpoint for the GLM Coding Plan and warn
+// that a wrong base URL loses the plan's quota. Its Anthropic endpoint is
+// the same for both.
+type zaiPlan struct{ coding bool }
+
+func (p zaiPlan) chatPath() string {
+	if p.coding {
+		return zaiCodingPath
+	}
+	return zaiGeneralPath
+}
+
+func (p zaiPlan) openCodeProvider() string {
+	if p.coding {
+		return openCodeZAICodingProvider
+	}
+	return openCodeZAIGeneralProvider
+}
+
+func (p zaiPlan) openCodeLoginChoice() string {
+	if p.coding {
+		return "Z.AI Coding Plan"
+	}
+	return "Z.AI"
+}
+
+// offerZAIPlan asks which z.ai plan the key is on. The Coding Plan is the
+// default: it is what z.ai sells for coding agents.
+func offerZAIPlan(r *bufio.Reader) zaiPlan {
+	fmt.Println("Which z.ai plan is your API key on?")
+	fmt.Println("  1) GLM Coding Plan (uses " + zaiCodingPath + ")")
+	fmt.Println("  2) Pay-as-you-go API (uses " + zaiGeneralPath + ")")
+	fmt.Print("> ")
+	line, _ := r.ReadString('\n')
+	switch choice := strings.TrimSpace(line); choice {
+	case "", "1":
+		return zaiPlan{coding: true}
+	case "2":
+		return zaiPlan{coding: false}
+	default:
+		fmt.Printf("  %q not recognized as 1 or 2; using the GLM Coding Plan\n", choice)
+		return zaiPlan{coding: true}
+	}
+}
+
+// zaiAPIBase is where checkZAIKey sends its test request; a variable so
+// tests can point it at a local server.
+var zaiAPIBase = zaiUpstreamURL
+
+// zaiKeyCheck is checkZAIKey, swappable in tests so they never reach z.ai.
+var zaiKeyCheck = checkZAIKey
+
+// checkZAIKey sends one tiny request with key to z.ai, straight to z.ai
+// and not through the proxy: it carries no client data. With a plan it
+// uses that plan's OpenAI-format endpoint, so a key that cannot be used
+// there (no plan, no balance: z.ai's error 1113) is caught now rather
+// than on the first real request. Without one (Claude Code only) it uses
+// the Anthropic endpoint, as Claude Code will. It cannot tell a Coding
+// Plan key sent to the pay-as-you-go endpoint, which z.ai accepts.
+func checkZAIKey(key string, plan *zaiPlan) error {
+	url := zaiAPIBase + zaiAnthropicPath + "/v1/messages"
+	if plan != nil {
+		url = zaiAPIBase + plan.chatPath() + "/chat/completions"
+	}
+	body := `{"model":"` + zaiBackgroundModelID() + `","max_tokens":1,"messages":[{"role":"user","content":"ok"}]}`
+	rq, err := http.NewRequest(http.MethodPost, url, strings.NewReader(body))
+	if err != nil {
+		return err
+	}
+	rq.Header.Set("Authorization", "Bearer "+key)
+	if plan == nil {
+		rq.Header.Set("anthropic-version", "2023-06-01")
+	}
+	rq.Header.Set("Content-Type", "application/json")
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	resp, err := http.DefaultClient.Do(rq.WithContext(ctx))
+	if err != nil {
+		return fmt.Errorf("could not reach z.ai: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode == http.StatusOK {
+		return nil
+	}
+	// The OpenAI-format endpoints send a z.ai code (such as 1113), the
+	// Anthropic one an error type.
+	var e struct {
+		Error struct {
+			Code    any    `json:"code"`
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(data, &e) == nil && e.Error.Message != "" {
+		if e.Error.Code != nil {
+			return fmt.Errorf("z.ai answered HTTP %d, error %v: %s", resp.StatusCode, e.Error.Code, e.Error.Message)
+		}
+		return fmt.Errorf("z.ai answered HTTP %d: %s", resp.StatusCode, e.Error.Message)
+	}
+	return fmt.Errorf("z.ai answered HTTP %d", resp.StatusCode)
+}
+
+// reportZAIKeyCheck runs the key check and prints the outcome. A failure
+// is a warning, not a stop: the key may be fine and z.ai briefly down.
+func reportZAIKeyCheck(key string, plan *zaiPlan) {
+	fmt.Println("checking the key with one tiny request to z.ai (no client data)...")
+	if err := zaiKeyCheck(key, plan); err != nil {
+		fmt.Printf("WARNING: the key check failed: %v\n", err)
+		if plan != nil {
+			fmt.Println("Check the key, and that the plan you picked is the one it belongs to.")
+		}
+		return
+	}
+	fmt.Println("the key works")
+}
+
+func zaiPrimaryModelID() string    { return strings.TrimSuffix(zaiPrimaryModel, "[1m]") }
+func zaiBackgroundModelID() string { return strings.TrimSuffix(zaiBackgroundModel, "[1m]") }
+
+// offerOpenCodeSettings writes opencode.json in cwd so OpenCode in this
+// folder talks to z.ai through the proxy: the provider's base URL points
+// at the proxy, both the main and the small model (OpenCode's titles and
+// summaries) are z.ai's, only that provider is enabled so no request can
+// go to another provider around the proxy, and session sharing (which
+// uploads a session to opencode.ai) is off. An existing opencode.json is
+// merged, keeping every other setting. A file that is not plain JSON
+// (opencode.jsonc, or comments) is left alone and the values printed.
+func offerOpenCodeSettings(r *bufio.Reader, cwd, listen string, plan zaiPlan) bool {
+	path := filepath.Join(cwd, "opencode.json")
+	provider := plan.openCodeProvider()
+	baseURL := "http://" + listen + plan.chatPath()
+	if !promptYesNo(r, fmt.Sprintf("Configure OpenCode in this folder to use the proxy (writes %s)?", path), true) {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join(cwd, "opencode.jsonc")); err == nil {
+		fmt.Println("this folder has an opencode.jsonc, left untouched; add these settings to it by hand:")
+		printOpenCodeValues(provider, baseURL)
+		return false
+	}
+	cfg := map[string]any{}
+	existed := false
+	if data, err := os.ReadFile(path); err == nil {
+		existed = true
+		if err := json.Unmarshal(data, &cfg); err != nil {
+			fmt.Printf("%s isn't plain JSON (%v); left untouched. Add these settings by hand:\n", path, err)
+			printOpenCodeValues(provider, baseURL)
+			return false
+		}
+	} else if !os.IsNotExist(err) {
+		fmt.Printf("could not read %s: %v\n", path, err)
+		return false
+	}
+	providers, _ := cfg["provider"].(map[string]any)
+	if providers == nil {
+		providers = map[string]any{}
+	}
+	// The other z.ai provider id is dropped so a plan switch leaves no
+	// second z.ai entry pointing at the wrong endpoint.
+	for _, other := range []string{openCodeZAICodingProvider, openCodeZAIGeneralProvider} {
+		if other != provider {
+			delete(providers, other)
+		}
+	}
+	entry, _ := providers[provider].(map[string]any)
+	if entry == nil {
+		entry = map[string]any{}
+	}
+	options, _ := entry["options"].(map[string]any)
+	if options == nil {
+		options = map[string]any{}
+	}
+	options["baseURL"] = baseURL
+	entry["options"] = options
+	providers[provider] = entry
+	cfg["provider"] = providers
+	cfg["model"] = provider + "/" + zaiPrimaryModelID()
+	cfg["small_model"] = provider + "/" + zaiBackgroundModelID()
+	cfg["enabled_providers"] = []string{provider}
+	cfg["share"] = "disabled"
+	if existed {
+		fmt.Printf("%s exists; this sets provider.%s.options.baseURL, model, small_model,\n", path, provider)
+		fmt.Println("enabled_providers and share, and keeps everything else.")
+		if !promptYesNo(r, "Proceed?", true) {
+			fmt.Println("left untouched")
+			return false
+		}
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(cfg); err != nil {
+		fmt.Printf("could not build %s: %v\n", path, err)
+		return false
+	}
+	if err := writeFileAtomic(path, buf.Bytes(), 0o600); err != nil {
+		fmt.Printf("could not write %s: %v\n", path, err)
+		return false
+	}
+	fmt.Printf("wrote %s (provider %s through http://%s, sharing off)\n", path, provider, listen)
+	return true
+}
+
+func printOpenCodeValues(provider, baseURL string) {
+	fmt.Printf("  \"provider\": {\"%s\": {\"options\": {\"baseURL\": \"%s\"}}},\n", provider, baseURL)
+	fmt.Printf("  \"model\": \"%s/%s\",\n", provider, zaiPrimaryModelID())
+	fmt.Printf("  \"small_model\": \"%s/%s\",\n", provider, zaiBackgroundModelID())
+	fmt.Printf("  \"enabled_providers\": [\"%s\"],\n", provider)
+	fmt.Println("  \"share\": \"disabled\"")
+}
+
+// writeFileAtomic writes data to a temporary file beside path and renames
+// it into place, so an interrupted write never leaves a half-written
+// config behind.
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(name)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	if err := os.Chmod(name, perm); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	return os.Rename(name, path)
+}
+
+// migrateLegacyZAIClaudeBaseURL keeps an older z.ai folder's Claude Code
+// working when its upstream moves from zaiLegacyUpstreamURL to the bare
+// host: the base URL there was the bare listen address, which must now
+// carry the Anthropic path. Called when the wizard did not set Claude
+// Code up itself this run (the folder now set up for OpenCode or another
+// agent only). Only that one value is changed, and only when it is
+// exactly the old form.
+func migrateLegacyZAIClaudeBaseURL(cwd, listen string) {
+	path := filepath.Join(cwd, ".claude", "settings.local.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	settings := map[string]any{}
+	if json.Unmarshal(data, &settings) != nil {
+		return
+	}
+	env, _ := settings["env"].(map[string]any)
+	if env == nil || env["ANTHROPIC_BASE_URL"] != "http://"+listen {
+		return
+	}
+	env["ANTHROPIC_BASE_URL"] = "http://" + listen + zaiAnthropicPath
+	out, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return
+	}
+	if err := writeFileAtomic(path, append(out, '\n'), 0o600); err != nil {
+		fmt.Printf("WARNING: could not update %s: %v\n", path, err)
+		fmt.Printf("Set env.ANTHROPIC_BASE_URL there to http://%s%s, or Claude Code here will stop working.\n", listen, zaiAnthropicPath)
+		return
+	}
+	fmt.Printf("updated env.ANTHROPIC_BASE_URL in %s to http://%s%s, to match the new upstream\n", path, listen, zaiAnthropicPath)
+}
+
+// printManualClientGuide is shown at the end of the wizard for a client
+// it does not configure: the values to enter in that client by hand.
+// upstream is the saved upstream ("" for Anthropic), plan is set for z.ai.
+func printManualClientGuide(c clientChoice, listen, upstream string, plan *zaiPlan) {
+	fmt.Println()
+	if c == clientOther {
+		fmt.Println("Setting up your agent: NOT done automatically. Enter these values in it by hand.")
+	} else {
+		fmt.Println("Setting up OpenCode: NOT done automatically for this provider. Enter these values by hand.")
+	}
+	switch {
+	case plan != nil:
+		fmt.Println("  Anthropic Messages format (Claude-style clients):")
+		fmt.Printf("    base URL  http://%s%s\n", listen, zaiAnthropicPath)
+		fmt.Println("  OpenAI Chat Completions format (OpenAI-style clients):")
+		fmt.Printf("    base URL  http://%s%s\n", listen, plan.chatPath())
+		fmt.Println("  API key     your z.ai key, set in the agent as usual")
+		fmt.Printf("  models      %s (main), %s (small/background)\n", zaiPrimaryModelID(), zaiBackgroundModelID())
+	case upstream == "":
+		fmt.Println("  Anthropic Messages format:")
+		fmt.Printf("    base URL  http://%s\n", listen)
+		fmt.Println("  API key     your Anthropic key, set in the agent as usual")
+	default:
+		fmt.Printf("  base URL    http://%s, followed by the same path you would add to %s\n", listen, upstream)
+		fmt.Println("  API key     your provider's key, set in the agent as usual")
+	}
+	fmt.Println("  Make sure:")
+	fmt.Println("  - every model the agent uses goes through this base URL, including any small or")
+	fmt.Println("    background model for titles and summaries, so nothing goes around the proxy")
+	fmt.Println("  - session sharing, telemetry and cloud sync in the agent are off")
+	fmt.Println("  - it uses the Anthropic Messages or OpenAI Chat Completions API: requests to other")
+	fmt.Println("    OpenAI APIs (Responses, legacy Completions, Embeddings) are refused")
+}

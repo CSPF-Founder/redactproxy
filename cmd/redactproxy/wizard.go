@@ -163,18 +163,23 @@ func runWizard(args []string) error {
 	}
 
 	fmt.Println()
-	fmt.Println("IMPORTANT: this proxy redacts request/response CONTENT, but Claude Code")
-	fmt.Println("also embeds its own working-directory path (and a project-memory")
-	fmt.Println("directory name derived from it) into a part of every request this proxy")
-	fmt.Println("deliberately never scans. If this folder, or any parent of it, is named")
-	fmt.Println("after the client, that name reaches the upstream API unredacted on every")
-	fmt.Println("request, regardless of what's in rules.json. If you can, use a generic")
-	fmt.Println("folder name instead: an engagement code rather than the client's real name.")
-	if reloadedCfg, err := rules.Load(path); err == nil {
-		if compiled, err := reloadedCfg.Compile(); err == nil {
-			warnIfCWDMayLeak(cwd, compiled, func(matched, pattern string) {
-				fmt.Printf("\nWARNING: this folder's path (%q) currently matches your own block-list pattern %q:\nit WILL be sent unredacted on every request from here. Consider a different folder name.\n", matched, pattern)
-			})
+	client := offerClientChoice(reader)
+
+	if client.claudeCode() {
+		fmt.Println()
+		fmt.Println("IMPORTANT: this proxy redacts request/response CONTENT, but Claude Code")
+		fmt.Println("also embeds its own working-directory path (and a project-memory")
+		fmt.Println("directory name derived from it) into a part of every request this proxy")
+		fmt.Println("deliberately never scans. If this folder, or any parent of it, is named")
+		fmt.Println("after the client, that name reaches the upstream API unredacted on every")
+		fmt.Println("request, regardless of what's in rules.json. If you can, use a generic")
+		fmt.Println("folder name instead: an engagement code rather than the client's real name.")
+		if reloadedCfg, err := rules.Load(path); err == nil {
+			if compiled, err := reloadedCfg.Compile(); err == nil {
+				warnIfCWDMayLeak(cwd, compiled, func(matched, pattern string) {
+					fmt.Printf("\nWARNING: this folder's path (%q) currently matches your own block-list pattern %q:\nit WILL be sent unredacted on every request from here. Consider a different folder name.\n", matched, pattern)
+				})
+			}
 		}
 	}
 
@@ -192,7 +197,7 @@ func runWizard(args []string) error {
 	if err != nil {
 		return err
 	}
-	newUpstream, providerEnv, removeEnvKeys := offerProviderSettings(reader, currentUpstream)
+	newUpstream, providerEnv, removeEnvKeys, plan := offerProviderSettingsFor(reader, currentUpstream, client)
 	if newUpstream != currentUpstream {
 		if err := writePersistedUpstream(upstreamPath, newUpstream); err != nil {
 			return fmt.Errorf("save %s: %w", upstreamPath, err)
@@ -203,12 +208,40 @@ func runWizard(args []string) error {
 	} else {
 		fmt.Printf("this engagement will proxy to %s (saved, no need to pass --upstream again from here)\n", newUpstream)
 	}
+	zai := newUpstream == zaiUpstreamURL
+	if zai && currentUpstream == zaiLegacyUpstreamURL && !client.claudeCode() {
+		migrateLegacyZAIClaudeBaseURL(cwd, *listen)
+	}
 
-	fmt.Println()
-	wroteMemory := offerClaudeMemory(reader, cwd)
-	fmt.Println()
-	wroteSettings := offerProjectSettings(reader, cwd, *listen, debugLogPath, providerEnv, removeEnvKeys)
-	offerPromptReminder(reader, filepath.Join(cwd, ".claude", "settings.local.json"), wroteSettings, *promptReminder)
+	var wroteMemory, wroteSettings, wroteOpenCode, wroteAgents bool
+	if client.claudeCode() {
+		fmt.Println()
+		wroteMemory = offerClaudeMemory(reader, cwd)
+		fmt.Println()
+		basePath := ""
+		if zai {
+			basePath = zaiAnthropicPath
+		}
+		wroteSettings = offerProjectSettingsAt(reader, cwd, *listen, basePath, debugLogPath, providerEnv, removeEnvKeys)
+		// The per-prompt reminder is a Claude Code hook; OpenCode has no
+		// simple equivalent, so it is offered for Claude Code only.
+		offerPromptReminder(reader, filepath.Join(cwd, ".claude", "settings.local.json"), wroteSettings, *promptReminder)
+	}
+	openCodeManual := false
+	if client.openCode() {
+		fmt.Println()
+		wroteAgents = offerMemoryNote(reader, cwd, "AGENTS.md")
+		if zai && plan != nil {
+			fmt.Println()
+			wroteOpenCode = offerOpenCodeSettings(reader, cwd, *listen, *plan)
+		} else {
+			openCodeManual = true
+		}
+	}
+	if client == clientOther {
+		fmt.Println()
+		wroteAgents = offerMemoryNote(reader, cwd, "AGENTS.md")
+	}
 
 	fmt.Println()
 	fmt.Println("Next: start the proxy:")
@@ -218,14 +251,31 @@ func runWizard(args []string) error {
 		fmt.Printf("  redactproxy --listen %s\n", *listen)
 	}
 	fmt.Printf("(this folder now remembers engagement %s, so there's no need to pass --engagement again from here)\n", engagement)
-	if wroteSettings {
-		fmt.Println("Then just run `claude` in this folder; it'll pick up the proxy automatically.")
-	} else {
-		fmt.Println("Then, in another shell, in this folder:")
-		fmt.Printf("  export ANTHROPIC_BASE_URL=http://%s\n  claude\n", *listen)
+	if client.claudeCode() {
+		if wroteSettings {
+			fmt.Println("Then just run `claude` in this folder; it'll pick up the proxy automatically.")
+		} else {
+			basePath := ""
+			if zai {
+				basePath = zaiAnthropicPath
+			}
+			fmt.Println("Then, in another shell, in this folder:")
+			fmt.Printf("  export ANTHROPIC_BASE_URL=http://%s%s\n  claude\n", *listen, basePath)
+		}
+		if !wroteMemory {
+			fmt.Println("(run `redactproxy memory --write ./CLAUDE.md` any time to add the placeholder-value explanation)")
+		}
 	}
-	if !wroteMemory {
-		fmt.Println("(run `redactproxy memory --write ./CLAUDE.md` any time to add the placeholder-value explanation)")
+	if client.openCode() && wroteOpenCode {
+		fmt.Println("For OpenCode, save your z.ai key once if you haven't (it stays in OpenCode's own store):")
+		fmt.Println("  opencode auth login")
+		fmt.Printf("and pick %q. Then run `opencode` in this folder.\n", plan.openCodeLoginChoice())
+	}
+	if (client.openCode() || client == clientOther) && !wroteAgents {
+		fmt.Println("(run `redactproxy memory --write ./AGENTS.md` any time to add the placeholder-value explanation)")
+	}
+	if client == clientOther || openCodeManual {
+		printManualClientGuide(client, *listen, newUpstream, plan)
 	}
 	return nil
 }
@@ -263,8 +313,14 @@ func offerMediaSettings(r *bufio.Reader, path string) (attachments, images strin
 // the exact same snippet `redactproxy memory` prints, one source of
 // truth for the text regardless of which entry point wrote it.
 func offerClaudeMemory(r *bufio.Reader, cwd string) bool {
-	path := filepath.Join(cwd, "CLAUDE.md")
-	if !promptYesNo(r, fmt.Sprintf("Add a CLAUDE.md note explaining the redaction placeholders (%s)?", path), true) {
+	return offerMemoryNote(r, cwd, "CLAUDE.md")
+}
+
+// offerMemoryNote is offerClaudeMemory for the given instructions file:
+// CLAUDE.md for Claude Code, AGENTS.md for OpenCode and most other agents.
+func offerMemoryNote(r *bufio.Reader, cwd, file string) bool {
+	path := filepath.Join(cwd, file)
+	if !promptYesNo(r, fmt.Sprintf("Add a note explaining the redaction placeholders to %s (%s)?", file, path), true) {
 		return false
 	}
 	wrote, err := appendClaudeMemoryIfAbsent(path)
@@ -360,7 +416,9 @@ var providerEnvKeys = append(append([]string{
 	"CLAUDE_CODE_AUTO_COMPACT_WINDOW", "API_TIMEOUT_MS",
 }, providerModelEnvKeys...), providerCleanupOnlyEnvKeys...)
 
-// zaiUpstreamURL and the values below are z.ai's own published
+// zaiUpstreamURL is z.ai's bare host: each client's base URL adds the
+// path of the API it speaks (zaiAnthropicPath for Claude Code; see
+// wizard_clients.go). The values below are z.ai's own published
 // Anthropic-Messages-API-compatible configuration
 // (docs.z.ai/devpack/tool/claude#manual-configuration, checked
 // 2026-12-12). The "[1m]" suffix on the model names is Claude Code's own
@@ -376,7 +434,7 @@ var providerEnvKeys = append(append([]string{
 // provider; see offerManualProviderSettings for the escape hatch when
 // that's not true.
 const (
-	zaiUpstreamURL       = "https://api.z.ai/api/anthropic"
+	zaiUpstreamURL       = "https://api.z.ai"
 	zaiPrimaryModel      = "glm-5.4[1m]"
 	zaiBackgroundModel   = "glm-5.3-flash[1m]"
 	zaiAPITimeoutMS      = "3000000"
@@ -440,6 +498,15 @@ const (
 // to Claude, so Claude's own normal key resolution isn't permanently
 // short-circuited by a leftover empty override.
 func offerProviderSettings(r *bufio.Reader, currentUpstream string) (upstream string, envSet map[string]string, envRemove []string) {
+	upstream, envSet, envRemove, _ = offerProviderSettingsFor(r, currentUpstream, clientClaudeCode)
+	return upstream, envSet, envRemove
+}
+
+// offerProviderSettingsFor is offerProviderSettings for a given client.
+// plan is set when z.ai was picked. For a client other than Claude Code
+// the Claude Code env vars are still returned but only applied when
+// Claude Code is set up, and "manual" asks only for the upstream URL.
+func offerProviderSettingsFor(r *bufio.Reader, currentUpstream string, client clientChoice) (upstream string, envSet map[string]string, envRemove []string, plan *zaiPlan) {
 	fmt.Println("Which API is this engagement talking to?")
 	fmt.Println("  1) Claude (Anthropic): uses whatever Claude Code is already signed in with")
 	fmt.Println("  2) z.ai")
@@ -447,7 +514,7 @@ func offerProviderSettings(r *bufio.Reader, currentUpstream string) (upstream st
 	switch currentUpstream {
 	case "":
 		fmt.Println("  (currently: Claude)")
-	case zaiUpstreamURL:
+	case zaiUpstreamURL, zaiLegacyUpstreamURL:
 		fmt.Println("  (currently: z.ai)")
 	default:
 		fmt.Printf("  (currently: %s)\n", currentUpstream)
@@ -457,14 +524,44 @@ func offerProviderSettings(r *bufio.Reader, currentUpstream string) (upstream st
 	choice := strings.TrimSpace(line)
 	switch choice {
 	case "2":
-		return offerZAISettings(r)
+		return offerZAISettings(r, client)
 	case "3":
-		return offerManualProviderSettings(r)
+		if !client.claudeCode() {
+			return offerUpstreamURLOnly(r, currentUpstream), nil, nil, nil
+		}
+		upstream, envSet, envRemove = offerManualProviderSettings(r)
+		return upstream, envSet, envRemove, nil
 	case "", "1":
-		return "", nil, providerEnvKeys
+		return "", nil, providerEnvKeys, nil
 	default:
 		fmt.Printf("  %q not recognized as 1, 2, or 3; using Claude\n", choice)
-		return "", nil, providerEnvKeys
+		return "", nil, providerEnvKeys, nil
+	}
+}
+
+// offerUpstreamURLOnly asks for a manual provider's base URL when no
+// Claude Code settings are written, so nothing else is needed. Blank
+// keeps the current one.
+func offerUpstreamURLOnly(r *bufio.Reader, currentUpstream string) string {
+	fmt.Println("Enter the provider's base URL (blank to keep the current one):")
+	for {
+		fmt.Print("> ")
+		line, err := r.ReadString('\n')
+		line = strings.TrimSpace(line)
+		if line == "" {
+			if currentUpstream == "" {
+				fmt.Println("no URL given; this engagement stays on real Claude until one is set with --upstream")
+			}
+			return currentUpstream
+		}
+		parsed, parseErr := url.Parse(line)
+		if parseErr == nil && parsed.Scheme != "" && parsed.Host != "" {
+			return strings.TrimRight(line, "/")
+		}
+		fmt.Println("that doesn't look like an absolute URL (needs a scheme and host); try again")
+		if errors.Is(err, io.EOF) {
+			return currentUpstream
+		}
 	}
 }
 
@@ -472,16 +569,27 @@ func offerProviderSettings(r *bufio.Reader, currentUpstream string) (upstream st
 // itself can't be known in advance (the operator's own API key) and
 // hardcodes everything else from z.ai's own published configuration
 // (see zaiUpstreamURL's doc comment).
-func offerZAISettings(r *bufio.Reader) (upstream string, envSet map[string]string, envRemove []string) {
+func offerZAISettings(r *bufio.Reader, client clientChoice) (upstream string, envSet map[string]string, envRemove []string, plan *zaiPlan) {
 	fmt.Printf("z.ai: using its published endpoint (%s) and model names\n", zaiUpstreamURL)
-	fmt.Printf("(%s for the main model, %s for background/haiku tasks).\n", zaiPrimaryModel, zaiBackgroundModel)
+	fmt.Printf("(%s for the main model, %s for background tasks).\n", zaiPrimaryModelID(), zaiBackgroundModelID())
 	fmt.Printf("NOTE: these model names were current on %s and z.ai changes them over time.\n", zaiModelsCheckedOn)
 	fmt.Printf("Check %s and, if they differ, edit the model\n", zaiModelsDocsURL)
-	fmt.Println("values in this folder's .claude/settings.local.json after the wizard finishes.")
-	fmt.Println("Enter your z.ai API key (blank to keep this folder's existing one, if any):")
+	fmt.Println("values in this folder's agent settings after the wizard finishes.")
+	if client != clientClaudeCode {
+		p := offerZAIPlan(r)
+		plan = &p
+	}
+	if !client.claudeCode() {
+		// OpenCode and other agents keep the key in their own settings.
+		return zaiUpstreamURL, nil, nil, plan
+	}
+	fmt.Println("Enter your z.ai API key for Claude Code (blank to keep this folder's existing one, if any):")
 	fmt.Print("> ")
 	token, _ := r.ReadString('\n')
 	token = strings.TrimSpace(token)
+	if token != "" {
+		reportZAIKeyCheck(token, plan)
+	}
 
 	env := map[string]string{
 		"ANTHROPIC_API_KEY":               "", // see offerProviderSettings' doc comment
@@ -519,7 +627,7 @@ func offerZAISettings(r *bufio.Reader) (upstream string, envSet map[string]strin
 	for _, k := range providerBackgroundModelEnvKeys {
 		env[k] = zaiBackgroundModel
 	}
-	return zaiUpstreamURL, env, remove
+	return zaiUpstreamURL, env, remove, plan
 }
 
 // removeStrings returns a new slice with every element of exclude
@@ -799,6 +907,13 @@ var quietEnvDefaults = map[string]string{
 // harness itself calls out to, independent of which API answers
 // /v1/messages), not something the choice of upstream should gate.
 func offerProjectSettings(r *bufio.Reader, cwd, listen, debugLogPath string, providerEnv map[string]string, removeEnvKeys []string) bool {
+	return offerProjectSettingsAt(r, cwd, listen, "", debugLogPath, providerEnv, removeEnvKeys)
+}
+
+// offerProjectSettingsAt is offerProjectSettings with a path added to
+// Claude Code's base URL, for an upstream that serves several APIs under
+// one host (z.ai: zaiAnthropicPath).
+func offerProjectSettingsAt(r *bufio.Reader, cwd, listen, basePath, debugLogPath string, providerEnv map[string]string, removeEnvKeys []string) bool {
 	settingsPath := filepath.Join(cwd, ".claude", "settings.local.json")
 	if !promptYesNo(r, fmt.Sprintf("Configure Claude Code in this folder to use the proxy automatically (writes %s)?", settingsPath), true) {
 		return false
@@ -822,7 +937,7 @@ func offerProjectSettings(r *bufio.Reader, cwd, listen, debugLogPath string, pro
 		env = map[string]any{}
 	}
 	prevURL, hadURL := env["ANTHROPIC_BASE_URL"]
-	newURL := "http://" + listen
+	newURL := "http://" + listen + basePath
 
 	debugLogDenyRule := fmt.Sprintf("Read(/%s)", filepath.ToSlash(debugLogPath)) // leading "/" doubled with the absolute path's own "/"; see permissions docs on // for filesystem-root-anchored paths
 	denyList, _ := settings["permissions"].(map[string]any)

@@ -492,18 +492,27 @@ func runProxy(args []string) error {
 		fmt.Fprintln(os.Stderr, "values back out of it. Firewall the port, and stop the proxy when you are done.")
 		fmt.Fprintln(os.Stderr)
 	}
-	if projectAlreadyConfiguredFor(ln.Addr().String()) {
+	claudeConfigured := projectAlreadyConfiguredFor(ln.Addr().String())
+	openCodeConfigured := projectOpenCodeConfiguredFor(ln.Addr().String())
+	if claudeConfigured {
 		fmt.Fprintln(os.Stderr, "redactproxy is running. This folder's Claude Code is already configured to use it")
 		fmt.Fprintln(os.Stderr, "(.claude/settings.local.json), so just run `claude` here, no export needed.")
-	} else {
-		fmt.Fprintf(os.Stderr, "redactproxy is running. In another shell, run:\n\n  export ANTHROPIC_BASE_URL=http://%s\n  claude\n\n", ln.Addr().String())
+	}
+	if openCodeConfigured {
+		if !claudeConfigured {
+			fmt.Fprint(os.Stderr, "redactproxy is running. ")
+		}
+		fmt.Fprintln(os.Stderr, "This folder's OpenCode is configured to use it (opencode.json), so just run `opencode` here.")
+	}
+	if !claudeConfigured && !openCodeConfigured {
+		fmt.Fprintf(os.Stderr, "redactproxy is running. In another shell, run:\n\n  export ANTHROPIC_BASE_URL=http://%s%s\n  claude\n\n", ln.Addr().String(), claudeBasePathFor(upstreamURL.String()))
 		fmt.Fprintln(os.Stderr, "(or run `redactproxy wizard` to set this up automatically next time)")
 	}
-	if !projectHasClaudeMemoryNote() {
+	if !projectHasClaudeMemoryNote() && !projectHasMemoryNoteIn("AGENTS.md") {
 		fmt.Fprintln(os.Stderr, "Tip: the model sees placeholder values (tokens) instead of real ones. Run")
 		fmt.Fprintln(os.Stderr, "`redactproxy memory` for a suggested CLAUDE.md note explaining what they mean.")
 	}
-	if missing := missingSecuritySettings(); len(missing) > 0 {
+	if missing := missingSecuritySettings(); len(missing) > 0 && (claudeConfigured || !openCodeConfigured) {
 		fmt.Fprintln(os.Stderr, "WARNING: this folder's Claude Code isn't fully hardened against channels that")
 		fmt.Fprintln(os.Stderr, "bypass this proxy entirely. The Artifact tool, for example, publishes straight")
 		fmt.Fprintln(os.Stderr, "to claude.ai, completely unredacted. Run `redactproxy wizard` here to fix that")
@@ -997,7 +1006,48 @@ func projectAlreadyConfiguredFor(addr string) bool {
 	if err := json.Unmarshal(data, &settings); err != nil {
 		return false
 	}
-	return settings.Env["ANTHROPIC_BASE_URL"] == "http://"+addr
+	base := settings.Env["ANTHROPIC_BASE_URL"]
+	return base == "http://"+addr || strings.HasPrefix(base, "http://"+addr+"/")
+}
+
+// projectOpenCodeConfiguredFor reports whether the current working
+// directory's opencode.json has a provider whose base URL is this proxy
+// at addr, as `redactproxy wizard` writes it. Any error means no.
+func projectOpenCodeConfiguredFor(addr string) bool {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return false
+	}
+	data, err := os.ReadFile(filepath.Join(cwd, "opencode.json"))
+	if err != nil {
+		return false
+	}
+	var cfg struct {
+		Provider map[string]struct {
+			Options struct {
+				BaseURL string `json:"baseURL"`
+			} `json:"options"`
+		} `json:"provider"`
+	}
+	if json.Unmarshal(data, &cfg) != nil {
+		return false
+	}
+	for _, p := range cfg.Provider {
+		if strings.HasPrefix(p.Options.BaseURL, "http://"+addr+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// claudeBasePathFor is the path Claude Code's base URL needs on top of the
+// listen address for this upstream: z.ai's bare host serves its Anthropic
+// API under zaiAnthropicPath; every other upstream needs none.
+func claudeBasePathFor(upstream string) string {
+	if strings.TrimRight(upstream, "/") == zaiUpstreamURL {
+		return zaiAnthropicPath
+	}
+	return ""
 }
 
 // projectHasClaudeMemoryNote reports whether the current working
@@ -1011,6 +1061,20 @@ func projectHasClaudeMemoryNote() bool {
 		return false
 	}
 	data, err := os.ReadFile(filepath.Join(cwd, "CLAUDE.md"))
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(data), claudeMemoryMarker)
+}
+
+// projectHasMemoryNoteIn is projectHasClaudeMemoryNote for another
+// instructions file, such as OpenCode's AGENTS.md.
+func projectHasMemoryNoteIn(file string) bool {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return false
+	}
+	data, err := os.ReadFile(filepath.Join(cwd, file))
 	if err != nil {
 		return false
 	}

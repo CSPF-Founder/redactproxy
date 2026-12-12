@@ -1,0 +1,284 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestMain keeps every test in this package off the network: the wizard
+// checks a typed z.ai key with a live request, and tests type fake keys.
+// A test of the check itself calls checkZAIKey directly, against a local
+// server.
+func TestMain(m *testing.M) {
+	zaiKeyCheck = func(string, *zaiPlan) error { return nil }
+	os.Exit(m.Run())
+}
+
+func reader(s string) *bufio.Reader { return bufio.NewReader(strings.NewReader(s)) }
+
+func TestOfferClientChoice(t *testing.T) {
+	cases := map[string]clientChoice{
+		"\n": clientClaudeCode, "1\n": clientClaudeCode, "2\n": clientOpenCode,
+		"3\n": clientBoth, "4\n": clientOther, "9\n": clientClaudeCode,
+	}
+	for in, want := range cases {
+		if got := offerClientChoice(reader(in)); got != want {
+			t.Errorf("input %q: got %v, want %v", in, got, want)
+		}
+	}
+	if !clientBoth.claudeCode() || !clientBoth.openCode() || clientOther.claudeCode() || clientOther.openCode() {
+		t.Error("Both must cover both clients and Other neither")
+	}
+}
+
+// stubKeyCheck records the key checks made during one test.
+func stubKeyCheck(t *testing.T) *[]*zaiPlan {
+	t.Helper()
+	var calls []*zaiPlan
+	orig := zaiKeyCheck
+	zaiKeyCheck = func(_ string, p *zaiPlan) error { calls = append(calls, p); return nil }
+	t.Cleanup(func() { zaiKeyCheck = orig })
+	return &calls
+}
+
+func TestOfferZAISettings_PerClient(t *testing.T) {
+	t.Run("Claude Code: no plan question, key checked on the Anthropic endpoint", func(t *testing.T) {
+		calls := stubKeyCheck(t)
+		up, env, _, plan := offerZAISettings(reader("key-1\n"), clientClaudeCode)
+		if up != "https://api.z.ai" || plan != nil || env["ANTHROPIC_AUTH_TOKEN"] != "key-1" {
+			t.Fatalf("got upstream %q plan %v env %v", up, plan, env)
+		}
+		if len(*calls) != 1 || (*calls)[0] != nil {
+			t.Fatalf("expected one Anthropic-endpoint check, got %v", *calls)
+		}
+	})
+	t.Run("OpenCode: plan asked, no key asked, no Claude env", func(t *testing.T) {
+		calls := stubKeyCheck(t)
+		up, env, remove, plan := offerZAISettings(reader("2\n"), clientOpenCode)
+		if up != zaiUpstreamURL || env != nil || remove != nil || plan == nil || plan.coding {
+			t.Fatalf("got upstream %q env %v remove %v plan %+v", up, env, remove, plan)
+		}
+		if len(*calls) != 0 {
+			t.Fatal("no key was typed, so none may be checked")
+		}
+	})
+	t.Run("Both: plan then key, checked on the plan's endpoint", func(t *testing.T) {
+		calls := stubKeyCheck(t)
+		_, env, _, plan := offerZAISettings(reader("\nkey-2\n"), clientBoth)
+		if plan == nil || !plan.coding || env["ANTHROPIC_AUTH_TOKEN"] != "key-2" {
+			t.Fatalf("got plan %+v env %v", plan, env)
+		}
+		if len(*calls) != 1 || (*calls)[0] == nil || !(*calls)[0].coding {
+			t.Fatalf("expected one Coding Plan endpoint check, got %v", *calls)
+		}
+	})
+}
+
+func TestOfferProviderSettingsFor_ManualWithoutClaudeAsksOnlyTheURL(t *testing.T) {
+	up, env, remove, plan := offerProviderSettingsFor(reader("3\nnot a url\nhttps://llm.example.com/v1/\n"), "", clientOpenCode)
+	if up != "https://llm.example.com/v1" || env != nil || remove != nil || plan != nil {
+		t.Fatalf("got upstream %q env %v remove %v plan %v", up, env, remove, plan)
+	}
+}
+
+func TestCheckZAIKey(t *testing.T) {
+	var gotPath, gotAuth string
+	status, body := http.StatusOK, `{}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotAuth = r.URL.Path, r.Header.Get("Authorization")
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}))
+	defer srv.Close()
+	orig := zaiAPIBase
+	zaiAPIBase = srv.URL
+	defer func() { zaiAPIBase = orig }()
+
+	if err := checkZAIKey("k", &zaiPlan{coding: true}); err != nil || gotPath != "/api/coding/paas/v4/chat/completions" || gotAuth != "Bearer k" {
+		t.Fatalf("coding: err %v path %q auth %q", err, gotPath, gotAuth)
+	}
+	if err := checkZAIKey("k", &zaiPlan{}); err != nil || gotPath != "/api/paas/v4/chat/completions" {
+		t.Fatalf("general: err %v path %q", err, gotPath)
+	}
+	if err := checkZAIKey("k", nil); err != nil || gotPath != "/api/anthropic/v1/messages" {
+		t.Fatalf("anthropic: err %v path %q", err, gotPath)
+	}
+	status, body = http.StatusTooManyRequests, `{"error":{"code":"1113","message":"Insufficient balance"}}`
+	err := checkZAIKey("k", &zaiPlan{coding: true})
+	if err == nil || !strings.Contains(err.Error(), "1113") || !strings.Contains(err.Error(), "Insufficient balance") {
+		t.Fatalf("expected the z.ai error code and message, got %v", err)
+	}
+	status, body = http.StatusUnauthorized, `{"type":"error","error":{"type":"authentication_error","message":"token expired or incorrect"}}`
+	err = checkZAIKey("k", nil)
+	if err == nil || strings.Contains(err.Error(), "<nil>") || !strings.Contains(err.Error(), "token expired") {
+		t.Fatalf("expected the Anthropic-format message without an empty code, got %v", err)
+	}
+}
+
+func readJSON(t *testing.T, path string) map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := map[string]any{}
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	return m
+}
+
+func TestOfferOpenCodeSettings_NewFile(t *testing.T) {
+	dir := t.TempDir()
+	if !offerOpenCodeSettings(reader("\n"), dir, "127.0.0.1:8787", zaiPlan{coding: true}) {
+		t.Fatal("expected the file to be written")
+	}
+	cfg := readJSON(t, filepath.Join(dir, "opencode.json"))
+	p := cfg["provider"].(map[string]any)["zai-coding-plan"].(map[string]any)["options"].(map[string]any)
+	if p["baseURL"] != "http://127.0.0.1:8787/api/coding/paas/v4" {
+		t.Errorf("baseURL = %v", p["baseURL"])
+	}
+	if cfg["model"] != "zai-coding-plan/glm-5.4" || cfg["small_model"] != "zai-coding-plan/glm-5.3-flash" {
+		t.Errorf("models = %v, %v", cfg["model"], cfg["small_model"])
+	}
+	if cfg["share"] != "disabled" {
+		t.Errorf("share = %v", cfg["share"])
+	}
+	if ep, _ := cfg["enabled_providers"].([]any); len(ep) != 1 || ep[0] != "zai-coding-plan" {
+		t.Errorf("enabled_providers = %v", cfg["enabled_providers"])
+	}
+}
+
+func TestOfferOpenCodeSettings_MergeKeepsOtherSettings(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "opencode.json")
+	existing := `{"theme":"dark","provider":{"zai-coding-plan":{"options":{"baseURL":"https://api.z.ai/api/coding/paas/v4","timeout":5},"models":{"glm-5.4":{"limit":{"context":40000}}}}}}`
+	if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Switching to pay-as-you-go: the coding-plan entry must go, the
+	// rest of the file must stay.
+	if !offerOpenCodeSettings(reader("y\n"), dir, "127.0.0.1:9000", zaiPlan{}) {
+		t.Fatal("expected the merge to be written")
+	}
+	cfg := readJSON(t, path)
+	if cfg["theme"] != "dark" {
+		t.Error("an unrelated setting was lost")
+	}
+	providers := cfg["provider"].(map[string]any)
+	if _, ok := providers["zai-coding-plan"]; ok {
+		t.Error("the other z.ai provider entry should have been removed")
+	}
+	if got := providers["zai"].(map[string]any)["options"].(map[string]any)["baseURL"]; got != "http://127.0.0.1:9000/api/paas/v4" {
+		t.Errorf("baseURL = %v", got)
+	}
+
+	// Same plan again keeps that provider's other options and models.
+	if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	offerOpenCodeSettings(reader("y\n"), dir, "127.0.0.1:9000", zaiPlan{coding: true})
+	entry := readJSON(t, path)["provider"].(map[string]any)["zai-coding-plan"].(map[string]any)
+	if entry["options"].(map[string]any)["timeout"] != float64(5) || entry["models"] == nil {
+		t.Errorf("provider options or models lost: %v", entry)
+	}
+}
+
+func TestOfferOpenCodeSettings_LeavesNonJSONAlone(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "opencode.json")
+	content := "{\n  // a comment\n  \"theme\": \"dark\"\n}\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if offerOpenCodeSettings(reader("\n"), dir, "127.0.0.1:8787", zaiPlan{coding: true}) {
+		t.Fatal("a file with comments must not be rewritten")
+	}
+	if data, _ := os.ReadFile(path); string(data) != content {
+		t.Fatal("the file was changed")
+	}
+
+	dir2 := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir2, "opencode.jsonc"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if offerOpenCodeSettings(reader("\n"), dir2, "127.0.0.1:8787", zaiPlan{coding: true}) {
+		t.Fatal("with an opencode.jsonc present nothing may be written")
+	}
+	if _, err := os.Stat(filepath.Join(dir2, "opencode.json")); err == nil {
+		t.Fatal("an opencode.json was created beside opencode.jsonc")
+	}
+}
+
+func TestMigrateLegacyZAIClaudeBaseURL(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, ".claude", "settings.local.json")
+	if err := os.WriteFile(path, []byte(`{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:8787","X":"1"},"other":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	migrateLegacyZAIClaudeBaseURL(dir, "127.0.0.1:8787")
+	cfg := readJSON(t, path)
+	env := cfg["env"].(map[string]any)
+	if env["ANTHROPIC_BASE_URL"] != "http://127.0.0.1:8787/api/anthropic" || env["X"] != "1" || cfg["other"] != true {
+		t.Fatalf("got %v", cfg)
+	}
+	// A base URL that is not the old bare form is left alone.
+	if err := os.WriteFile(path, []byte(`{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:1111"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	migrateLegacyZAIClaudeBaseURL(dir, "127.0.0.1:8787")
+	if got := readJSON(t, path)["env"].(map[string]any)["ANTHROPIC_BASE_URL"]; got != "http://127.0.0.1:1111" {
+		t.Fatalf("changed an unrelated base URL to %v", got)
+	}
+}
+
+func TestOfferProjectSettingsAt_AddsBasePath(t *testing.T) {
+	cwd := t.TempDir()
+	if !offerProjectSettingsAt(reader("y\n"), cwd, "127.0.0.1:8787", zaiAnthropicPath, filepath.Join(t.TempDir(), "debug.log"), nil, nil) {
+		t.Fatal("expected settings to be written")
+	}
+	env := readJSON(t, filepath.Join(cwd, ".claude", "settings.local.json"))["env"].(map[string]any)
+	if env["ANTHROPIC_BASE_URL"] != "http://127.0.0.1:8787/api/anthropic" {
+		t.Fatalf("ANTHROPIC_BASE_URL = %v", env["ANTHROPIC_BASE_URL"])
+	}
+}
+
+func TestStartupBannerChecks(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.MkdirAll(".claude", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(".claude/settings.local.json", []byte(`{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:8787/api/anthropic"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !projectAlreadyConfiguredFor("127.0.0.1:8787") {
+		t.Error("a base URL with a path below this proxy counts as configured")
+	}
+	if projectAlreadyConfiguredFor("127.0.0.1:878") {
+		t.Error("a different port that shares a prefix must not count")
+	}
+	if projectOpenCodeConfiguredFor("127.0.0.1:8787") {
+		t.Error("no opencode.json yet")
+	}
+	if err := os.WriteFile("opencode.json", []byte(`{"provider":{"zai":{"options":{"baseURL":"http://127.0.0.1:8787/api/paas/v4"}}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !projectOpenCodeConfiguredFor("127.0.0.1:8787") || projectOpenCodeConfiguredFor("127.0.0.1:9") {
+		t.Error("opencode.json base URL not matched correctly")
+	}
+	if claudeBasePathFor("https://api.z.ai") != "/api/anthropic" || claudeBasePathFor("https://api.z.ai/api/anthropic") != "" || claudeBasePathFor("https://api.anthropic.com") != "" {
+		t.Error("claudeBasePathFor")
+	}
+}
