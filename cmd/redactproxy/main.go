@@ -530,6 +530,20 @@ func runProxy(args []string) error {
 			fmt.Fprintf(os.Stderr, "  - %s\n", m)
 		}
 	}
+	if openCodeConfigured {
+		missing, webSearch := openCodeLockdownGaps(ln.Addr().String())
+		if len(missing) > 0 {
+			fmt.Fprintln(os.Stderr, "WARNING: this folder's OpenCode can send data around this proxy. Run")
+			fmt.Fprintln(os.Stderr, "`redactproxy wizard` here to fix that, or set in opencode.json by hand:")
+			for _, m := range missing {
+				fmt.Fprintf(os.Stderr, "  - %s\n", m)
+			}
+		}
+		if webSearch {
+			fmt.Fprintln(os.Stderr, "NOTE: OpenCode's web search is on in this folder. It sends search text, with")
+			fmt.Fprintln(os.Stderr, "real client values, straight to a search service, not through this proxy.")
+		}
+	}
 	fmt.Fprintln(os.Stderr)
 
 	// Started last, after every other startup print: its "type here"
@@ -1047,6 +1061,58 @@ func projectOpenCodeConfiguredFor(addr string) bool {
 		}
 	}
 	return false
+}
+
+// openCodeLockdownGaps lists what the current directory's opencode.json
+// lacks of the lockdown the wizard writes: sharing off, and only providers
+// that go through this proxy at addr enabled and used as models, so no
+// request goes to a provider directly. webSearch reports web search left
+// on, which the wizard asks about, so it is a note, not a gap.
+func openCodeLockdownGaps(addr string) (missing []string, webSearch bool) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil, false
+	}
+	data, err := os.ReadFile(filepath.Join(cwd, "opencode.json"))
+	if err != nil {
+		return nil, false
+	}
+	var cfg struct {
+		Share            string   `json:"share"`
+		WebSearch        *bool    `json:"websearch"`
+		EnabledProviders []string `json:"enabled_providers"`
+		Model            string   `json:"model"`
+		SmallModel       string   `json:"small_model"`
+		Provider         map[string]struct {
+			Options struct {
+				BaseURL string `json:"baseURL"`
+			} `json:"options"`
+		} `json:"provider"`
+	}
+	if json.Unmarshal(data, &cfg) != nil {
+		return nil, false
+	}
+	var proxied []string
+	for id, p := range cfg.Provider {
+		if strings.HasPrefix(p.Options.BaseURL, "http://"+addr+"/") {
+			proxied = append(proxied, id)
+		}
+	}
+	slices.Sort(proxied)
+	want := `"` + strings.Join(proxied, `", "`) + `"`
+	if cfg.Share != "disabled" {
+		missing = append(missing, `"share": "disabled"`)
+	}
+	if len(cfg.EnabledProviders) == 0 || slices.ContainsFunc(cfg.EnabledProviders, func(id string) bool { return !slices.Contains(proxied, id) }) {
+		missing = append(missing, `"enabled_providers": [`+want+`] (only providers that go through this proxy)`)
+	}
+	for _, m := range []struct{ key, val string }{{"model", cfg.Model}, {"small_model", cfg.SmallModel}} {
+		provider, _, _ := strings.Cut(m.val, "/")
+		if !slices.Contains(proxied, provider) {
+			missing = append(missing, fmt.Sprintf(`"%s": a model of %s`, m.key, want))
+		}
+	}
+	return missing, cfg.WebSearch == nil || *cfg.WebSearch
 }
 
 // claudeBasePathFor is the path Claude Code's base URL needs on top of the

@@ -373,6 +373,32 @@ func TestOfferProjectSettingsAt_TightensMode(t *testing.T) {
 	}
 }
 
+// The startup check of opencode.json: what the wizard writes passes; a
+// folder that shares, enables another provider, or uses one for a model
+// is flagged; web search on is reported separately.
+func TestOpenCodeLockdownGaps(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if wrote, _ := offerOpenCodeSettings(reader("\n"), dir, "127.0.0.1:8787", zaiPlan{coding: true}); !wrote {
+		t.Fatal("expected the file to be written")
+	}
+	if missing, ws := openCodeLockdownGaps("127.0.0.1:8787"); len(missing) != 0 || ws {
+		t.Fatalf("wizard output flagged: %v, websearch %v", missing, ws)
+	}
+	write := func(s string) {
+		if err := os.WriteFile("opencode.json", []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"provider":{"zai-coding-plan":{"options":{"baseURL":"http://127.0.0.1:8787/api/coding/paas/v4"}}},
+		"enabled_providers":["zai-coding-plan","anthropic"],"model":"anthropic/claude","small_model":"zai-coding-plan/glm-5.3-flash"}`)
+	missing, ws := openCodeLockdownGaps("127.0.0.1:8787")
+	got := strings.Join(missing, "\n")
+	if len(missing) != 3 || !strings.Contains(got, `"share"`) || !strings.Contains(got, `"enabled_providers": ["zai-coding-plan"]`) || !strings.Contains(got, `"model"`) || !ws {
+		t.Fatalf("missing %v websearch %v", missing, ws)
+	}
+}
+
 func TestStartupBannerChecks(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -402,8 +428,9 @@ func TestStartupBannerChecks(t *testing.T) {
 	}
 }
 
-// Switching OpenCode to another z.ai API keeps the key saved for the old
-// one, and with no key anywhere in opencode.json the Claude Code key is used.
+// Switching OpenCode between z.ai APIs keeps its key, switching key kind
+// does not carry it over, and with no key in opencode.json the Claude
+// Code key is used.
 func TestOfferOpenCodeSettings_KeyAcrossSwitches(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "opencode.json")
