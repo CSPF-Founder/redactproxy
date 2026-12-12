@@ -1,14 +1,15 @@
 // Package jsonwalk locates and surgically rewrites the content-carrying
 // string fields inside an Anthropic Messages API request or response
 // body (system prompt, message text, tool_result content, tool_use
-// input), leaving every other byte (key order, protocol fields,
-// unrelated values) untouched. Byte preservation matters here for a
-// concrete reason: reserializing the whole body through a generic
-// decode/re-encode (e.g. into map[string]any) does not preserve JSON key
-// order, and Claude Code's own prompt-cache breakpoints are a prefix
-// match keyed on exact bytes, so an incidental key reordering downstream
-// of a redacted field would silently invalidate caching for everything
-// after it.
+// input), or an OpenAI Chat Completions one (see chat.go), leaving every
+// other byte (key order, protocol fields, unrelated values) untouched.
+// Byte preservation matters here for a concrete reason: reserializing
+// the whole body through a generic decode/re-encode (e.g. into
+// map[string]any) does not preserve JSON key order, and prompt caches
+// (Claude Code's cache breakpoints, and the implicit prefix caches of
+// Chat Completions providers) are a prefix match keyed on exact bytes, so
+// an incidental key reordering downstream of a redacted field would
+// silently invalidate caching for everything after it.
 package jsonwalk
 
 import (
@@ -81,8 +82,21 @@ var skipBlockTypes = map[string]bool{
 // AWS-key-shaped string would be forwarded upstream byte-for-byte
 // identical to the input.
 func Tokenize(raw []byte, tf func(string) (string, error)) ([]byte, error) {
+	if err := checkBody(raw); err != nil {
+		return nil, err
+	}
+	paths, inputPaths, unknownType := collectPaths(raw)
+	if unknownType != "" {
+		return nil, fmt.Errorf("request body contains an unrecognized content block type %q; blocking rather than risking unredacted content reaching the model", unknownType)
+	}
+	return apply(raw, paths, inputPaths, protectSystemReminders(tf))
+}
+
+// checkBody holds the checks every request body must pass before any
+// walker reads it, whatever its API shape (see Tokenize and TokenizeChat).
+func checkBody(raw []byte) error {
 	if !gjson.ValidBytes(raw) {
-		return nil, fmt.Errorf("request body is not valid JSON")
+		return fmt.Errorf("request body is not valid JSON")
 	}
 	// gjson.ValidBytes only checks JSON structure -- it does not reject
 	// invalid UTF-8 sitting inside a string value. A detector that
@@ -91,21 +105,18 @@ func Tokenize(raw []byte, tf func(string) (string, error)) ([]byte, error) {
 	// value, corrupting whatever otherwise-valid-UTF-8 text it later
 	// gets substituted back into on detokenize. Blocking here keeps
 	// this in the same "can't safely reason about this input" category
-	// as the duplicate-key and unrecognized-block-type checks below,
-	// rather than silently risking corrupted output.
+	// as the duplicate-key check below and each walker's own
+	// unrecognized-shape check, rather than silently risking corrupted
+	// output.
 	if !utf8.Valid(raw) {
-		return nil, fmt.Errorf("request body contains invalid UTF-8")
+		return fmt.Errorf("request body contains invalid UTF-8")
 	}
 	if dup, err := findDuplicateKey(raw); err != nil {
-		return nil, fmt.Errorf("checking for duplicate JSON keys: %w", err)
+		return fmt.Errorf("checking for duplicate JSON keys: %w", err)
 	} else if dup != "" {
-		return nil, fmt.Errorf("request body contains a duplicate JSON key %q; blocking rather than risking the redactor and the real API server resolving it to two different values", dup)
+		return fmt.Errorf("request body contains a duplicate JSON key %q; blocking rather than risking the redactor and the real API server resolving it to two different values", dup)
 	}
-	paths, inputPaths, unknownType := collectPaths(raw)
-	if unknownType != "" {
-		return nil, fmt.Errorf("request body contains an unrecognized content block type %q; blocking rather than risking unredacted content reaching the model", unknownType)
-	}
-	return apply(raw, paths, inputPaths, protectSystemReminders(tf))
+	return nil
 }
 
 // systemReminderPattern matches Claude Code's own harness-injected
