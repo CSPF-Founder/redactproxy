@@ -194,6 +194,11 @@ they show cannot be redacted. Remove the image, or allow them with
 `redactproxy rules images allow`
 ```
 
+The agent resends the whole conversation with every request, so once
+an image (or a file, video or recording) is in it, every later request
+carries it again and is refused too. Start a new conversation, or rewind
+to before the attachment if the agent can.
+
 Allow one only for an engagement where it can't carry client data, or
 for a short task, and block it again afterwards. To have the agent read
 a client PDF, extract the text locally (`pdftotext report.pdf

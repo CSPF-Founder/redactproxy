@@ -299,7 +299,9 @@ which case it is:
 - **`this engagement does not allow images`** (or file attachments,
   video, audio): the request carried media, which is blocked by default.
   Remove it, or allow it with the command the message names, such as
-  `redactproxy rules images allow`.
+  `redactproxy rules images allow`. The attachment stays in the
+  conversation and is resent with every request, so start a new
+  conversation (or rewind to before it) rather than retrying.
 - **`... is not an API it can redact`**, or **`the OpenAI Responses API
   is not supported`**: the agent sent a body to a path the proxy has no
   walker for. Point it at Chat Completions or the Messages API. See
