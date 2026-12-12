@@ -451,11 +451,11 @@ func forcedDomainSuffix(lower string, forceAsDomain map[string]bool) (registrabl
 }
 
 // isPathSegmentPosition reports whether a match starting at start sits
-// right after a bare "/" that is NOT the "//" before a host, i.e. it's
-// somewhere in a URL's path, not its host. "https://example.com",
-// "ftp://example.com" and a protocol-relative "//example.com" all put the
-// host directly after "//", which also ends in "/", so that case is
-// excluded explicitly; a bare
+// right after a "/" that is NOT the "//" before a host, i.e. it's
+// somewhere in a URL's path, not its host. "https://example.com" and a
+// protocol-relative "//example.com" put the host directly after "//",
+// which also ends in "/", so those are excluded (see doubleSlashBefore);
+// a doubled slash inside a path ("src//x.com") is still a path. A bare
 // mention with nothing before it, or one preceded by whitespace/quote/
 // "="/"?"/"&" (a query-parameter value; see PreserveIfUnknown's doc
 // comment for why that's treated as more likely a real embedded target),
@@ -464,7 +464,38 @@ func isPathSegmentPosition(text string, start int) bool {
 	if start == 0 || text[start-1] != '/' {
 		return false
 	}
-	return !strings.HasSuffix(text[:start], "//")
+	s := doubleSlashBefore(text[:start])
+	return s == noDoubleSlash || s == inPath
+}
+
+// The kinds of "//" doubleSlashBefore tells apart.
+const (
+	noDoubleSlash = iota
+	afterScheme   // "https://", "ssh://": a host follows
+	atWordStart   // "//host/x" at the start of a word: a protocol-relative URL, or a comment
+	inPath        // "src//README.md", "$DIR//deploy.sh": a doubled slash inside a path
+)
+
+// doubleSlashBefore reports what the "//" that before ends with, if any,
+// belongs to. Only a scheme makes it a host for sure; inside a path it is
+// still a path ("/opt/app//deploy.sh" must keep its filename).
+func doubleSlashBefore(before string) int {
+	if !strings.HasSuffix(before, "//") {
+		return noDoubleSlash
+	}
+	rest := before[:len(before)-2]
+	if rest == "" {
+		return atWordStart
+	}
+	r, _ := utf8.DecodeLastRuneInString(rest)
+	switch {
+	case r == ':':
+		return afterScheme
+	case unicode.IsSpace(r) || strings.ContainsRune("\"'`(<[{=,;", r):
+		return atWordStart
+	default:
+		return inPath
+	}
 }
 
 // domainReplacementPlan carries what's needed to reconstruct a
@@ -646,10 +677,11 @@ func looksLikeBareFilename(text string, start, end int, parts domainParts) bool 
 	if parts.subdomainPrefix != "" {
 		return false
 	}
-	// After "//" it is a host: any scheme ("ssh://", "ldap://") or a
-	// protocol-relative URL ("//clientbank.md/login").
+	// After a scheme's "://" it is a host, whatever the scheme ("ssh://",
+	// "ldap://"). A "//" at the start of a word ("//clientbank.md/login",
+	// a protocol-relative URL) is not a path, so the checks below decide.
 	before := strings.ToLower(text[:start])
-	if strings.HasSuffix(before, "//") || strings.HasSuffix(before, "www.") {
+	if slashes := doubleSlashBefore(text[:start]); slashes == afterScheme || strings.HasSuffix(before, "www.") {
 		return false
 	}
 	// Right after a single "/" it is a path segment ("/app/Login.do?x="),

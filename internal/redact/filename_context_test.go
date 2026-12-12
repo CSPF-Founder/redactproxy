@@ -81,7 +81,10 @@ func TestFilenameCollisionTLDs_AfterDoubleSlash(t *testing.T) {
 			t.Errorf("%q: host left in clear: %q", in, out)
 		}
 	}
-	for _, in := range []string{"see AGENTS.md: rules", "GET /app/Login.do?x=1"} {
+	// A doubled slash inside a path is still a path, and a bare
+	// "//CLAUDE.md" is a filename (found in review of the first version).
+	for _, in := range []string{"see AGENTS.md: rules", "GET /app/Login.do?x=1",
+		"run /opt/app//deploy.sh and cat src//README.md", "see //CLAUDE.md", "x=$DIR//notes.md"} {
 		if out, _ := e.Tokenize(in); out != in {
 			t.Errorf("changed %q to %q", in, out)
 		}
