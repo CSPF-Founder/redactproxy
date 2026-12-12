@@ -412,10 +412,7 @@ func runProxy(args []string) error {
 	logRulesState(logger, "loaded", nil, compiled)
 
 	if cwd, err := os.Getwd(); err == nil {
-		warnIfCWDMayLeak(cwd, compiled, func(matched, pattern string) {
-			logger.Warn("current directory matches a block-list pattern and WILL be sent to the upstream API unredacted. Claude Code embeds this path in its own system prompt, which this proxy never scans. Consider running from a differently-named folder",
-				"cwd", matched, "matched_pattern", pattern)
-		})
+		warnIfCWDMayLeak(cwd, compiled, cwdLeakLogger(logger, *listen))
 	}
 
 	proxy := proxyserver.New(proxyserver.Config{
@@ -469,10 +466,7 @@ func runProxy(args []string) error {
 		// added block entry (e.g. a customer name added mid-engagement)
 		// can start matching a cwd that didn't match before.
 		if cwd, err := os.Getwd(); err == nil {
-			warnIfCWDMayLeak(cwd, newCompiled, func(matched, pattern string) {
-				logger.Warn("current directory matches a block-list pattern and WILL be sent to the upstream API unredacted. Claude Code embeds this path in its own system prompt, which this proxy never scans. Consider running from a differently-named folder",
-					"cwd", matched, "matched_pattern", pattern)
-			})
+			warnIfCWDMayLeak(cwd, newCompiled, cwdLeakLogger(logger, *listen))
 		}
 	}, func(err error) {
 		logger.Error("rules.json watch error", "error", err)
@@ -556,6 +550,11 @@ func runProxy(args []string) error {
 		if webSearch {
 			fmt.Fprintln(os.Stderr, "NOTE: OpenCode's web search is on in this folder. It sends search text, with")
 			fmt.Fprintln(os.Stderr, "real client values, straight to a search service, not through this proxy.")
+		}
+		if ids := openCodeMessagesProviders(ln.Addr().String()); len(ids) > 0 {
+			fmt.Fprintf(os.Stderr, "WARNING: this folder's OpenCode uses the Anthropic Messages API (%s). Its\n", strings.Join(ids, ", "))
+			fmt.Fprintln(os.Stderr, "system prompt, with the working directory and the whole AGENTS.md, goes to the")
+			fmt.Fprintln(os.Stderr, "provider unredacted. Run `redactproxy wizard` here and choose Chat Completions.")
 		}
 	}
 	fmt.Fprintln(os.Stderr)
@@ -814,6 +813,58 @@ func warnIfCWDMayLeak(cwd string, compiled *rules.Compiled, warn func(matched, p
 		if re.MatchString(cwd) {
 			warn(cwd, re.String())
 		}
+	}
+}
+
+// cwdLeakAgent names who sends the working directory to the provider in a
+// part of the request this proxy never scans: the top-level system field
+// of a Messages API request. Claude Code puts a name built from the path
+// there; OpenCode on the Messages API puts the path itself. OpenCode on
+// Chat Completions sends it in an ordinary system message, which is
+// scanned, so a block rule matching the path redacts it: "" then. With no
+// agent configured for the proxy in this folder the agent is unknown, and
+// the path is assumed to leak.
+func cwdLeakAgent(claude, openCodeMessages, openCodeChat bool) string {
+	switch {
+	case claude:
+		return "Claude Code"
+	case openCodeMessages:
+		return "OpenCode"
+	case openCodeChat:
+		return ""
+	default:
+		return "unknown"
+	}
+}
+
+// cwdLeakReason says, for an agent from cwdLeakAgent, why the path is not
+// redacted.
+func cwdLeakReason(agent string) string {
+	switch agent {
+	case "Claude Code":
+		return "Claude Code embeds this path in its own system prompt, which this proxy never scans."
+	case "OpenCode":
+		return "OpenCode on the Anthropic Messages API puts this path in the system prompt, which this proxy never scans."
+	default:
+		return "Claude Code, and other agents on the Anthropic Messages API, put this path in the system prompt, which this proxy never scans."
+	}
+}
+
+// cwdLeakLogger returns the warnIfCWDMayLeak callback for the proxy,
+// worded for the agents this folder is set up for at addr (re-read on
+// every call, so a rerun of the wizard is picked up on the next reload).
+func cwdLeakLogger(logger *slog.Logger, addr string) func(matched, pattern string) {
+	return func(matched, pattern string) {
+		openCode := projectOpenCodeConfiguredFor(addr)
+		messages := len(openCodeMessagesProviders(addr)) > 0
+		agent := cwdLeakAgent(projectAlreadyConfiguredFor(addr), messages, openCode && !messages)
+		if agent == "" {
+			logger.Info("current directory matches a block-list pattern. This folder's OpenCode uses Chat Completions, which scans the path, so it is redacted there; Claude Code run in this folder would send it unredacted",
+				"cwd", matched, "matched_pattern", pattern)
+			return
+		}
+		logger.Warn("current directory matches a block-list pattern and WILL be sent to the upstream API unredacted. "+cwdLeakReason(agent)+" Consider running from a differently-named folder",
+			"cwd", matched, "matched_pattern", pattern)
 	}
 }
 
@@ -1236,6 +1287,45 @@ func openCodeLockdownGaps(addr string) (missing []string, webSearch bool) {
 		}
 	}
 	return missing, cfg.WebSearch == nil || *cfg.WebSearch
+}
+
+// openCodeMessagesProviders lists the providers in the current directory's
+// OpenCode config that go through this proxy at addr on the Anthropic
+// Messages API: those built on the Anthropic SDK, OpenCode's own anthropic
+// provider, and any whose base URL is an Anthropic path. The Messages walk
+// never scans the top-level system field (see collectPaths in jsonwalk),
+// and OpenCode puts the working directory and AGENTS.md there.
+func openCodeMessagesProviders(addr string) []string {
+	data, _ := projectOpenCodeConfig()
+	if data == nil {
+		return nil
+	}
+	var cfg struct {
+		Provider map[string]struct {
+			NPM     string `json:"npm"`
+			Options struct {
+				BaseURL string `json:"baseURL"`
+			} `json:"options"`
+		} `json:"provider"`
+	}
+	if json.Unmarshal(data, &cfg) != nil {
+		return nil
+	}
+	var ids []string
+	for id, p := range cfg.Provider {
+		rest, ok := strings.CutPrefix(p.Options.BaseURL, "http://"+addr)
+		if !ok || (rest != "" && rest[0] != '/') {
+			continue
+		}
+		// Only these three: an OpenAI-format provider's base URL also ends
+		// in /v1 (its SDK adds /chat/completions), so the path alone
+		// cannot tell the two APIs apart.
+		if p.NPM == openCodeAnthropicSDK || id == "anthropic" || strings.Contains(rest, "/anthropic") {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 // claudeBasePathFor is the path Claude Code's base URL needs on top of the

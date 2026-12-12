@@ -154,11 +154,24 @@ func offerOpenCodeAPI(r *bufio.Reader) (messages bool) {
 	case "", "1":
 		return false
 	case "2":
+		printMessagesSystemWarning("OpenCode")
 		return true
 	default:
 		fmt.Printf("  %q not recognized as 1 or 2; using Chat Completions\n", choice)
 		return false
 	}
+}
+
+// printMessagesSystemWarning warns that the Messages API's top-level
+// system field goes out unredacted. The proxy never scans it: for Claude
+// Code it holds only Claude Code's own fixed prompt, which is left exactly
+// as sent. Another agent can put the working directory and its project
+// instructions there; OpenCode puts both, with the whole AGENTS.md.
+func printMessagesSystemWarning(agent string) {
+	fmt.Printf("WARNING: with the Messages API, %s's system prompt goes to the provider\n", agent)
+	fmt.Println("unredacted: this proxy never changes that part of a Messages request. OpenCode")
+	fmt.Println("puts the working directory and the whole AGENTS.md there, so a client name in")
+	fmt.Println("either reaches the provider. Chat Completions has no such gap.")
 }
 
 // offerZAIPlan asks which kind of z.ai key will be used, as z.ai's own
@@ -548,4 +561,6 @@ func printManualClientGuide(c clientChoice, listen, upstream string, plan *zaiPl
 	fmt.Println("    search text, with real values, straight to its search service, not through the proxy")
 	fmt.Println("  - it uses the Anthropic Messages or OpenAI Chat Completions API: requests to other")
 	fmt.Println("    OpenAI APIs (Responses, legacy Completions, Embeddings) are refused")
+	fmt.Println("  - with the Messages API, the system prompt is sent unredacted: prefer Chat")
+	fmt.Println("    Completions when the agent puts the working directory or project instructions there")
 }

@@ -177,13 +177,6 @@ func runWizard(args []string) error {
 		fmt.Println("after the client, that name reaches the upstream API unredacted on every")
 		fmt.Println("request, regardless of what's in rules.json. If you can, use a generic")
 		fmt.Println("folder name instead: an engagement code rather than the client's real name.")
-		if reloadedCfg, err := rules.Load(path); err == nil {
-			if compiled, err := reloadedCfg.Compile(); err == nil {
-				warnIfCWDMayLeak(cwd, compiled, func(matched, pattern string) {
-					fmt.Printf("\nWARNING: this folder's path (%q) currently matches your own block-list pattern %q:\nit WILL be sent unredacted on every request from here. Consider a different folder name.\n", matched, pattern)
-				})
-			}
-		}
 	}
 
 	debugLogPath, err := debugLogPathFor(*dataDir, engagement)
@@ -212,6 +205,11 @@ func runWizard(args []string) error {
 		fmt.Printf("this engagement will proxy to %s (saved, no need to pass --upstream again from here)\n", newUpstream)
 	}
 	zai := newUpstream == zaiUpstreamURL
+	// Checked once the API OpenCode uses is known: on Chat Completions its
+	// path is scanned, so a match is redacted there.
+	warnWizardCWDLeak(cwd, path, cwdLeakAgent(client.claudeCode(),
+		client.openCode() && (newUpstream == "" || zai && plan != nil && plan.messages),
+		client == clientOpenCode && zai && plan != nil && !plan.messages))
 	if zai && currentUpstream == zaiLegacyUpstreamURL && !client.claudeCode() {
 		migrateLegacyZAIClaudeBaseURL(cwd, *listen)
 	}
@@ -325,6 +323,26 @@ func offerMediaSettings(r *bufio.Reader, path string) (attachments, images strin
 	attachments = pick(promptYesNo(r, "Block file attachments?", rules.MediaBlocked(cfg.Attachments)))
 	images = pick(promptYesNo(r, "Block images (this also stops screenshots and pasted pictures)?", rules.MediaBlocked(cfg.Images)))
 	return attachments, images
+}
+
+// warnWizardCWDLeak warns if the folder's path matches a block rule and
+// agent (from cwdLeakAgent) would send it unredacted.
+func warnWizardCWDLeak(cwd, rulesPath, agent string) {
+	cfg, err := rules.Load(rulesPath)
+	if err != nil {
+		return
+	}
+	compiled, err := cfg.Compile()
+	if err != nil {
+		return
+	}
+	warnIfCWDMayLeak(cwd, compiled, func(matched, pattern string) {
+		if agent == "" {
+			fmt.Printf("\nNOTE: this folder's path (%q) matches your block-list pattern %q.\nOpenCode's Chat Completions requests carry it redacted; Claude Code run here would not.\n", matched, pattern)
+			return
+		}
+		fmt.Printf("\nWARNING: this folder's path (%q) currently matches your own block-list pattern %q:\nit WILL be sent unredacted on every request from here. %s\nConsider a different folder name.\n", matched, pattern, cwdLeakReason(agent))
+	})
 }
 
 // offerVideoAudioSettings asks whether requests carrying a video or audio

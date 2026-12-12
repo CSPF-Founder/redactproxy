@@ -2,12 +2,15 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -553,5 +556,100 @@ func TestProjectOpenCodeConfig_JSONC(t *testing.T) {
 	}
 	if !projectOpenCodeConfiguredFor("127.0.0.1:8787") {
 		t.Fatal("the readable file still counts")
+	}
+}
+
+// The Messages-API check of opencode.json: what the wizard writes for the
+// Messages API is flagged, its Chat Completions file is not, and an
+// OpenAI-format provider whose base URL ends in /v1 is not either.
+func TestOpenCodeMessagesProviders(t *testing.T) {
+	const addr = "127.0.0.1:8787"
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if wrote, _ := offerOpenCodeSettings(reader("\n"), dir, addr, zaiPlan{coding: true}); !wrote {
+		t.Fatal("expected the file to be written")
+	}
+	if ids := openCodeMessagesProviders(addr); len(ids) != 0 {
+		t.Fatalf("Chat Completions setup flagged: %v", ids)
+	}
+	if wrote, _ := offerOpenCodeSettings(reader("\n"), dir, addr, zaiPlan{coding: true, messages: true}); !wrote {
+		t.Fatal("expected the file to be rewritten")
+	}
+	if ids := openCodeMessagesProviders(addr); !slices.Equal(ids, []string{"zai-coding-plan"}) {
+		t.Fatalf("Messages setup: %v", ids)
+	}
+	for cfg, want := range map[string][]string{
+		`{"provider":{"anthropic":{"options":{"baseURL":"http://127.0.0.1:8787"}}}}`:                              {"anthropic"},
+		`{"provider":{"x":{"options":{"baseURL":"http://127.0.0.1:8787/api/anthropic/v1"}}}}`:                     {"x"},
+		`{"provider":{"x":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"http://127.0.0.1:8787/v1"}}}}`: nil,
+		// Not through this proxy: the lockdown check's business, not this one's.
+		`{"provider":{"anthropic":{"options":{"baseURL":"http://127.0.0.1:87870"}}}}`: nil,
+	} {
+		if err := os.WriteFile("opencode.json", []byte(cfg), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := openCodeMessagesProviders(addr); !slices.Equal(got, want) {
+			t.Errorf("%s: got %v, want %v", cfg, got, want)
+		}
+	}
+}
+
+// The folder-name warning names the agent that leaks the path, and none
+// for OpenCode on Chat Completions only, whose path is scanned.
+func TestCWDLeakAgent(t *testing.T) {
+	for _, c := range []struct {
+		claude, ocMessages, ocChat bool
+		want                       string
+	}{
+		{true, false, false, "Claude Code"},
+		{true, false, true, "Claude Code"}, // both agents: Claude Code still leaks it
+		{false, true, false, "OpenCode"},
+		{false, false, true, ""},
+		{false, false, false, "unknown"},
+	} {
+		if got := cwdLeakAgent(c.claude, c.ocMessages, c.ocChat); got != c.want {
+			t.Errorf("cwdLeakAgent(%v, %v, %v) = %q, want %q", c.claude, c.ocMessages, c.ocChat, got, c.want)
+		}
+	}
+}
+
+// The proxy's folder-name message, per folder: a warning for a Claude Code
+// folder, an OpenCode-on-Messages folder and an unknown one; only an info
+// note for an OpenCode-on-Chat folder.
+func TestCWDLeakLogger(t *testing.T) {
+	const addr = "127.0.0.1:8787"
+	run := func(setup func(dir string)) string {
+		dir := t.TempDir()
+		t.Chdir(dir)
+		setup(dir)
+		var buf bytes.Buffer
+		cwdLeakLogger(slog.New(slog.NewTextHandler(&buf, nil)), addr)(dir, "(?i)xyzcorp")
+		return buf.String()
+	}
+	chat := run(func(dir string) { offerOpenCodeSettings(reader("\n"), dir, addr, zaiPlan{coding: true}) })
+	if !strings.Contains(chat, "level=INFO") || !strings.Contains(chat, "redacted there") {
+		t.Errorf("OpenCode on Chat Completions: %s", chat)
+	}
+	msgs := run(func(dir string) {
+		offerOpenCodeSettings(reader("\n"), dir, addr, zaiPlan{coding: true, messages: true})
+	})
+	if !strings.Contains(msgs, "level=WARN") || !strings.Contains(msgs, "OpenCode on the Anthropic Messages API") {
+		t.Errorf("OpenCode on Messages: %s", msgs)
+	}
+	claude := run(func(dir string) {
+		if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".claude", "settings.local.json"), []byte(`{"env":{"ANTHROPIC_BASE_URL":"http://`+addr+`"}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		offerOpenCodeSettings(reader("\n"), dir, addr, zaiPlan{coding: true}) // both agents
+	})
+	if !strings.Contains(claude, "level=WARN") || !strings.Contains(claude, "Claude Code embeds") {
+		t.Errorf("Claude Code and OpenCode: %s", claude)
+	}
+	unknown := run(func(string) {})
+	if !strings.Contains(unknown, "level=WARN") || !strings.Contains(unknown, "other agents on the Anthropic Messages API") {
+		t.Errorf("no agent configured: %s", unknown)
 	}
 }
