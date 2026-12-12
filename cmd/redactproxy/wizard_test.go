@@ -371,10 +371,17 @@ func TestOfferProviderSettings_UnrecognizedChoiceAskedAgain(t *testing.T) {
 	if !strings.Contains(out, `"99999" is not 1, 2 or 3`) || strings.Count(out, "> ") != 2 {
 		t.Errorf("expected the choice asked again after naming the bad input, got: %s", out)
 	}
-	// End of input after a bad answer keeps the default, not a loop.
+	// End of input after a bad answer keeps the default, not a loop; a
+	// bad last answer with no newline after it says so.
 	upstream, _, _ = offerProviderSettings(bufio.NewReader(strings.NewReader("x\n")), "")
 	if upstream != "" {
 		t.Errorf("upstream = %q", upstream)
+	}
+	out = captureStdout(t, func() {
+		upstream, _, _ = offerProviderSettings(bufio.NewReader(strings.NewReader("z")), "")
+	})
+	if upstream != "" || !strings.Contains(out, "using the default, Claude") {
+		t.Errorf("upstream = %q, output: %s", upstream, out)
 	}
 }
 

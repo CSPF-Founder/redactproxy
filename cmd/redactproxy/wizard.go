@@ -537,16 +537,22 @@ func offerProviderSettingsFor(r *bufio.Reader, currentUpstream string, client cl
 	}
 	// An answer that is not one of the choices is asked again, rather
 	// than read as Claude: a mistyped "z" would otherwise send the
-	// engagement to real Claude. End of input keeps the default.
+	// engagement to real Claude. End of input after one keeps the default,
+	// as every other question does, and says so.
 	var choice string
 	for {
 		fmt.Print("> ")
 		line, err := r.ReadString('\n')
 		choice = strings.TrimSpace(line)
-		if choice == "" || choice == "1" || choice == "2" || choice == "3" || err != nil {
+		if choice == "" || choice == "1" || choice == "2" || choice == "3" {
 			break
 		}
 		fmt.Printf("  %q is not 1, 2 or 3\n", choice)
+		if err != nil {
+			fmt.Println("  no more input; using the default, Claude")
+			choice = ""
+			break
+		}
 	}
 	switch choice {
 	case "2":
