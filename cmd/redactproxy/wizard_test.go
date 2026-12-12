@@ -355,21 +355,26 @@ func TestOfferProviderSettings_ExplicitClaudeChoice(t *testing.T) {
 	}
 }
 
-func TestOfferProviderSettings_UnrecognizedChoiceWarnsAndDefaultsToClaude(t *testing.T) {
-	r := bufio.NewReader(strings.NewReader("99999\n"))
+func TestOfferProviderSettings_UnrecognizedChoiceAskedAgain(t *testing.T) {
+	r := bufio.NewReader(strings.NewReader("99999\n1\n"))
 	var upstream string
 	var remove []string
 	out := captureStdout(t, func() {
 		upstream, _, remove = offerProviderSettings(r, "")
 	})
 	if upstream != "" {
-		t.Fatalf("expected empty upstream (Claude default) for an unrecognized choice, got %q", upstream)
+		t.Fatalf("expected empty upstream (Claude, the second answer), got %q", upstream)
 	}
 	if len(remove) == 0 {
 		t.Fatal("expected the Claude default's env cleanup keys")
 	}
-	if !strings.Contains(out, `"99999"`) || !strings.Contains(out, "not recognized") {
-		t.Errorf("expected a visible warning naming the unrecognized input, got: %s", out)
+	if !strings.Contains(out, `"99999" is not 1, 2 or 3`) || strings.Count(out, "> ") != 2 {
+		t.Errorf("expected the choice asked again after naming the bad input, got: %s", out)
+	}
+	// End of input after a bad answer keeps the default, not a loop.
+	upstream, _, _ = offerProviderSettings(bufio.NewReader(strings.NewReader("x\n")), "")
+	if upstream != "" {
+		t.Errorf("upstream = %q", upstream)
 	}
 }
 

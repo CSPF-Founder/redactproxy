@@ -346,6 +346,33 @@ func TestOfferProjectSettingsAt_AddsBasePath(t *testing.T) {
 	}
 }
 
+// An existing settings.local.json that others can read is replaced by a
+// private one, since the z.ai key is written into it.
+func TestOfferProjectSettingsAt_TightensMode(t *testing.T) {
+	cwd := t.TempDir()
+	path := filepath.Join(cwd, ".claude", "settings.local.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"permissions":{}}`), 0o664); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o664); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"ANTHROPIC_AUTH_TOKEN": "k-1"}
+	if !offerProjectSettingsAt(reader("y\n"), cwd, "127.0.0.1:8787", zaiAnthropicPath, filepath.Join(t.TempDir(), "debug.log"), env, nil) {
+		t.Fatal("expected settings to be written")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %o, want 600", info.Mode().Perm())
+	}
+}
+
 func TestStartupBannerChecks(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -377,19 +404,29 @@ func TestStartupBannerChecks(t *testing.T) {
 
 // Switching OpenCode to another z.ai API keeps the key saved for the old
 // one, and with no key anywhere in opencode.json the Claude Code key is used.
-func TestOfferOpenCodeSettings_KeyCarriedOver(t *testing.T) {
+func TestOfferOpenCodeSettings_KeyAcrossSwitches(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "opencode.json")
 	if wrote, _ := offerOpenCodeSettings(reader("\n"), dir, "127.0.0.1:8787", zaiPlan{coding: true, key: "k-old"}); !wrote {
 		t.Fatal("expected the file to be written")
 	}
-	wrote, keySaved := offerOpenCodeSettings(reader("y\n"), dir, "127.0.0.1:8787", zaiPlan{messages: true, claudeKey: "k-claude"})
-	if !wrote || !keySaved {
+	// A switch to the Messages API keeps the provider, so its key.
+	if wrote, keySaved := offerOpenCodeSettings(reader("y\n"), dir, "127.0.0.1:8787", zaiPlan{coding: true, messages: true}); !wrote || !keySaved {
 		t.Fatalf("wrote %v keySaved %v", wrote, keySaved)
 	}
-	opts := readJSON(t, path)["provider"].(map[string]any)["zai"].(map[string]any)["options"].(map[string]any)
+	opts := readJSON(t, path)["provider"].(map[string]any)["zai-coding-plan"].(map[string]any)["options"].(map[string]any)
 	if opts["apiKey"] != "k-old" {
-		t.Fatalf("expected the old provider's key, got %v", opts["apiKey"])
+		t.Fatalf("expected the key kept, got %v", opts["apiKey"])
+	}
+	// A switch to the other key kind does not take the Coding Plan key to
+	// the standard endpoint, where it would be billed off the plan.
+	var keySaved bool
+	out := captureStdout(t, func() {
+		_, keySaved = offerOpenCodeSettings(reader("y\n"), dir, "127.0.0.1:8787", zaiPlan{})
+	})
+	opts = readJSON(t, path)["provider"].(map[string]any)["zai"].(map[string]any)["options"].(map[string]any)
+	if keySaved || opts["apiKey"] != nil || !strings.Contains(out, "was not reused") {
+		t.Fatalf("keySaved %v apiKey %v, output: %s", keySaved, opts["apiKey"], out)
 	}
 
 	dir2 := t.TempDir()

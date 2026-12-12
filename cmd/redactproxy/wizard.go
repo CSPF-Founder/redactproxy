@@ -535,9 +535,19 @@ func offerProviderSettingsFor(r *bufio.Reader, currentUpstream string, client cl
 	default:
 		fmt.Printf("  (currently: %s)\n", currentUpstream)
 	}
-	fmt.Print("> ")
-	line, _ := r.ReadString('\n')
-	choice := strings.TrimSpace(line)
+	// An answer that is not one of the choices is asked again, rather
+	// than read as Claude: a mistyped "z" would otherwise send the
+	// engagement to real Claude. End of input keeps the default.
+	var choice string
+	for {
+		fmt.Print("> ")
+		line, err := r.ReadString('\n')
+		choice = strings.TrimSpace(line)
+		if choice == "" || choice == "1" || choice == "2" || choice == "3" || err != nil {
+			break
+		}
+		fmt.Printf("  %q is not 1, 2 or 3\n", choice)
+	}
 	switch choice {
 	case "2":
 		return offerZAISettings(r, client)
@@ -547,10 +557,7 @@ func offerProviderSettingsFor(r *bufio.Reader, currentUpstream string, client cl
 		}
 		upstream, envSet, envRemove = offerManualProviderSettings(r)
 		return upstream, envSet, envRemove, nil
-	case "", "1":
-		return "", nil, providerEnvKeys, nil
 	default:
-		fmt.Printf("  %q not recognized as 1, 2, or 3; using Claude\n", choice)
 		return "", nil, providerEnvKeys, nil
 	}
 }
@@ -1103,7 +1110,9 @@ func offerProjectSettingsAt(r *bufio.Reader, cwd, listen, basePath, debugLogPath
 		return false
 	}
 	data = append(data, '\n')
-	if err := os.WriteFile(settingsPath, data, 0o600); err != nil {
+	// Written as a new file, so an existing one's wider mode (0664 from
+	// an editor or a copy) does not survive with the API key in it.
+	if err := writeFileAtomic(settingsPath, data, 0o600); err != nil {
 		fmt.Printf("could not write %s: %v\n", settingsPath, err)
 		return false
 	}
@@ -1194,7 +1203,7 @@ func addPromptReminderHook(path string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(out, '\n'), 0o600)
+	return writeFileAtomic(path, append(out, '\n'), 0o600)
 }
 
 // promptForEngagement interactively resolves the engagement name when

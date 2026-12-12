@@ -297,9 +297,10 @@ func offerOpenCodeSettings(r *bufio.Reader, cwd, listen string, plan zaiPlan) (w
 		providers = map[string]any{}
 	}
 	// The other z.ai provider ids are dropped so a switch leaves no
-	// second z.ai entry pointing at the wrong endpoint. A key saved in
-	// one of them is kept for the new one.
-	carriedKey := ""
+	// second z.ai entry pointing at the wrong endpoint. A key saved under
+	// the other key kind is not reused: a Coding Plan key on the standard
+	// endpoint is billed to the account balance, not the plan.
+	droppedKeyFrom := ""
 	for _, other := range []string{openCodeZAICodingProvider, openCodeZAIGeneralProvider, openCodeOldMessagesProvider} {
 		if other == provider {
 			continue
@@ -307,7 +308,7 @@ func offerOpenCodeSettings(r *bufio.Reader, cwd, listen string, plan zaiPlan) (w
 		if e, ok := providers[other].(map[string]any); ok {
 			if o, ok := e["options"].(map[string]any); ok {
 				if k, ok := o["apiKey"].(string); ok && k != "" {
-					carriedKey = k
+					droppedKeyFrom = other
 				}
 			}
 		}
@@ -334,11 +335,12 @@ func offerOpenCodeSettings(r *bufio.Reader, cwd, listen string, plan zaiPlan) (w
 	if plan.key != "" {
 		options["apiKey"] = plan.key
 	} else if k, _ := options["apiKey"].(string); k == "" {
-		switch {
-		case carriedKey != "":
-			options["apiKey"] = carriedKey
-		case plan.claudeKey != "":
+		if plan.claudeKey != "" {
 			options["apiKey"] = plan.claudeKey
+		} else if droppedKeyFrom != "" {
+			fmt.Printf("NOTE: the key saved under %q was not reused for %q: it was saved for the\n", droppedKeyFrom, provider)
+			fmt.Println("other kind of z.ai key, and each kind has its own endpoint and billing.")
+			fmt.Println("Rerun the wizard and enter the key, or save it with `opencode auth login`.")
 		}
 	}
 	entry["options"] = options
@@ -400,8 +402,7 @@ func (p zaiPlan) openCodeBaseURL(listen string) string {
 
 func printOpenCodeValues(plan zaiPlan, provider, baseURL string) {
 	if plan.messages {
-		fmt.Printf("  \"provider\": {\"%s\": {\"npm\": \"%s\", \"options\": {\"baseURL\": \"%s\", \"apiKey\": \"<your z.ai key>\"},\n", provider, openCodeAnthropicSDK, baseURL)
-		fmt.Printf("    \"models\": {\"%s\": {}, \"%s\": {}}}},\n", zaiPrimaryModelID(), zaiBackgroundModelID())
+		fmt.Printf("  \"provider\": {\"%s\": {\"npm\": \"%s\", \"options\": {\"baseURL\": \"%s\", \"apiKey\": \"<your z.ai key>\"}}},\n", provider, openCodeAnthropicSDK, baseURL)
 	} else {
 		fmt.Printf("  \"provider\": {\"%s\": {\"options\": {\"baseURL\": \"%s\", \"apiKey\": \"<your z.ai key>\"}}},\n", provider, baseURL)
 	}
