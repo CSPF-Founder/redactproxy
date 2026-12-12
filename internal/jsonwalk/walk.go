@@ -90,16 +90,28 @@ func Tokenize(raw []byte, tf func(string) (string, error)) ([]byte, error) {
 	}
 	paths, inputPaths, unknownType := collectPaths(raw)
 	if unknownType != "" {
-		return nil, fmt.Errorf("request body contains an unrecognized content block type %q; blocking rather than risking unredacted content reaching the model", unknownType)
+		return nil, shapeErrorf("request body contains an unrecognized content block type %q; blocking rather than risking unredacted content reaching the model", unknownType)
 	}
 	return apply(raw, paths, inputPaths, protectSystemReminders(tf))
+}
+
+// ShapeError is a request refused for its shape: invalid JSON or UTF-8,
+// a duplicate key, or a field or block type a walker does not know. Its
+// message names only structure (field names, types, positions), never a
+// value from the request, so the proxy can pass it to the client.
+type ShapeError struct{ msg string }
+
+func (e *ShapeError) Error() string { return e.msg }
+
+func shapeErrorf(format string, args ...any) error {
+	return &ShapeError{msg: fmt.Sprintf(format, args...)}
 }
 
 // checkBody holds the checks every request body must pass before any
 // walker reads it, whatever its API shape (see Tokenize and TokenizeChat).
 func checkBody(raw []byte) error {
 	if !gjson.ValidBytes(raw) {
-		return fmt.Errorf("request body is not valid JSON")
+		return shapeErrorf("request body is not valid JSON")
 	}
 	// gjson.ValidBytes only checks JSON structure -- it does not reject
 	// invalid UTF-8 sitting inside a string value. A detector that
@@ -112,12 +124,12 @@ func checkBody(raw []byte) error {
 	// unrecognized-shape check, rather than silently risking corrupted
 	// output.
 	if !utf8.Valid(raw) {
-		return fmt.Errorf("request body contains invalid UTF-8")
+		return shapeErrorf("request body contains invalid UTF-8")
 	}
 	if dup, err := findDuplicateKey(raw); err != nil {
 		return fmt.Errorf("checking for duplicate JSON keys: %w", err)
 	} else if dup != "" {
-		return fmt.Errorf("request body contains a duplicate JSON key %q; blocking rather than risking the redactor and the real API server resolving it to two different values", dup)
+		return shapeErrorf("request body contains a duplicate JSON key %q; blocking rather than risking the redactor and the real API server resolving it to two different values", dup)
 	}
 	return nil
 }

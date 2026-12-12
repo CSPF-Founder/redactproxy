@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/netip"
@@ -405,6 +406,11 @@ func IsIPv4PlaceholderAddr(addr netip.Addr) bool {
 // A refused mint returns an error from inside the caller's transaction,
 // which rolls the counter increment back, so the next network gets the
 // very next slot once the limit is raised.
+// ErrIPv4Exhausted is returned when every IPv4 network placeholder is in
+// use; the proxy tells the client, since only a restart with a larger
+// pool lets the engagement continue.
+var ErrIPv4Exhausted = errors.New("exhausted the IPv4 network token space")
+
 func nextIPNetwork(tx *bolt.Tx, existingTokens map[string]string, limit uint32) (string, error) {
 	b := tx.Bucket(bucketCounters)
 	n, err := incrementCounter(b, counterKeyIPNetwork)
@@ -413,9 +419,9 @@ func nextIPNetwork(tx *bolt.Tx, existingTokens map[string]string, limit uint32) 
 	}
 	if n > limit {
 		if limit < ExtendedIPNetworks {
-			return "", fmt.Errorf("exhausted the IPv4 network token space (%d networks in 198.18.0.0/15); restart the proxy with --extended-ipv4-pool to continue in 240.0.0.0/4", limit)
+			return "", fmt.Errorf("%w (%d networks in 198.18.0.0/15); restart the proxy with --extended-ipv4-pool to continue in 240.0.0.0/4", ErrIPv4Exhausted, limit)
 		}
-		return "", fmt.Errorf("exhausted the IPv4 network token space (%d networks)", limit)
+		return "", fmt.Errorf("%w (%d networks)", ErrIPv4Exhausted, limit)
 	}
 	candidate := ipNetworkToken(n - 1) // n is 1-indexed
 	if _, taken := existingTokens[candidate]; taken {

@@ -2,6 +2,7 @@ package proxyserver
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -622,5 +623,39 @@ func TestProxy_ChatStream_EndsAtDone(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the proxy kept the stream open after [DONE]")
+	}
+}
+
+// The client is told why a request was blocked when the reason names only
+// the body's structure; an error that may quote a value stays generic.
+func TestBlockedRequestReason(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("a blocked request reached the provider")
+	}))
+	defer upstream.Close()
+	proxy := newTestServer(t, upstream)
+	for body, want := range map[string]string{
+		`{"model":"m","messages":[{"role":"user","content":"x"}],"stramz":"x"}`: `unrecognized top-level field \"stramz\"`,
+		`{"model":"m","messages":[],"model":"n"}`:                               `duplicate JSON key \"model\"`,
+	} {
+		resp, err := http.Post(proxy.URL+"/v1/chat/completions", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(got), want) {
+			t.Errorf("status %d, body %s; want 400 naming %s", resp.StatusCode, got, want)
+		}
+	}
+
+	for err, want := range map[error]string{
+		fmt.Errorf("mint: %w (512 networks)", tokenstore.ErrIPv4Exhausted): "--extended-ipv4-pool",
+		fmt.Errorf("tokenize %q: disk full", "jane@acmecorp-fixture.com"):  "redaction failed",
+	} {
+		status, _, msg := blockedRequestReason(err)
+		if status != http.StatusBadGateway || !strings.Contains(msg, want) || strings.Contains(msg, "jane") {
+			t.Errorf("%v: status %d msg %q", err, status, msg)
+		}
 	}
 }

@@ -26,6 +26,7 @@ import (
 	"github.com/CSPF-Founder/redactproxy/internal/debuglog"
 	"github.com/CSPF-Founder/redactproxy/internal/jsonwalk"
 	"github.com/CSPF-Founder/redactproxy/internal/redact"
+	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
 )
 
 const (
@@ -250,7 +251,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// Fail closed: a redaction failure must never result in the
 			// original (possibly real-PII-bearing) body being forwarded.
 			s.logger.Error("tokenize request body; blocking request", "err", err, "path", r.URL.Path)
-			writeAPIError(w, http.StatusBadGateway, "api_error", "redaction failed; request blocked by the local proxy")
+			status, kind, msg := blockedRequestReason(err)
+			writeAPIError(w, status, kind, msg)
 			return
 		}
 		outBody = tokenized
@@ -475,6 +477,28 @@ func (s *Server) proxyBuffered(w http.ResponseWriter, resp *http.Response, path 
 // only the ending is matched. Every other path keeps the Messages walker.
 func isChatCompletions(path string) bool {
 	return strings.HasSuffix(strings.TrimSuffix(path, "/"), "/chat/completions")
+}
+
+// blockedRequestReason is what the client is told when redaction fails.
+// Only causes whose message cannot carry a request value are named: the
+// walker's shape errors, and running out of IPv4 network placeholders.
+// Any other error (a detector or a token mint failing) can quote the
+// value it failed on, so it gets the generic message; the console log
+// has the detail.
+func blockedRequestReason(err error) (status int, kind, msg string) {
+	var shape *jsonwalk.ShapeError
+	switch {
+	case errors.As(err, &shape):
+		m := shape.Error()
+		if len(m) > 400 {
+			m = strings.ToValidUTF8(m[:400], "") + "..."
+		}
+		return http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: " + m
+	case errors.Is(err, tokenstore.ErrIPv4Exhausted):
+		return http.StatusBadGateway, "api_error", "blocked by the local proxy: it has used every placeholder for IPv4 networks in this engagement. Restart it with --extended-ipv4-pool to continue, if that is not already on"
+	default:
+		return http.StatusBadGateway, "api_error", "redaction failed; request blocked by the local proxy (the reason is in the proxy's console)"
+	}
 }
 
 // walkedAPI reports whether a request body sent to path has a walker,

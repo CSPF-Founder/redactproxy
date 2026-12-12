@@ -97,7 +97,7 @@ func TokenizeChat(raw []byte, tf func(string) (string, error)) ([]byte, error) {
 	}
 	c, problem := collectChatRequest(gjson.ParseBytes(raw))
 	if problem != "" {
-		return nil, fmt.Errorf("chat completions request %s; blocking rather than risking unredacted content reaching the model", problem)
+		return nil, shapeErrorf("chat completions request %s; blocking rather than risking unredacted content reaching the model", problem)
 	}
 	tf = protectSystemReminders(tf)
 	out, err := apply(raw, c.text, c.objects, tf)

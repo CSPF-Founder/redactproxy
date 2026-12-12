@@ -467,7 +467,7 @@ func TestProxy_RequestScannedWhateverTheContentType(t *testing.T) {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusBadGateway || hits != before {
+		if resp.StatusCode != http.StatusBadRequest || hits != before {
 			t.Fatalf("expected the request blocked before upstream, got status %d, upstream hits %d->%d", resp.StatusCode, before, hits)
 		}
 	})
@@ -479,7 +479,7 @@ func TestProxy_RequestScannedWhateverTheContentType(t *testing.T) {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusBadGateway || hits != before {
+		if resp.StatusCode != http.StatusBadRequest || hits != before {
 			t.Fatalf("expected the request blocked before upstream, got status %d, upstream hits %d->%d", resp.StatusCode, before, hits)
 		}
 	})
