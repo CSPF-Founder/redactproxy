@@ -5,11 +5,15 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/CSPF-Founder/redactproxy/internal/debuglog"
+	"github.com/CSPF-Founder/redactproxy/internal/redact"
+	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
 	"github.com/tidwall/gjson"
 )
 
@@ -101,7 +105,7 @@ func TestProxy_ChatCompletions_RoutedByPath(t *testing.T) {
 	defer upstream.Close()
 	proxy := newTestServer(t, upstream)
 
-	body := `{"messages":[{"role":"user","content":"hi"}],"user":"someone"}`
+	body := `{"messages":[{"role":"user","content":"hi"}],"metadata":{"k":"v"}}`
 	resp, err := http.Post(proxy.URL+"/v1/chat/completions", "application/json", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -303,5 +307,123 @@ func TestProxy_ChatStream_UnparsableFrameForwarded(t *testing.T) {
 	})
 	if len(got) != 2 || got[0] != "not json" {
 		t.Errorf("got %q", got)
+	}
+}
+
+// Reasoning held at its end goes out before the answer starts, not at the
+// finish; the same for answer text before a tool call.
+func TestProxy_ChatStream_HeldTextReleasedWhenTheFieldChanges(t *testing.T) {
+	_, got := chatStreamCase(t, "jane.roe@acmecorp-fixture.com", func(string) []string {
+		return []string{
+			chatFrame(`{"reasoning_content":"so the answer is 42."}`, ""),
+			chatFrame(`{"content":"Answer:"}`, ""),
+			chatFrame(`{"content":" 42."}`, ""),
+			chatFrame(`{"tool_calls":[{"index":0,"id":"c","type":"function","function":{"name":"n","arguments":"{}"}}]}`, ""),
+			chatFrame(`{}`, "tool_calls"),
+			"data: [DONE]\n\n",
+		}
+	})
+	var order []string
+	for _, f := range got {
+		gjson.Get(f, "choices.0.delta").ForEach(func(k, v gjson.Result) bool {
+			if (k.String() == "reasoning_content" || k.String() == "content") && v.String() != "" {
+				order = append(order, k.String()+"="+v.String())
+			}
+			if k.String() == "tool_calls" && v.Get("0.id").String() == "c" {
+				order = append(order, "tool_call")
+			}
+			return true
+		})
+	}
+	joined := strings.Join(order, " | ")
+	want := "reasoning_content=so the answer is | reasoning_content=42. | content=Answer: | content= | content=42. | tool_call"
+	if !strings.Contains(joined, "reasoning_content=42.") || strings.Index(joined, "reasoning_content=42.") > strings.Index(joined, "content=Answer:") {
+		t.Errorf("reasoning tail out of order:\n%s\n(roughly want %s)", joined, want)
+	}
+	if strings.Index(joined, "content=42.") > strings.Index(joined, "tool_call") {
+		t.Errorf("answer tail after the tool call:\n%s", joined)
+	}
+}
+
+// An empty finish_reason is not a finish: a token split across two such
+// chunks is still restored.
+func TestProxy_ChatStream_EmptyFinishReasonIsNotAFinish(t *testing.T) {
+	const email = "jane.roe@acmecorp-fixture.com"
+	empty := func(delta string) string {
+		return strings.Replace(chatFrame(delta, ""), `"finish_reason":null`, `"finish_reason":""`, 1)
+	}
+	_, got := chatStreamCase(t, email, func(tok string) []string {
+		frames := []string{}
+		for _, p := range splitEvery("to "+tok+" ok!", 3) {
+			frames = append(frames, empty(`{"content":`+jsonStr(p)+`}`))
+		}
+		return append(frames, chatFrame(`{}`, "stop"), "data: [DONE]\n\n")
+	})
+	if text, _, _ := reassemble(t, got); text["content"] != "to "+email+" ok!" {
+		t.Errorf("content = %q", text["content"])
+	}
+}
+
+// Tool calls without an index (sent whole, one per delta) are restored in
+// place and kept apart.
+func TestProxy_ChatStream_ToolCallsWithoutIndex(t *testing.T) {
+	const email = "jane.roe@acmecorp-fixture.com"
+	_, got := chatStreamCase(t, email, func(tok string) []string {
+		return []string{
+			chatFrame(`{"tool_calls":[{"id":"a","type":"function","function":{"name":"n","arguments":`+jsonStr(`{"to":"`+tok+`"}`)+`}}]}`, ""),
+			chatFrame(`{"tool_calls":[{"id":"b","type":"function","function":{"name":"n","arguments":"{\"b\":2}"}}]}`, ""),
+			chatFrame(`{}`, "tool_calls"),
+			"data: [DONE]\n\n",
+		}
+	})
+	var args []string
+	for _, f := range got {
+		gjson.Get(f, "choices.0.delta.tool_calls").ForEach(func(_, tc gjson.Result) bool {
+			args = append(args, tc.Get("id").String()+" "+tc.Get("function.arguments").String())
+			return true
+		})
+	}
+	want := []string{`a {"to":"` + email + `"}`, `b {"b":2}`}
+	if strings.Join(args, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got %q, want %q", args, want)
+	}
+}
+
+// Arguments past the size cap reach the client exactly as the provider
+// sent them, with nothing held back lost.
+func TestProxy_ChatStream_OversizedArgumentsForwardedWhole(t *testing.T) {
+	const limit = 512
+	args := `{"pad":"` + strings.Repeat("x", 4*limit) + `","end":1}`
+	frames := []string{chatFrame(`{"tool_calls":[{"index":0,"id":"c","type":"function","function":{"name":"n","arguments":""}}]}`, "")}
+	for _, p := range splitEvery(args, 64) {
+		frames = append(frames, chatFrame(`{"tool_calls":[{"index":0,"function":{"arguments":`+jsonStr(p)+`}}]}`, ""))
+	}
+	frames = append(frames, chatFrame(`{}`, "tool_calls"), "data: [DONE]\n\n")
+	upstream := sseUpstream(t, frames)
+	defer upstream.Close()
+
+	store, err := tokenstore.Open(filepath.Join(t.TempDir(), "tokens.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	upstreamURL, _ := url.Parse(upstream.URL)
+	ts := httptest.NewServer(New(Config{Upstream: upstreamURL, Engine: redact.New(store, redact.DefaultDetectors()...), MaxBodyBytes: limit}))
+	defer ts.Close()
+
+	resp, err := http.Post(ts.URL+"/v1/chat/completions", "application/json", strings.NewReader(`{"messages":[],"stream":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	var got []string
+	for _, line := range strings.Split(string(body), "\n") {
+		if d, ok := strings.CutPrefix(line, "data: "); ok {
+			got = append(got, d)
+		}
+	}
+	if _, calls, _ := reassemble(t, got); calls[0][2] != args {
+		t.Errorf("arguments lost bytes: got %d bytes, want %d", len(calls[0][2]), len(args))
 	}
 }

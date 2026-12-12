@@ -122,14 +122,22 @@ func (cs *chatStream) chunk(event, data string) {
 		return
 	}
 	changed := false
+	var before []any
 	for _, c := range choices {
 		choice, _ := c.(map[string]any)
 		if choice == nil {
 			continue
 		}
-		if cs.choiceDelta(choice) {
+		ch, pre := cs.choiceDelta(choice)
+		if ch {
 			changed = true
 		}
+		if pre != nil {
+			before = append(before, map[string]any{"index": choice["index"], "delta": pre, "finish_reason": nil})
+		}
+	}
+	if len(before) > 0 {
+		cs.writeMadeUp(before)
 	}
 	if !changed {
 		cs.write(event, data)
@@ -142,13 +150,23 @@ func (cs *chatStream) chunk(event, data string) {
 // is safe to release, restored; tool-call arguments are taken out and
 // held; and on the choice's finish everything held goes back in. It
 // reports whether it changed anything.
-func (cs *chatStream) choiceDelta(choice map[string]any) bool {
+//
+// pre, when not nil, is a delta to send in a chunk of its own before this
+// one: the held tail of every text field this delta has moved on from.
+// When a stream switches from reasoning to the answer, or from the answer
+// to a tool call, the text held at the end of the earlier field is
+// complete, and has to reach the client before what follows it, not at
+// the choice's finish.
+func (cs *chatStream) choiceDelta(choice map[string]any) (changed bool, pre map[string]any) {
 	idx := jsonIndex(choice["index"])
 	delta, _ := choice["delta"].(map[string]any)
-	finishing := choice["finish_reason"] != nil
+	// Only a reason ends the choice: some servers send an empty string,
+	// rather than null, on every chunk before the last.
+	reason, _ := choice["finish_reason"].(string)
+	finishing := reason != ""
 	st := cs.choices[idx]
 	if delta == nil && !finishing {
-		return false
+		return false, nil
 	}
 	if st == nil {
 		st = &chatChoiceState{text: map[string][]byte{}, tools: map[int]*chatToolState{}}
@@ -157,7 +175,28 @@ func (cs *chatStream) choiceDelta(choice map[string]any) bool {
 	if delta == nil {
 		delta = map[string]any{}
 	}
-	changed := false
+
+	if !finishing {
+		moving := false
+		if calls, ok := delta["tool_calls"].([]any); ok && len(calls) > 0 {
+			moving = true
+		}
+		for _, f := range chatTextFields {
+			if v, ok := delta[f].(string); ok && v != "" {
+				moving = true
+			}
+		}
+		for _, f := range chatTextFields {
+			if v, _ := delta[f].(string); v != "" || len(st.text[f]) == 0 || !moving {
+				continue
+			}
+			if pre == nil {
+				pre = map[string]any{}
+			}
+			pre[f] = cs.s.engine.Detokenize(string(st.text[f]))
+			st.text[f] = nil
+		}
+	}
 
 	for _, f := range chatTextFields {
 		piece, isText := delta[f].(string)
@@ -192,8 +231,9 @@ func (cs *chatStream) choiceDelta(choice map[string]any) bool {
 			}
 			if cs.holdArguments(st, call) {
 				changed = true
-				if !hasToolHeader(call) {
-					continue // it carried only an argument fragment
+				fn, _ := call["function"].(map[string]any)
+				if _, hasArgs := fn["arguments"]; !hasArgs && !hasToolHeader(call) {
+					continue // it carried only an argument fragment, now held
 				}
 			}
 			kept = append(kept, call)
@@ -216,7 +256,7 @@ func (cs *chatStream) choiceDelta(choice map[string]any) bool {
 	if changed {
 		choice["delta"] = delta
 	}
-	return changed
+	return changed, pre
 }
 
 // holdArguments moves a tool-call delta's argument fragment into st. It
@@ -226,6 +266,18 @@ func (cs *chatStream) holdArguments(st *chatChoiceState, call map[string]any) bo
 	frag, ok := fn["arguments"].(string)
 	if !ok {
 		return false
+	}
+	if _, ok := call["index"]; !ok {
+		// Without an index there is no telling which call a later fragment
+		// belongs to, so nothing is held. Servers that leave the index out
+		// send each call whole in one delta, which is restored in place; a
+		// partial fragment is restored as plain text, as best it can be.
+		restored := jsonwalk.DetokenizeJSONText(frag, cs.s.engine.Detokenize)
+		if restored == frag {
+			return false
+		}
+		fn["arguments"] = restored
+		return true
 	}
 	ti := jsonIndex(call["index"])
 	ts := st.tools[ti]
@@ -290,15 +342,21 @@ func (cs *chatStream) flushAll() {
 		if len(delta) == 0 {
 			continue
 		}
-		evt := map[string]any{}
-		for _, k := range []string{"id", "object", "created", "model", "system_fingerprint"} {
-			if v, ok := cs.envelope[k]; ok {
-				evt[k] = v
-			}
-		}
-		evt["choices"] = []any{map[string]any{"index": idx, "delta": delta, "finish_reason": nil}}
-		cs.writeJSON("", evt)
+		cs.writeMadeUp([]any{map[string]any{"index": idx, "delta": delta, "finish_reason": nil}})
 	}
+}
+
+// writeMadeUp sends a chunk this code makes up, carrying choices, shaped
+// like the latest real chunk.
+func (cs *chatStream) writeMadeUp(choices []any) {
+	evt := map[string]any{}
+	for _, k := range []string{"id", "object", "created", "model", "system_fingerprint"} {
+		if v, ok := cs.envelope[k]; ok {
+			evt[k] = v
+		}
+	}
+	evt["choices"] = choices
+	cs.writeJSON("", evt)
 }
 
 // flushLen is how much of buf can be released now: the smaller of what
