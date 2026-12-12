@@ -507,3 +507,51 @@ func TestOfferOpenCodeSettings_WebSearch(t *testing.T) {
 		t.Fatalf("websearch = %v; want it removed once allowed", v)
 	}
 }
+
+func TestStripJSONC(t *testing.T) {
+	in := `{
+  // a comment with "quotes" and a comma,
+  "share": "disabled", /* block
+  comment */ "url": "http://x//y/*z*/",
+  "s": "a \" // not a comment",
+  "list": ["a", "b", // trailing after comment
+  ],
+}`
+	var got map[string]any
+	if err := json.Unmarshal(stripJSONC([]byte(in)), &got); err != nil {
+		t.Fatalf("%v: %s", err, stripJSONC([]byte(in)))
+	}
+	if got["share"] != "disabled" || got["url"] != "http://x//y/*z*/" || got["s"] != `a " // not a comment` || len(got["list"].([]any)) != 2 {
+		t.Fatalf("got %v", got)
+	}
+}
+
+// A commented opencode.json, or an opencode.jsonc, is still checked; a
+// file that cannot be read at all is reported, not taken as no OpenCode.
+func TestProjectOpenCodeConfig_JSONC(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	write := func(name, s string) {
+		if err := os.WriteFile(name, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("opencode.jsonc", `{
+  // set up by hand
+  "provider": {"zai": {"options": {"baseURL": "http://127.0.0.1:8787/api/paas/v4"}}},
+  "share": "auto",
+}`)
+	if !projectOpenCodeConfiguredFor("127.0.0.1:8787") {
+		t.Fatal("opencode.jsonc with comments not read")
+	}
+	if missing, _ := openCodeLockdownGaps("127.0.0.1:8787"); len(missing) == 0 {
+		t.Fatal("expected gaps in a hand-made config")
+	}
+	write("opencode.json", `{"share": "disabled"`)
+	if _, problems := projectOpenCodeConfig(); len(problems) != 1 || !strings.Contains(problems[0], "opencode.json") {
+		t.Fatalf("problems = %v", problems)
+	}
+	if !projectOpenCodeConfiguredFor("127.0.0.1:8787") {
+		t.Fatal("the readable file still counts")
+	}
+}

@@ -509,7 +509,12 @@ func runProxy(args []string) error {
 	// AGENTS.md note: no Claude Code instructions or warning there.
 	otherAgentFolder := !claudeConfigured && !openCodeConfigured &&
 		projectHasMemoryNoteIn("AGENTS.md") && !projectHasClaudeMemoryNote()
+	_, openCodeProblems := projectOpenCodeConfig()
 	switch {
+	case len(openCodeProblems) > 0 && !claudeConfigured:
+		// An OpenCode folder whose config this cannot read: not a Claude
+		// Code folder to give Claude Code instructions for.
+		fmt.Fprintln(os.Stderr, "redactproxy is running.")
 	case otherAgentFolder:
 		fmt.Fprintf(os.Stderr, "redactproxy is running. Point your agent's base URL at http://%s (with the\n", ln.Addr().String())
 		fmt.Fprintln(os.Stderr, "API path the wizard printed), then start it here.")
@@ -521,7 +526,7 @@ func runProxy(args []string) error {
 		fmt.Fprintln(os.Stderr, "Tip: the model sees placeholder values (tokens) instead of real ones. Run")
 		fmt.Fprintln(os.Stderr, "`redactproxy memory` for a suggested CLAUDE.md note explaining what they mean.")
 	}
-	if missing := missingSecuritySettings(); len(missing) > 0 && (claudeConfigured || (!openCodeConfigured && !otherAgentFolder)) {
+	if missing := missingSecuritySettings(); len(missing) > 0 && (claudeConfigured || (!openCodeConfigured && !otherAgentFolder && len(openCodeProblems) == 0)) {
 		fmt.Fprintln(os.Stderr, "WARNING: this folder's Claude Code isn't fully hardened against channels that")
 		fmt.Fprintln(os.Stderr, "bypass this proxy entirely. The Artifact tool, for example, publishes straight")
 		fmt.Fprintln(os.Stderr, "to claude.ai, completely unredacted. Run `redactproxy wizard` here to fix that")
@@ -529,6 +534,11 @@ func runProxy(args []string) error {
 		for _, m := range missing {
 			fmt.Fprintf(os.Stderr, "  - %s\n", m)
 		}
+	}
+	if len(openCodeProblems) > 0 {
+		fmt.Fprintf(os.Stderr, "WARNING: could not read this folder's OpenCode config: %s.\n", strings.Join(openCodeProblems, "; "))
+		fmt.Fprintln(os.Stderr, "Whether OpenCode uses this proxy, and its lockdown (sharing off, only providers")
+		fmt.Fprintln(os.Stderr, "through this proxy), were not checked. Fix the file, or run `redactproxy wizard`.")
 	}
 	if openCodeConfigured {
 		missing, webSearch := openCodeLockdownGaps(ln.Addr().String())
@@ -1033,18 +1043,129 @@ func projectAlreadyConfiguredFor(addr string) bool {
 	return base == "http://"+addr || strings.HasPrefix(base, "http://"+addr+"/")
 }
 
-// projectOpenCodeConfiguredFor reports whether the current working
-// directory's opencode.json has a provider whose base URL is this proxy
-// at addr, as `redactproxy wizard` writes it. Any error means no.
-func projectOpenCodeConfiguredFor(addr string) bool {
+// openCodeConfigFiles are the project config files OpenCode reads, in the
+// order they are merged here: a key in the later one wins.
+var openCodeConfigFiles = []string{"opencode.jsonc", "opencode.json"}
+
+// projectOpenCodeConfig reads the current directory's OpenCode config
+// files and returns them merged into one plain JSON object (nil if there
+// are none). Both may hold comments and trailing commas, which OpenCode
+// accepts. problems names each file that exists but could not be read.
+func projectOpenCodeConfig() (merged []byte, problems []string) {
 	cwd, err := os.Getwd()
 	if err != nil {
-		return false
+		return nil, nil
 	}
-	data, err := os.ReadFile(filepath.Join(cwd, "opencode.json"))
-	if err != nil {
-		return false
+	cfg := map[string]any{}
+	found := false
+	for _, name := range openCodeConfigFiles {
+		data, err := os.ReadFile(filepath.Join(cwd, name))
+		if os.IsNotExist(err) {
+			continue
+		}
+		var one map[string]any
+		if err == nil {
+			err = json.Unmarshal(stripJSONC(data), &one)
+		}
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s (%v)", name, err))
+			continue
+		}
+		found = true
+		for k, v := range one {
+			old, _ := cfg[k].(map[string]any)
+			add, ok := v.(map[string]any)
+			if k == "provider" && old != nil && ok {
+				for id, p := range add {
+					old[id] = p
+				}
+				continue
+			}
+			cfg[k] = v
+		}
 	}
+	if !found {
+		return nil, problems
+	}
+	merged, _ = json.Marshal(cfg)
+	return merged, problems
+}
+
+// stripJSONC turns JSON with comments ("//" and "/* */") and trailing
+// commas, as OpenCode accepts, into plain JSON. Text inside strings is
+// kept as it is. Comments go first, so a comma followed by a comment and
+// then a closing bracket is still seen as trailing.
+func stripJSONC(in []byte) []byte {
+	return dropTrailingCommas(dropJSONComments(in))
+}
+
+// jsonStringEnd returns the index just past the string starting at in[i]
+// (a '"'), or len(in) if it is not closed.
+func jsonStringEnd(in []byte, i int) int {
+	for j := i + 1; j < len(in); j++ {
+		switch in[j] {
+		case '\\':
+			j++
+		case '"':
+			return j + 1
+		}
+	}
+	return len(in)
+}
+
+func dropJSONComments(in []byte) []byte {
+	out := make([]byte, 0, len(in))
+	for i := 0; i < len(in); {
+		switch {
+		case in[i] == '"':
+			end := jsonStringEnd(in, i)
+			out = append(out, in[i:end]...)
+			i = end
+		case bytes.HasPrefix(in[i:], []byte("//")):
+			for i < len(in) && in[i] != '\n' {
+				i++
+			}
+		case bytes.HasPrefix(in[i:], []byte("/*")):
+			end := bytes.Index(in[i+2:], []byte("*/"))
+			if end < 0 {
+				return out
+			}
+			i += end + 4
+		default:
+			out = append(out, in[i])
+			i++
+		}
+	}
+	return out
+}
+
+func dropTrailingCommas(in []byte) []byte {
+	out := make([]byte, 0, len(in))
+	for i := 0; i < len(in); {
+		switch in[i] {
+		case '"':
+			end := jsonStringEnd(in, i)
+			out = append(out, in[i:end]...)
+			i = end
+		case ',':
+			rest := bytes.TrimLeft(in[i+1:], " \t\r\n")
+			if len(rest) == 0 || (rest[0] != '}' && rest[0] != ']') {
+				out = append(out, ',')
+			}
+			i++
+		default:
+			out = append(out, in[i])
+			i++
+		}
+	}
+	return out
+}
+
+// projectOpenCodeConfiguredFor reports whether the current working
+// directory's OpenCode config has a provider whose base URL is this proxy
+// at addr, as `redactproxy wizard` writes it.
+func projectOpenCodeConfiguredFor(addr string) bool {
+	data, _ := projectOpenCodeConfig()
 	var cfg struct {
 		Provider map[string]struct {
 			Options struct {
@@ -1052,7 +1173,7 @@ func projectOpenCodeConfiguredFor(addr string) bool {
 			} `json:"options"`
 		} `json:"provider"`
 	}
-	if json.Unmarshal(data, &cfg) != nil {
+	if data == nil || json.Unmarshal(data, &cfg) != nil {
 		return false
 	}
 	for _, p := range cfg.Provider {
@@ -1069,12 +1190,8 @@ func projectOpenCodeConfiguredFor(addr string) bool {
 // request goes to a provider directly. webSearch reports web search left
 // on, which the wizard asks about, so it is a note, not a gap.
 func openCodeLockdownGaps(addr string) (missing []string, webSearch bool) {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return nil, false
-	}
-	data, err := os.ReadFile(filepath.Join(cwd, "opencode.json"))
-	if err != nil {
+	data, _ := projectOpenCodeConfig()
+	if data == nil {
 		return nil, false
 	}
 	var cfg struct {
