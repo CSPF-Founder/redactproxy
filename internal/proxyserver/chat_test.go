@@ -495,3 +495,60 @@ func TestProxy_BlockAttachments(t *testing.T) {
 		t.Errorf("a blocked image request reached the provider")
 	}
 }
+
+func TestUnwalkedOpenAIAPI(t *testing.T) {
+	for path, want := range map[string]string{
+		"/v1/responses":                 "Responses",
+		"/v1/responses/input_tokens":    "Responses",
+		"/v1/responses/resp_1/cancel":   "Responses",
+		"/v1/completions":               "legacy Completions",
+		"/completions":                  "legacy Completions",
+		"/v1/embeddings":                "Embeddings",
+		"/v1/chat/completions":          "",
+		"/api/paas/v4/chat/completions": "",
+		"/v1/messages":                  "",
+		"/v1/messages/count_tokens":     "",
+		"/v1/messages/batches":          "",
+		"/v1/models":                    "",
+		"/v1/completions/extra":         "",
+	} {
+		if got := unwalkedOpenAIAPI(path); got != want {
+			t.Errorf("unwalkedOpenAIAPI(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
+
+// A Responses API body is refused, not forwarded through the Messages
+// walker unredacted; a body-less GET on another path still goes through.
+func TestProxy_UnwalkedOpenAIPathsBlocked(t *testing.T) {
+	var calls int
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer upstream.Close()
+	proxy := newTestServer(t, upstream)
+
+	for _, path := range []string{"/v1/responses", "/v1/completions", "/v1/embeddings"} {
+		resp, err := http.Post(proxy.URL+path, "application/json", strings.NewReader(`{"input":"scan 10.1.2.3 at jane@acmecorp-fixture.com"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400", path, resp.StatusCode)
+		}
+	}
+	if calls != 0 {
+		t.Fatalf("a blocked body reached the provider (%d calls)", calls)
+	}
+	resp, err := http.Get(proxy.URL + "/v1/models")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || calls != 1 {
+		t.Errorf("GET /v1/models: status %d, calls %d; want it forwarded", resp.StatusCode, calls)
+	}
+}

@@ -209,6 +209,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// all can still be parsed as JSON upstream, so trusting the header
 	// alone forwarded it with every real value intact.
 	if len(reqBody) > 0 && (looksLikeJSON(r.Header.Get("Content-Type")) || startsLikeJSON(reqBody)) {
+		if api := unwalkedOpenAIAPI(r.URL.Path); api != "" {
+			// The Messages walker would find nothing it knows in these
+			// bodies and forward them unchanged, so they are refused.
+			s.logger.Warn("request blocked: no redaction support for this OpenAI API", "api", api, "path", r.URL.Path)
+			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: the OpenAI "+api+" API is not supported, so its requests cannot be redacted. Use Chat Completions (/chat/completions) instead")
+			return
+		}
 		tokenize := jsonwalk.TokenizeWith
 		if isChatCompletions(r.URL.Path) {
 			tokenize = jsonwalk.TokenizeChatWith
@@ -456,6 +463,32 @@ func (s *Server) proxyBuffered(w http.ResponseWriter, resp *http.Response, path 
 // only the ending is matched. Every other path keeps the Messages walker.
 func isChatCompletions(path string) bool {
 	return strings.HasSuffix(strings.TrimSuffix(path, "/"), "/chat/completions")
+}
+
+// unwalkedOpenAIAPI names the OpenAI API path is for, if it is one whose
+// request bodies carry conversation text but have no walker here: the
+// Responses API ("/responses" and everything under it), legacy text
+// completions ("/completions", not "/chat/completions"), and embeddings.
+// Sent through the Messages walker, such a body would find nothing it
+// recognizes and go upstream unchanged. Every other path, including any
+// path this does not name, keeps its current handling.
+func unwalkedOpenAIAPI(path string) string {
+	segs := strings.Split(strings.Trim(path, "/"), "/")
+	for i, seg := range segs {
+		if seg == "responses" {
+			return "Responses"
+		}
+		if i != len(segs)-1 {
+			continue
+		}
+		switch {
+		case seg == "embeddings":
+			return "Embeddings"
+		case seg == "completions" && (i == 0 || segs[i-1] != "chat"):
+			return "legacy Completions"
+		}
+	}
+	return ""
 }
 
 // looksLikeJSON reports whether a Content-Type header declares JSON:
