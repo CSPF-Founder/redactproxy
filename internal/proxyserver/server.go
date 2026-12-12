@@ -189,7 +189,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// all can still be parsed as JSON upstream, so trusting the header
 	// alone forwarded it with every real value intact.
 	if len(reqBody) > 0 && (looksLikeJSON(r.Header.Get("Content-Type")) || startsLikeJSON(reqBody)) {
-		tokenized, err := jsonwalk.Tokenize(reqBody, s.engine.Tokenize)
+		tokenize := jsonwalk.Tokenize
+		if isChatCompletions(r.URL.Path) {
+			tokenize = jsonwalk.TokenizeChat
+		}
+		tokenized, err := tokenize(reqBody, s.engine.Tokenize)
 		if err != nil {
 			// Fail closed: a redaction failure must never result in the
 			// original (possibly real-PII-bearing) body being forwarded.
@@ -385,6 +389,8 @@ func (s *Server) proxyBuffered(w http.ResponseWriter, resp *http.Response, path 
 	outBody := body
 	switch ct := resp.Header.Get("Content-Type"); {
 	case len(body) == 0:
+	case looksLikeJSON(ct) && isChatCompletions(path):
+		outBody = jsonwalk.DetokenizeChatResponse(body, s.engine.Detokenize)
 	case looksLikeJSON(ct):
 		outBody = jsonwalk.Detokenize(body, s.engine.Detokenize)
 	case looksLikeJSONLines(ct):
@@ -404,6 +410,15 @@ func (s *Server) proxyBuffered(w http.ResponseWriter, resp *http.Response, path 
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(outBody)))
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(outBody)
+}
+
+// isChatCompletions reports whether path is an OpenAI Chat Completions
+// endpoint, whose bodies take the Chat Completions walker instead of the
+// Messages one. Providers mount it under different prefixes
+// ("/v1/chat/completions", z.ai's "/api/paas/v4/chat/completions"), so
+// only the ending is matched. Every other path keeps the Messages walker.
+func isChatCompletions(path string) bool {
+	return strings.HasSuffix(strings.TrimSuffix(path, "/"), "/chat/completions")
 }
 
 // looksLikeJSON reports whether a Content-Type header declares JSON:
