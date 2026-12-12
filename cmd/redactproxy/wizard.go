@@ -591,11 +591,10 @@ func offerZAISettings(r *bufio.Reader, client clientChoice) (upstream string, en
 	fmt.Printf("NOTE: these model names were current on %s and z.ai changes them over time.\n", zaiModelsCheckedOn)
 	fmt.Printf("Check %s and, if they differ, edit the model\n", zaiModelsDocsURL)
 	fmt.Println("values in this folder's agent settings after the wizard finishes.")
-	switch {
-	case client.openCode() && offerOpenCodeAPI(r):
-		plan = &zaiPlan{messages: true}
-	case client != clientClaudeCode:
+	if client != clientClaudeCode {
+		messages := client.openCode() && offerOpenCodeAPI(r)
 		p := offerZAIPlan(r)
+		p.messages = messages
 		plan = &p
 	}
 	if client == clientOther {

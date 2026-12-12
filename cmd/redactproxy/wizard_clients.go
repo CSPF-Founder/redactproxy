@@ -71,11 +71,14 @@ const (
 	// OpenCode's own provider ids for z.ai (its models.dev catalog).
 	openCodeZAICodingProvider  = "zai-coding-plan"
 	openCodeZAIGeneralProvider = "zai"
-	// openCodeZAIMessagesProvider is the provider the wizard defines in
-	// opencode.json for z.ai's Anthropic Messages endpoint; OpenCode's
-	// catalog has none, so it is declared with the Anthropic SDK package.
-	openCodeZAIMessagesProvider = "zai-anthropic"
-	openCodeAnthropicSDK        = "@ai-sdk/anthropic"
+	// openCodeAnthropicSDK replaces a z.ai provider's OpenAI-format SDK
+	// for the Messages API. The provider id stays the catalog's, so a key
+	// saved with `opencode auth login` serves both APIs (checked live
+	// with OpenCode 2.0.29, 2026-12-12).
+	openCodeAnthropicSDK = "@ai-sdk/anthropic"
+	// openCodeOldMessagesProvider is the separate provider an unreleased
+	// version of the wizard wrote for the Messages API; removed on rerun.
+	openCodeOldMessagesProvider = "zai-anthropic"
 )
 
 // zaiPlan says which z.ai API OpenCode uses and, for Chat Completions,
@@ -86,7 +89,8 @@ const (
 // to the account balance even with a Coding Plan key, and z.ai answers it
 // normally, so nothing at request time shows the mistake (checked against
 // a billing export, 2026-12-12). Its Anthropic endpoint is the same for
-// both, so with messages set coding does not matter.
+// both; with messages set, coding still picks the provider id the key
+// is saved under.
 type zaiPlan struct {
 	coding   bool
 	messages bool
@@ -103,14 +107,10 @@ type zaiPlan struct {
 // openCodeLoginStep says what to pick in `opencode auth login` so the key
 // is stored under the provider opencode.json names.
 func (p zaiPlan) openCodeLoginStep() string {
-	switch {
-	case p.messages:
-		return fmt.Sprintf("pick \"Other\", then enter %q as the provider id", openCodeZAIMessagesProvider)
-	case p.coding:
+	if p.coding {
 		return `pick "Z.AI Coding Plan"`
-	default:
-		return `pick "Z.AI"`
 	}
+	return `pick "Z.AI"`
 }
 
 func (p zaiPlan) chatPath() string {
@@ -121,9 +121,6 @@ func (p zaiPlan) chatPath() string {
 }
 
 func (p zaiPlan) openCodeProvider() string {
-	if p.messages {
-		return openCodeZAIMessagesProvider
-	}
 	if p.coding {
 		return openCodeZAICodingProvider
 	}
@@ -145,7 +142,8 @@ func clientNames(c clientChoice) string {
 // offerOpenCodeAPI asks which API OpenCode should use with z.ai. Chat
 // Completions is the default and recommended: it is what OpenCode's own
 // z.ai providers use. The Anthropic Messages API is the one Claude Code
-// uses; for OpenCode it needs a provider defined in opencode.json.
+// uses; for OpenCode the same z.ai provider is switched to the Anthropic
+// SDK in opencode.json.
 func offerOpenCodeAPI(r *bufio.Reader) (messages bool) {
 	fmt.Println("Which API should OpenCode use with z.ai?")
 	fmt.Println("  1) OpenAI Chat Completions (recommended)")
@@ -302,7 +300,7 @@ func offerOpenCodeSettings(r *bufio.Reader, cwd, listen string, plan zaiPlan) (w
 	// second z.ai entry pointing at the wrong endpoint. A key saved in
 	// one of them is kept for the new one.
 	carriedKey := ""
-	for _, other := range []string{openCodeZAICodingProvider, openCodeZAIGeneralProvider, openCodeZAIMessagesProvider} {
+	for _, other := range []string{openCodeZAICodingProvider, openCodeZAIGeneralProvider, openCodeOldMessagesProvider} {
 		if other == provider {
 			continue
 		}
@@ -324,23 +322,11 @@ func offerOpenCodeSettings(r *bufio.Reader, cwd, listen string, plan zaiPlan) (w
 		options = map[string]any{}
 	}
 	options["baseURL"] = baseURL
+	// The Messages API keeps the catalog provider and swaps its SDK.
 	if plan.messages {
-		// Not in OpenCode's catalog: say which SDK speaks to it and
-		// which models it has.
 		entry["npm"] = openCodeAnthropicSDK
-		if _, ok := entry["name"]; !ok {
-			entry["name"] = "Z.AI (Anthropic Messages)"
-		}
-		models, _ := entry["models"].(map[string]any)
-		if models == nil {
-			models = map[string]any{}
-		}
-		for _, id := range []string{zaiPrimaryModelID(), zaiBackgroundModelID()} {
-			if _, ok := models[id]; !ok {
-				models[id] = map[string]any{}
-			}
-		}
-		entry["models"] = models
+	} else if entry["npm"] == openCodeAnthropicSDK {
+		delete(entry, "npm")
 	}
 	// The key goes in the provider's options, as Claude Code's goes in
 	// its settings.local.json; the file is written readable by its owner
@@ -502,7 +488,7 @@ func openCodeZAIThroughProxy(cwd, listen string) bool {
 	if json.Unmarshal(data, &cfg) != nil {
 		return false
 	}
-	for _, id := range []string{openCodeZAICodingProvider, openCodeZAIGeneralProvider, openCodeZAIMessagesProvider} {
+	for _, id := range []string{openCodeZAICodingProvider, openCodeZAIGeneralProvider, openCodeOldMessagesProvider} {
 		if p, ok := cfg.Provider[id]; ok && strings.HasPrefix(p.Options.BaseURL, "http://"+listen+"/") {
 			return true
 		}

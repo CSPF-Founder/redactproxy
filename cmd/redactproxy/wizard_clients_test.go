@@ -79,9 +79,9 @@ func TestOfferZAISettings_PerClient(t *testing.T) {
 			t.Fatalf("expected one Coding Plan endpoint check, got %v", *calls)
 		}
 	})
-	t.Run("Both with the Messages API: no key-kind question, Anthropic check", func(t *testing.T) {
+	t.Run("Both with the Messages API: key kind still asked, Anthropic check", func(t *testing.T) {
 		calls := stubKeyCheck(t)
-		_, env, _, plan := offerZAISettings(reader("2\nkey-3\n"), clientBoth)
+		_, env, _, plan := offerZAISettings(reader("2\n\nkey-3\n"), clientBoth)
 		if plan == nil || !plan.messages || plan.key != "key-3" || env["ANTHROPIC_AUTH_TOKEN"] != "key-3" {
 			t.Fatalf("got plan %+v env %v", plan, env)
 		}
@@ -190,36 +190,37 @@ func TestOfferOpenCodeSettings_NewFile(t *testing.T) {
 func TestOfferOpenCodeSettings_MessagesAPI(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "opencode.json")
-	// Switching from Chat Completions: the catalog provider must go.
-	existing := `{"theme":"dark","provider":{"zai-coding-plan":{"options":{"baseURL":"http://127.0.0.1:8787/api/coding/paas/v4"}}}}`
+	// Switching from Chat Completions keeps OpenCode's own provider id, so
+	// a key saved with \`opencode auth login\` still applies; an entry an
+	// earlier version wrote under its own id goes.
+	existing := `{"theme":"dark","provider":{"zai-coding-plan":{"options":{"baseURL":"http://127.0.0.1:8787/api/coding/paas/v4","timeout":5}},"zai-anthropic":{"options":{}}}}`
 	if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if wrote, _ := offerOpenCodeSettings(reader("y\n"), dir, "127.0.0.1:8787", zaiPlan{messages: true, key: "k-1"}); !wrote {
+	if wrote, _ := offerOpenCodeSettings(reader("y\n"), dir, "127.0.0.1:8787", zaiPlan{coding: true, messages: true}); !wrote {
 		t.Fatal("expected the file to be written")
 	}
 	cfg := readJSON(t, path)
 	providers := cfg["provider"].(map[string]any)
-	if _, ok := providers["zai-coding-plan"]; ok || len(providers) != 1 {
-		t.Fatalf("expected only the Messages provider, got %v", providers)
+	if len(providers) != 1 {
+		t.Fatalf("expected only the z.ai provider, got %v", providers)
 	}
-	entry := providers["zai-anthropic"].(map[string]any)
+	entry := providers["zai-coding-plan"].(map[string]any)
 	opts := entry["options"].(map[string]any)
-	if entry["npm"] != "@ai-sdk/anthropic" || opts["baseURL"] != "http://127.0.0.1:8787/api/anthropic/v1" || opts["apiKey"] != "k-1" {
+	if entry["npm"] != "@ai-sdk/anthropic" || opts["baseURL"] != "http://127.0.0.1:8787/api/anthropic/v1" || opts["timeout"] != float64(5) {
 		t.Errorf("entry = %v", entry)
 	}
-	models := entry["models"].(map[string]any)
-	if _, ok := models["glm-5.4"]; !ok {
-		t.Errorf("models = %v", models)
-	}
-	if _, ok := models["glm-5.3-flash"]; !ok {
-		t.Errorf("models = %v", models)
-	}
-	if cfg["model"] != "zai-anthropic/glm-5.4" || cfg["small_model"] != "zai-anthropic/glm-5.3-flash" || cfg["theme"] != "dark" {
+	if cfg["model"] != "zai-coding-plan/glm-5.4" || cfg["small_model"] != "zai-coding-plan/glm-5.3-flash" || cfg["theme"] != "dark" {
 		t.Errorf("cfg = %v", cfg)
 	}
-	if ep, _ := cfg["enabled_providers"].([]any); len(ep) != 1 || ep[0] != "zai-anthropic" {
-		t.Errorf("enabled_providers = %v", cfg["enabled_providers"])
+
+	// Back to Chat Completions: the SDK override goes.
+	if wrote, _ := offerOpenCodeSettings(reader("y\n"), dir, "127.0.0.1:8787", zaiPlan{coding: true}); !wrote {
+		t.Fatal("expected the switch back to be written")
+	}
+	entry = readJSON(t, path)["provider"].(map[string]any)["zai-coding-plan"].(map[string]any)
+	if _, ok := entry["npm"]; ok || entry["options"].(map[string]any)["baseURL"] != "http://127.0.0.1:8787/api/coding/paas/v4" {
+		t.Errorf("entry = %v", entry)
 	}
 }
 
@@ -386,7 +387,7 @@ func TestOfferOpenCodeSettings_KeyCarriedOver(t *testing.T) {
 	if !wrote || !keySaved {
 		t.Fatalf("wrote %v keySaved %v", wrote, keySaved)
 	}
-	opts := readJSON(t, path)["provider"].(map[string]any)["zai-anthropic"].(map[string]any)["options"].(map[string]any)
+	opts := readJSON(t, path)["provider"].(map[string]any)["zai"].(map[string]any)["options"].(map[string]any)
 	if opts["apiKey"] != "k-old" {
 		t.Fatalf("expected the old provider's key, got %v", opts["apiKey"])
 	}
