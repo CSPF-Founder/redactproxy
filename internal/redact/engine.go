@@ -811,6 +811,15 @@ var domainTokenRe = regexp.MustCompile(`(?:^|[^0-9A-Za-z])(` + regexp.QuoteMeta(
 // the looked-up value in place of just the local-part span would paste
 // the whole "local@domain" where only "local" belongs, duplicating the
 // domain that the domain-token pass already restored beside it.
+// domainTokenGateRe and emailLocalTokenGateRe are the two patterns above
+// without their boundary. Every match of a full pattern contains one of
+// these, and these start with fixed text Go's matcher can jump to, so
+// text without a placeholder skips the slower full pattern.
+var (
+	domainTokenGateRe     = regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}`)
+	emailLocalTokenGateRe = regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenEmailLocalPrefix) + `[0-9a-f]{12}`)
+)
+
 var emailLocalTokenRe = regexp.MustCompile(`(?:^|[^0-9A-Za-z])(` + regexp.QuoteMeta(tokenstore.TokenEmailLocalPrefix) + `[0-9a-f]{12})`)
 
 // tokenPatterns match this tool's own generated token formats that are
@@ -892,13 +901,9 @@ func wrapDetokenizeBoundary(pattern string) string {
 // instead of one pass per credential format; every sub-pattern's
 // callback is identical (just store.LookupReal, nothing
 // pattern-specific), so there's no need for separate passes at all.
-var combinedTokenPatternRe = regexp.MustCompile(func() string {
-	parts := make([]string, len(tokenPatterns))
-	for i, re := range tokenPatterns {
-		parts[i] = wrapDetokenizeBoundary(re.String())
-	}
-	return strings.Join(parts, "|")
-}())
+// Detokenize runs only the part of it whose fixed text is present; see
+// detokenize_gate.go.
+var combinedTokenPatternRe = combineTokenPatterns(1<<len(tokenPatterns) - 1)
 
 // replaceFirstNonEmptyGroup finds every match of re in text and replaces
 // EACH with repl(capturedText), where capturedText comes from the first
@@ -989,7 +994,11 @@ func (e *Engine) Detokenize(text string) string {
 	text = e.detokenizeDashedIPv4Tokens(text, dbg)
 	text = e.detokenizeIPv6Tokens(text, dbg)
 	text = e.detokenizeIntlPhoneTokens(text, dbg)
-	text = replaceFirstNonEmptyGroup(combinedTokenPatternRe, text, func(tok string) string {
+	mask := tokenPatternMask(text) // see detokenize_gate.go
+	if mask == 0 {
+		return text
+	}
+	text = replaceFirstNonEmptyGroup(tokenPatternsFor(mask), text, func(tok string) string {
 		real, ok := e.store.LookupReal(tok)
 		if !ok {
 			return tok
@@ -1020,6 +1029,9 @@ func (e *Engine) SafeFlushPoint(buf []byte) int {
 // would duplicate the domain the domain-token pass already restores next
 // to it.
 func (e *Engine) detokenizeEmailLocalTokens(text string, dbg *debuglog.Logger) string {
+	if !emailLocalTokenGateRe.MatchString(text) {
+		return text
+	}
 	return replaceFirstNonEmptyGroup(emailLocalTokenRe, text, func(tok string) string {
 		real, ok := e.store.LookupReal(tok)
 		if !ok {
@@ -1037,6 +1049,10 @@ func (e *Engine) detokenizeEmailLocalTokens(text string, dbg *debuglog.Logger) s
 // "<a>.<b>.<c>.<host>": the network portion is looked up, the host
 // octet is carried straight through from the match, unchanged.
 func (e *Engine) detokenizeIPv4Tokens(text string, dbg *debuglog.Logger) string {
+	if !strings.Contains(text, tokenstore.TokenIPNetworkPrefix) && !strings.Contains(text, tokenstore.TokenIPNetworkPrefix2) &&
+		!strings.Contains(text, tokenstore.TokenIPNetworkOverflowPrefix) {
+		return text
+	}
 	return ipNetworkTokenRe.ReplaceAllStringFunc(text, func(m string) string {
 		sub := ipNetworkTokenRe.FindStringSubmatch(m)
 		netToken := sub[1]
@@ -1123,6 +1139,9 @@ func (e *Engine) detokenizeIPv6Tokens(text string, dbg *debuglog.Logger) string 
 // below restores just the "555-01XX" portion via its own dedicated
 // regex, keeping the literal prefix intact instead of swallowing it.
 func (e *Engine) detokenizeIntlPhoneTokens(text string, dbg *debuglog.Logger) string {
+	if !strings.Contains(text, tokenstore.TokenIntlPhonePrefix) {
+		return text
+	}
 	return intlPhoneTokenRe.ReplaceAllStringFunc(text, func(m string) string {
 		i := strings.Index(m, tokenstore.TokenIntlPhonePrefix)
 		if i == -1 {
@@ -1165,6 +1184,9 @@ func hexToIPv6Groups(h string) string {
 // looks the real value up first, then checks how much of the text
 // immediately following the token matches that value's own suffix.
 func (e *Engine) detokenizeDomainTokens(text string, dbg *debuglog.Logger) string {
+	if !domainTokenGateRe.MatchString(text) {
+		return text
+	}
 	matches := domainTokenRe.FindAllStringSubmatchIndex(text, -1)
 	if matches == nil {
 		return text
