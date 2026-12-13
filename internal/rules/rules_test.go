@@ -734,3 +734,30 @@ func TestAttachments_ValidateAndCompile(t *testing.T) {
 		t.Error("an unknown audio value should not validate")
 	}
 }
+
+// TestCompile_BlockLiteralMatchesAnyWhitespace: a multi-word block entry
+// matched only its exact spacing; a single word compiles as before, and
+// an allow entry stays exact.
+func TestCompile_BlockLiteralMatchesAnyWhitespace(t *testing.T) {
+	c, err := (&Config{
+		Block: []Entry{{Value: "Acme  Corp"}, {Value: "Zorblax"}},
+		Allow: []Entry{{Value: "My Lab"}},
+	}).Compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"Acme Corp", "acme\nCORP", "Acme \t Corp"} {
+		if !c.Block[0].MatchString(s) {
+			t.Errorf("block %q should match %q", c.Block[0], s)
+		}
+	}
+	if c.Block[0].MatchString("AcmeCorp") {
+		t.Errorf("block %q should need a space", c.Block[0])
+	}
+	if got := c.Block[1].String(); got != "(?i)Zorblax" {
+		t.Errorf("single word compiled to %q", got)
+	}
+	if c.Allow[0].MatchString("My  Lab") {
+		t.Errorf("allow entries stay exact")
+	}
+}

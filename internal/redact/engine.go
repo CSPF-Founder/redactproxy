@@ -231,6 +231,11 @@ func (e *Engine) Tokenize(text string) (string, error) {
 		return "", fmt.Errorf("text contains invalid UTF-8")
 	}
 
+	text, preCacheable, err := e.domainBackstopPass(text)
+	if err != nil {
+		return "", err
+	}
+
 	dets, err := e.collectDetections(text)
 	if err != nil {
 		return "", err
@@ -244,6 +249,7 @@ func (e *Engine) Tokenize(text string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	cacheable = cacheable && preCacheable
 
 	// Unconditional final pass: re-scan the block patterns against the
 	// already-substituted output; see blockListSafetyPass's doc comment
@@ -462,6 +468,29 @@ func (e *Engine) blockListSafetyPass(text string) (string, error) {
 	dets = resolveOverlaps(dets) // in case two block patterns overlap each other
 	result, _, err := e.applyDetections(text, dets)
 	return result, err
+}
+
+// domainBackstopPass replaces the operator's --domain values where they
+// sit as labels inside another host (see NewDomainBackstop), before the
+// main pass. Done first because the main pass would otherwise take the
+// whole host as one domain under its own registrable part (edgekey.net,
+// cloudflare.net) and keep, or mangle, the client's labels in it.
+func (e *Engine) domainBackstopPass(text string) (string, bool, error) {
+	var dets []Detection
+	for _, d := range *e.detectors.Load() {
+		if b, ok := d.(domainBackstop); ok {
+			dets = append(dets, b.backstopDetections(text)...)
+		}
+	}
+	if len(dets) == 0 {
+		return text, true, nil
+	}
+	dets = e.filterAllowed(dets, text)
+	dets = e.filterAlreadyTokenized(dets, text)
+	if len(dets) == 0 {
+		return text, true, nil
+	}
+	return e.applyDetections(text, resolveOverlaps(dets))
 }
 
 // cutEmailLocalRe finds "name@" directly followed by a domain token or a
@@ -1145,7 +1174,10 @@ func (e *Engine) detokenizeDomainTokens(text string, dbg *debuglog.Logger) strin
 			}
 			if suffix != "" {
 				echoed := "." + suffix
-				if strings.HasPrefix(text[end:], echoed) {
+				// Only a whole suffix: "tok….company" must not lose
+				// ".com" and come back as "acmecorp.company".
+				if after := text[end:]; strings.HasPrefix(after, echoed) &&
+					(len(after) == len(echoed) || !isLabelByte(after[len(echoed)])) {
 					end += len(echoed)
 				}
 			}

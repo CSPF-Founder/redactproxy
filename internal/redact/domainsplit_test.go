@@ -400,3 +400,39 @@ func TestForcedDomain_ConsistentAcrossSubdomainEmailURL(t *testing.T) {
 		})
 	}
 }
+
+// TestEngine_DomainBackstop_CatchesForcedDomainInsideOtherHosts: a
+// --domain entry never reached the block-list safety pass, so CDN, MX and
+// S3 names carrying the client's domain as labels went out as they were.
+func TestEngine_DomainBackstop_CatchesForcedDomainInsideOtherHosts(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	forced := map[string]bool{"acmecorp.com": true}
+	e.SetDetectors(append(FilterDetectors(DefaultCategorizedDetectorsWithForcedDomains(forced), nil), NewDomainBackstop(forced)))
+
+	for _, in := range []string{
+		"www.acmecorp.com.edgekey.net",
+		"acmecorp-com.mail.protection.outlook.com",
+		"x.acmecorp.com.attacker.net",
+		"acmecorp.com.cdn.cloudflare.net",
+		"acmecorp.com.s3.amazonaws.com",
+		"see portal.acmecorp.com and www.acmecorp.com.edgekey.net",
+	} {
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.ToLower(out), "acmecorp") {
+			t.Errorf("LEAK: %q -> %q", in, out)
+			continue
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip: %q -> %q -> %q", in, out, back)
+		}
+		t.Logf("%q -> %q", in, out)
+	}
+	// An ordinary mention keeps its normal structure-preserving shape.
+	out, _ := e.Tokenize("portal.acmecorp.com")
+	if !strings.HasPrefix(out, "portal.tok") || !strings.HasSuffix(out, ".com") {
+		t.Errorf("ordinary host changed shape: %q", out)
+	}
+}

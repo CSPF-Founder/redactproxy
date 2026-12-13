@@ -3,6 +3,7 @@ package redact
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
 )
@@ -28,10 +29,43 @@ type blockDetector struct {
 	patterns []*regexp.Regexp
 }
 
+// invisibleChars are characters that show nothing but break a match: a
+// zero-width space, joiners and the word joiner, a byte-order mark, and
+// the soft hyphen that text copied from web pages carries inside words.
+const invisibleChars = "\u200B\u200C\u200D\u2060\uFEFF\u00AD"
+
+// withoutInvisible returns text with invisibleChars removed, and for each
+// byte offset in it (plus its end) the matching offset in text.
+func withoutInvisible(text string) (string, []int) {
+	var b strings.Builder
+	offsets := make([]int, 0, len(text)+1)
+	for i, r := range text {
+		if strings.ContainsRune(invisibleChars, r) {
+			continue
+		}
+		for n := utf8.RuneLen(r); n > 0; n-- {
+			offsets = append(offsets, i+utf8.RuneLen(r)-n)
+		}
+		b.WriteRune(r)
+	}
+	offsets = append(offsets, len(text))
+	return b.String(), offsets
+}
+
 func (d blockDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
+	// Only text that holds an invisible character, which is rare, pays
+	// for the second scan; a value found there maps back to its bytes in
+	// text, invisible characters included, so it restores exactly.
+	scan, offsets := text, []int(nil)
+	if strings.ContainsAny(text, invisibleChars) {
+		scan, offsets = withoutInvisible(text)
+	}
 	for _, re := range d.patterns {
-		for _, loc := range re.FindAllStringIndex(text, -1) {
+		for _, loc := range re.FindAllStringIndex(scan, -1) {
+			if offsets != nil {
+				loc = []int{offsets[loc[0]], offsets[loc[1]]}
+			}
 			val := text[loc[0]:loc[1]]
 			if strings.HasPrefix(val, tokenstore.TokenCustomBlockPrefix) {
 				continue // already a token
@@ -40,4 +74,74 @@ func (d blockDetector) Detect(text string) ([]Detection, error) {
 		}
 	}
 	return out, nil
+}
+
+// NewDomainBackstop builds the check for the operator's --domain entries
+// (rules.Compiled.ForcedDomains) sitting as labels inside another host.
+// It finds nothing in the main pass; Engine.domainBackstopPass runs it
+// first, for names such as
+// "www.acmecorp.com.edgekey.net" (a CDN name whose registrable domain is
+// edgekey.net) or "acmecorp-com.mail.protection.outlook.com" (an MX
+// name with the dots turned into dashes). The dotted form gets the
+// domain's own placeholder ("tok….com"); the dashed form, which a
+// domain placeholder can't be restored into, gets a block token.
+func NewDomainBackstop(forced map[string]bool) Detector {
+	var d domainBackstop
+	for registrable := range forced {
+		label, suffix, ok := strings.Cut(registrable, ".")
+		if !ok || label == "" || suffix == "" {
+			continue // a bare name; the block detector and domain detector cover it
+		}
+		// The trailing [.-] plus a label character keeps this to a
+		// value followed by more labels, so an ordinary mention ending
+		// the host ("portal.acmecorp.com", "acmecorp.com.") stays with
+		// the domain detector.
+		pat := `(?i)` + regexp.QuoteMeta(label) + `[.\-]` + strings.ReplaceAll(regexp.QuoteMeta(suffix), `\.`, `[.\-]`) + `[.\-][a-z0-9]`
+		d.entries = append(d.entries, backstopEntry{re: regexp.MustCompile(pat), registrable: registrable, suffix: suffix})
+	}
+	return d
+}
+
+type backstopEntry struct {
+	re          *regexp.Regexp
+	registrable string
+	suffix      string
+}
+
+type domainBackstop struct {
+	entries []backstopEntry
+}
+
+// Detect finds nothing: this detector only runs in
+// Engine.domainBackstopPass, through backstopDetections.
+func (domainBackstop) Detect(string) ([]Detection, error) { return nil, nil }
+
+// backstopDetections returns the --domain values still left in text.
+func (d domainBackstop) backstopDetections(text string) []Detection {
+	var out []Detection
+	for _, en := range d.entries {
+		for _, loc := range en.re.FindAllStringIndex(text, -1) {
+			loc[1] -= 2 // the separator and label character after the value
+			if loc[0] > 0 && isLabelByte(text[loc[0]-1]) {
+				continue // "notacmecorp.com": part of a longer label
+			}
+			val := text[loc[0]:loc[1]]
+			if strings.EqualFold(val, en.registrable) {
+				suffix := text[loc[1]-len(en.suffix) : loc[1]]
+				out = append(out, Detection{
+					Start: loc[0], End: loc[1],
+					Lookups: []lookup{{Real: en.registrable, Type: tokenstore.EntityDomain}},
+					Format:  func(tokens []string) string { return tokens[0] + "." + suffix },
+				})
+				continue
+			}
+			out = append(out, simpleDetection(loc[0], loc[1], val, tokenstore.EntityCustomBlock))
+		}
+	}
+	return out
+}
+
+// isLabelByte reports whether c can be part of a DNS label.
+func isLabelByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_'
 }

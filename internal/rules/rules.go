@@ -531,9 +531,23 @@ func compileEntry(e Entry, exactMatch bool) (*regexp.Regexp, error) {
 	if e.Regex {
 		return regexp.Compile(e.Value)
 	}
-	pattern := regexp.QuoteMeta(e.Value)
 	if exactMatch {
-		pattern = "^" + pattern + "$"
+		return regexp.Compile("(?i)^" + regexp.QuoteMeta(e.Value) + "$")
 	}
-	return regexp.Compile("(?i)" + pattern)
+	return regexp.Compile("(?i)" + blockLiteralPattern(e.Value))
+}
+
+// blockLiteralPattern quotes a literal block value, letting each run of
+// whitespace in it match any run of whitespace: "Acme Corp" also matches
+// "Acme  Corp" and a line wrapped as "Acme\nCorp". A single-word value
+// compiles exactly as before.
+func blockLiteralPattern(v string) string {
+	words := strings.Fields(v)
+	if len(words) <= 1 {
+		return regexp.QuoteMeta(v)
+	}
+	for i, w := range words {
+		words[i] = regexp.QuoteMeta(w)
+	}
+	return strings.Join(words, `\s+`)
 }

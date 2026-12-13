@@ -894,6 +894,16 @@ type ipv6Detector struct{}
 func (ipv6Detector) Detect(text string) ([]Detection, error) {
 	var out []Detection
 	for _, loc := range ipv6CandidateRe.FindAllStringIndex(text, -1) {
+		// An IPv4 address written inside IPv6 notation ("::ffff:10.1.2.3",
+		// "64:ff9b::10.1.2.3"): the candidate stops at the first dot,
+		// taking the IPv4's first octet as an IPv6 group and leaving the
+		// rest visible. End it at the last colon instead, so the IPv4
+		// detector gets the whole dotted address.
+		if loc[1]+1 < len(text) && text[loc[1]] == '.' && text[loc[1]+1] >= '0' && text[loc[1]+1] <= '9' {
+			if i := strings.LastIndexByte(text[loc[0]:loc[1]], ':'); i >= 0 {
+				loc[1] = loc[0] + i + 1
+			}
+		}
 		val := text[loc[0]:loc[1]]
 		if strings.Count(val, ":") < 2 {
 			continue

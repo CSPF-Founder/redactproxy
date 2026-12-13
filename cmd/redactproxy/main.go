@@ -802,6 +802,9 @@ func buildDetectors(compiled *rules.Compiled) []redact.Detector {
 	if len(compiled.Block) > 0 {
 		dets = append(dets, redact.NewBlockDetector(compiled.Block))
 	}
+	if len(compiled.ForcedDomains) > 0 {
+		dets = append(dets, redact.NewDomainBackstop(compiled.ForcedDomains))
+	}
 	return dets
 }
 
