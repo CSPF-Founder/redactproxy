@@ -131,9 +131,8 @@ for you to edit:
 - `upstream.txt` gets `https://REPLACE-ME.example.com`
 - `.claude/settings.local.json` gets `REPLACE-ME` env values
 
-Non-functional on purpose. Starting redactproxy without editing it first
-fails loudly rather than quietly talking to whatever
-`REPLACE-ME.example.com` happens to resolve to.
+Non-functional on purpose. Until you edit `upstream.txt`, the proxy
+refuses to start and names the file to change.
 
 **For OpenCode or another agent**, the wizard asks only for the base URL
 and prints what to set in the agent:

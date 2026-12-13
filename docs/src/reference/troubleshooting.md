@@ -316,6 +316,8 @@ which case it is:
   field (not its value).
 - **`the request body is not JSON`** (415): a form upload or other
   non-JSON body, which cannot be redacted.
+- **`request body is not valid JSON`** (400): the body is labelled or
+  shaped as JSON but does not parse, so it cannot be scanned.
 
 ## A request failed instead of going through
 
@@ -325,9 +327,14 @@ the one outcome this project treats as worse than a broken request.
 
 Check the proxy's output for the specific reason. A body over
 `--max-body-mb` (64 MiB by default) is a common one. Another is
-`exhausted the IPv4 network token space`: the engagement has seen more
-than 512 distinct /24 networks, typically from a wide scan. Restart the
-proxy with `--extended-ipv4-pool`.
+`it has used every placeholder for IPv4 networks` (a `502`): the
+engagement has seen more than 512 distinct /24 networks, typically from
+a wide scan. Restart the proxy with `--extended-ipv4-pool`.
+
+A `503` with `proxy at capacity, retry shortly` means more requests
+than `--max-concurrent` (16 by default) were reading bodies at once.
+Agents usually retry it on their own; raise the flag if it keeps
+happening.
 
 ## `403` with `refused by the local proxy`
 
@@ -341,8 +348,13 @@ IP address or `localhost`, or start the proxy with
 
 Caught at startup rather than surfacing later as a generic provider
 failure. Check `upstream.txt` for the engagement, or the `--upstream`
-value you passed. A `REPLACE-ME.example.com` here means the wizard wrote
-a manual-provider skeleton you have not filled in yet; see
+value you passed.
+
+## `the upstream in ... is still the wizard's placeholder`
+
+The wizard wrote a manual-provider skeleton and `upstream.txt` still
+holds `https://REPLACE-ME.example.com`. Put your provider's base URL in
+the file the message names, or run `redactproxy wizard` again. See
 [Providers and API formats](../providers.md).
 
 ## Increasing verbosity

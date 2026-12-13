@@ -150,7 +150,8 @@ redactproxy rules audio       [flags] allow|block
 | `--note` | `block`, `allow` | note explaining why the entry exists |
 
 `block` matches case-insensitively as a substring. `allow` matches the
-exact value only. An allow entry always overrides a block entry for the
+exact value only, except that a domain also covers the hosts under it.
+`--domain` is refused on `allow`. An allow entry always overrides a block entry for the
 same value, so adding a value already in the other list is refused.
 
 `enable`/`disable` take a category (`cloud.aws`) or a bare category

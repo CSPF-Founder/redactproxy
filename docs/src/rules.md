@@ -98,6 +98,12 @@ An allow entry matches the **exact** value only, case-insensitively.
 That is deliberately narrower than `block`: an allow entry takes
 protection away, so it should be as specific as possible.
 
+Domains are the one widening. An entry for a domain covers it and every
+host under it: `mylab.internal` also leaves `box.mylab.internal` and
+`ops@mylab.internal` alone. An entry for a host, such as
+`box.mylab.internal`, covers only that host, so `db.mylab.internal` is
+still redacted. `--domain` is for block entries only.
+
 Use it for your own infrastructure, your own testing tooling, and for
 false positives you want to stop seeing.
 
@@ -140,6 +146,19 @@ description. The full list is in
 Disabling a detector is a real reduction in protection, so the proxy
 logs a warning line for it at startup and on every reload, rather than
 letting it scroll by as routine output.
+
+Two cases keep some redaction after a disable:
+
+- **Secrets already replaced.** Passwords, bearer tokens, connection
+  strings and other secrets found only by the label beside them are
+  recognized by value once the proxy has replaced them, because the
+  agent repeats them later without the label. Turning their category
+  off stops new ones being found; the ones already replaced stay
+  redacted until you `tokens remove` them.
+- **The name in an email.** With `contact.email` off, an address is
+  left alone only if its domain is not redacted either. At a redacted
+  domain the part before the `@` is still replaced, because it names a
+  person at the client.
 
 ### The allowlist categories are inverted
 
@@ -216,7 +235,8 @@ redactproxy --disable cloud.aws,network.mac
 ```
 
 This merges with `rules.json`'s own disabled list rather than replacing
-it, and is not persisted. It stays in effect for the life of that
+it, and is not persisted. An unknown name stops the proxy at startup,
+as it does for `rules disable`. It stays in effect for the life of that
 process, including across rule reloads. For a change that outlives the
 run, use `rules disable`.
 

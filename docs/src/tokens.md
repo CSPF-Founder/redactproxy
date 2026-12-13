@@ -132,6 +132,8 @@ otherwise. The ones worth reacting to:
   See [Known gaps](./security/gaps.md).
 - `detection category disabled: real values in this category will NOT be
   redacted`: a detector is off, either from `rules.json` or `--disable`.
+  Secrets it already replaced stay redacted; see
+  [Turning detectors on and off](./rules.md#turning-detectors-on-and-off).
 - `allowlist category disabled: values normally exempted by this
   allowlist will now be redacted instead`: the inverted case, more gets
   redacted rather than less.

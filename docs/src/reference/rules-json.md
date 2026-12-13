@@ -92,7 +92,9 @@ Arrays of entries.
 | `is_domain` | bool | omitted | block entries only; give the value structure-preserving domain treatment |
 
 **Block** entries match case-insensitively as a substring.
-**Allow** entries match the exact value only, case-insensitively.
+**Allow** entries match the exact value only, case-insensitively. An
+entry for a domain also covers the hosts under it; an entry for a host
+covers only that host. `is_domain` has no effect on an allow entry.
 
 An allow entry always overrides a block entry for the same value, with
 no exception. The CLI refuses to create such a pair; `rules show` flags

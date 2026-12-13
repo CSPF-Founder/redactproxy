@@ -75,7 +75,7 @@ the same source. This page is that list, grouped.
 
 | Category | Detects |
 |---|---|
-| `contact.email` | Email addresses. |
+| `contact.email` | Email addresses. Off, an address at a redacted domain still has its name replaced. |
 | `contact.intl_phone` | Non-NANP international phone numbers. |
 | `contact.phone` | NANP-shaped (US/Canada) phone numbers. |
 

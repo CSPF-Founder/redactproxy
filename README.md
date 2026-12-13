@@ -205,8 +205,10 @@ matching case-insensitively as a substring, so it catches
 see [Blocking a domain](#blocking-a-domain).
 
 `rules allow "mylab.internal"` is the opposite, and matches the exact
-value only. That's deliberately narrower than `block`: an allow entry
-takes protection away, so it should be as specific as possible.
+value only, except that a domain also covers the hosts under it (a host
+covers just itself). That's deliberately narrower than `block`: an
+allow entry takes protection away, so it should be as specific as
+possible.
 
 `rules disable <category>` turns off a detector category
 (`cloud.aws`, `network.mac`, and so on) for one engagement. `rules
