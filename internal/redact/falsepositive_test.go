@@ -43,3 +43,16 @@ func TestAadhaar_LeadingZeroOrOneIsNotAadhaar(t *testing.T) {
 	checkLeftAlone(t, []string{"ref 1232 1233 1234", "id 0720 2148 4375", "155855108733"})
 	checkRedacted(t, map[string]string{"Aadhaar: 2406 2412 2506": "2406 2412 2506"})
 }
+
+// Code that builds a key between the PEM markers holds no key; a real
+// key, even split across concatenated strings, is still redacted.
+func TestPEM_CodeBetweenMarkersLeftAlone(t *testing.T) {
+	checkLeftAlone(t, []string{
+		`var t="-----BEGIN RSA PRIVATE KEY-----\n";return(t+=e.wordwrap(this.getPrivateBaseKeyB64())+"\n")+"-----END RSA PRIVATE KEY-----"`,
+	})
+	const body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDDwxcm"
+	checkRedacted(t, map[string]string{
+		"-----BEGIN PRIVATE KEY-----\n" + body + "\n-----END PRIVATE KEY-----":                 body,
+		`k = "-----BEGIN PRIVATE KEY-----\n" + "` + body + `" + "\n-----END PRIVATE KEY-----"`: body,
+	})
+}

@@ -1762,6 +1762,15 @@ func isPasswordPlaceholder(val string) bool {
 // just can't be expressed as a single precise regex.
 var pemKeyRe = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`)
 
+// pemKeyBodyRe finds key material: a run of 40+ base64 characters. A
+// real key's body is base64 in lines of 64, so every real block has one,
+// whether written plainly, with escaped "\n"s, or split across
+// concatenated strings. Code that builds a key between the two markers
+// ("-----BEGIN RSA PRIVATE KEY-----\n";return(t+=e.wordwrap(this.get
+// PrivateBaseKeyB64())..."-----END RSA PRIVATE KEY-----", found in JS
+// bundles) has none, and holds nothing to protect.
+var pemKeyBodyRe = regexp.MustCompile(`[A-Za-z0-9+/=]{40}`)
+
 type pemKeyDetector struct{}
 
 func (pemKeyDetector) Detect(text string) ([]Detection, error) {
@@ -1770,6 +1779,9 @@ func (pemKeyDetector) Detect(text string) ([]Detection, error) {
 		val := text[loc[0]:loc[1]]
 		if strings.Contains(val, "REDACTED PRIVATE KEY") {
 			continue // already a token
+		}
+		if !pemKeyBodyRe.MatchString(val) {
+			continue // no key material between the markers: code that builds a key, not a key
 		}
 		out = append(out, simpleDetection(loc[0], loc[1], val, tokenstore.EntityPEMKey))
 	}
