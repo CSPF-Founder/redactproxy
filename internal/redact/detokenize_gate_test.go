@@ -1,6 +1,9 @@
 package redact
 
 import (
+	"math/rand"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -46,4 +49,105 @@ func TestDetokenize_GateRestoresOnlyPresentKinds(t *testing.T) {
 	if got := e.Detokenize(out); !strings.Contains(got, "Hunter2!Winter") || !strings.Contains(got, "ghp_"+strings.Repeat("a1B2", 9)) {
 		t.Fatalf("round trip lost a value: %q", got)
 	}
+}
+
+// oldSpans is what the old single-regex matching gave: for each match of
+// re, the first group that matched.
+func oldSpans(re *regexp.Regexp, text string) [][2]int {
+	var out [][2]int
+	for _, m := range re.FindAllStringSubmatchIndex(text, -1) {
+		for g := 1; 2*g+1 < len(m); g++ {
+			if m[2*g] != -1 {
+				out = append(out, [2]int{m[2*g], m[2*g+1]})
+				break
+			}
+		}
+	}
+	return out
+}
+
+func newSpans(ms []tokenSpan) [][2]int {
+	var out [][2]int
+	for _, m := range ms {
+		out = append(out, [2]int{m.start, m.end})
+	}
+	return out
+}
+
+// detokenizeEquivalenceTexts glues every placeholder shape to the
+// characters that matter for the boundary, in random runs.
+func detokenizeEquivalenceTexts(n int) []string {
+	samples := []string{"205-555-0123", "eyJredacted12345678." + strings.Repeat("a", 32) + "." + strings.Repeat("b", 32),
+		"tok-bearer-" + strings.Repeat("c", 32), "AKIAFAKE0123456789AB", "FAKE-PASSWORD-" + strings.Repeat("d", 24),
+		"RZP_LIVE_FAKE0123456789", "rzp_live_FAKEabcdef0123", "0000 1234 5678", "ghp_FAKE" + strings.Repeat("e", 32),
+		"02:00:00:aa:bb:cc", "tok-blocked-" + strings.Repeat("f", 32), "FAKEHOST" + strings.Repeat("1", 12) + "$",
+		"tok0123456789abcdef", "tok0123456789abcdef.com", "user-0123456789ab", "-----BEGIN REDACTED PRIVATE KEY-----\n" + strings.Repeat("9", 48) + "\n-----END REDACTED PRIVATE KEY-----",
+		"FAKE-CPASSWORD-" + strings.Repeat("a", 48), "198.18.0.40", "198.19.12.7", "240.1.2.3", "198.18.0.4000", "240.1.2.30.4", "198.18.0.", "REDACTED-AZUREKEY-" + strings.Repeat("b", 60), "deadfake-dead-fake-snyk-0123456789ab"}
+	ctx := []string{"", "", " ", "_", "x", "Z", "9", "1", ".", "(", "\"", "-", ".", "\n", "é", "日", "\xff", "@", "$"}
+	rng := rand.New(rand.NewSource(11))
+	out := make([]string, n)
+	for i := range out {
+		var sb strings.Builder
+		for k := 0; k < 1+rng.Intn(5); k++ {
+			sb.WriteString(ctx[rng.Intn(len(ctx))])
+			s := samples[rng.Intn(len(samples))]
+			if rng.Intn(4) == 0 { // cut it short sometimes
+				s = s[:rng.Intn(len(s))]
+			}
+			sb.WriteString(s)
+			sb.WriteString(ctx[rng.Intn(len(ctx))])
+		}
+		out[i] = sb.String()
+	}
+	return out
+}
+
+// TestDetokenize_CoreMatchingEqualsRegex: matching each pattern's core and
+// checking the boundary in code finds exactly the spans the old
+// boundary-prefixed regexes found.
+func TestDetokenize_CoreMatchingEqualsRegex(t *testing.T) {
+	checkDetokenizeEquivalence(t, detokenizeEquivalenceTexts(10000))
+}
+
+func checkDetokenizeEquivalence(t *testing.T, texts []string) {
+	t.Helper()
+	bad := 0
+	for _, s := range texts {
+		mask := tokenPatternMask(s)
+		got := newSpans(tokenMatches(s, mask))
+		if mask == 0 {
+			got = nil
+		}
+		for _, c := range []struct {
+			name      string
+			old, new_ [][2]int
+		}{
+			{"credential", oldSpans(combinedTokenPatternRe, s), got},
+			{"domain", oldSpans(domainTokenRe, s), newSpans(coreMatches(domainTokenCore, s))},
+			{"email", oldSpans(emailLocalTokenRe, s), newSpans(coreMatches(emailLocalTokenCore, s))},
+			{"ipv4", wholeSpans(ipNetworkTokenRe, s), newSpans(ipv4Matches(s))},
+		} {
+			if !slices.Equal(c.old, c.new_) {
+				if bad++; bad <= 5 {
+					t.Errorf("%s spans differ on %q:\n old %v\n new %v", c.name, s, c.old, c.new_)
+				}
+			}
+		}
+	}
+}
+
+func wholeSpans(re *regexp.Regexp, text string) [][2]int {
+	var out [][2]int
+	for _, m := range re.FindAllStringIndex(text, -1) {
+		out = append(out, [2]int{m[0], m[1]})
+	}
+	return out
+}
+
+func ipv4Matches(text string) []tokenSpan {
+	var cands []tokenSpan
+	for i, c := range ipNetworkTokenCores {
+		cands = c.candidates(text, i, cands)
+	}
+	return pickMatches(cands)
 }

@@ -246,7 +246,9 @@ func (e *Engine) Tokenize(text string) (string, error) {
 	// text was missed where the text repeats it without the label, or
 	// matched there as an older, shorter known value. When the call added
 	// such a value, run the pass again: everything it minted is in the
-	// store now, so this gives exactly what a later call would.
+	// store now, so this gives exactly what a later call would. Such a call
+	// writes its replacements to the debug log twice; it is rare, and only
+	// the first pass logs the new values.
 	if e.store.LabelOnlyVersion() != labelVer {
 		if result, kept, err = e.mainPass(text); err != nil {
 			return "", err
@@ -781,7 +783,7 @@ func resolveOverlaps(dets []Detection) []Detection {
 	return accepted
 }
 
-// Every detokenize pattern below (domainTokenRe, emailLocalTokenRe,
+// Every detokenize pattern below (domainTokenCore, emailLocalTokenCore,
 // tokenPatterns, intlPhoneTokenRe) that anchors on a leading boundary at
 // all uses the same underscore-safe boundary as domainLabelUnicodeRe in unicode_domain.go
 // (never a bare \b) and no trailing one. Both asymmetries were found
@@ -792,9 +794,9 @@ func resolveOverlaps(dets []Detection) []Detection {
 //     filename like "hdr_tok<hex>.com", a genuinely common pattern) never
 //     got a \b to fire on, and detokenization silently skipped it
 //     entirely: the raw token, not the real value, reached the
-//     operator's own terminal. See wrapDetokenizeBoundary's doc comment
-//     for the fix, the same capture-group workaround domainLabelUnicodeRe uses (RE2
-//     has no lookbehind).
+//     operator's own terminal. RE2 has no lookbehind, so the boundary is
+//     checked in code on the character before each match; see
+//     boundaryCore in detokenize_gate.go.
 //   - Trailing: a model reusing an already-known token to construct a new
 //     compound identifier (e.g. taking a known "tok-blocked-<hash>" for
 //     "widgetcorp" and writing "tok-blocked-<hash>subsidiary.example" to
@@ -811,16 +813,16 @@ func resolveOverlaps(dets []Detection) []Detection {
 //     hex/digit characters that ISN'T actually one of this tool's own
 //     minted tokens by coincidence is astronomically unlikely.
 //
-// domainTokenRe matches just the org-token itself, "tok" + 16 hex chars,
+// domainTokenCore matches just the org-token itself, "tok" + 16 hex chars,
 // with none of its trailing preserved-suffix labels captured. Unlike
 // the other token patterns below, the domain token needs custom
 // detokenize logic (see detokenizeDomainTokens), because the number of
 // trailing labels to consume (".com" is one, ".co.uk" is two) depends on
 // the real value being restored, not on anything visible in the token
 // text itself.
-var domainTokenRe = regexp.MustCompile(`(?:^|[^0-9A-Za-z])(` + regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16})`)
+var domainTokenCore = splitBoundary(`\b` + regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}`)
 
-// emailLocalTokenRe also needs custom handling, not the generic
+// emailLocalTokenCore also needs custom handling, not the generic
 // tokenPatterns loop: its stored "real" value is the FULL lowercased
 // email address, not just the local part (see redact.emailDetector;
 // keying by the whole address is what stops two different mailboxes at
@@ -828,24 +830,14 @@ var domainTokenRe = regexp.MustCompile(`(?:^|[^0-9A-Za-z])(` + regexp.QuoteMeta(
 // the looked-up value in place of just the local-part span would paste
 // the whole "local@domain" where only "local" belongs, duplicating the
 // domain that the domain-token pass already restored beside it.
-// domainTokenGateRe and emailLocalTokenGateRe are the two patterns above
-// without their boundary. Every match of a full pattern contains one of
-// these, and these start with fixed text Go's matcher can jump to, so
-// text without a placeholder skips the slower full pattern.
-var (
-	domainTokenGateRe     = regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}`)
-	emailLocalTokenGateRe = regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenEmailLocalPrefix) + `[0-9a-f]{12}`)
-)
-
-var emailLocalTokenRe = regexp.MustCompile(`(?:^|[^0-9A-Za-z])(` + regexp.QuoteMeta(tokenstore.TokenEmailLocalPrefix) + `[0-9a-f]{12})`)
+var emailLocalTokenCore = splitBoundary(`\b` + regexp.QuoteMeta(tokenstore.TokenEmailLocalPrefix) + `[0-9a-f]{12}`)
 
 // tokenPatterns match this tool's own generated token formats that are
-// fully self-contained: a straight regex match is the whole token, so
-// plain ReplaceAllStringFunc is enough. Domain, email-local, IPv4, IPv6,
-// and international-phone tokens are NOT here: those carry a preserved-
-// structure piece of variable length or position (see the dedicated
-// detokenizeXxx methods below) that a single fixed-shape pattern can't
-// express.
+// fully self-contained: a match is the whole token. Domain, email-local,
+// IPv4, IPv6, and international-phone tokens are NOT here: those carry a
+// preserved-structure piece of variable length or position (see the
+// dedicated detokenizeXxx methods below) that a single fixed-shape
+// pattern can't express.
 var tokenPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\b\d{3}-` + regexp.QuoteMeta(tokenstore.TokenPhonePrefix) + `\d{2}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenJWTPrefix) + `[0-9a-f]{8}\.[0-9a-f]{32}\.[0-9a-f]{32}`),
@@ -885,81 +877,6 @@ var tokenPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenADMachineAccountPrefix) + `[0-9a-f]{12}\$`),
 	regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenGPPCPasswordPrefix) + `[0-9a-f]{48}`),
 	regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenPasswordPrefix) + `[0-9a-f]{24}`),
-}
-
-// wrapDetokenizeBoundary rewrites one tokenPatterns entry's source into
-// a self-contained alternative for combinedTokenPatternRe: a leading \b
-// (if present) is replaced with the same underscore-safe boundary
-// domainLabelUnicodeRe uses in unicode_domain.go (RE2 treats "_" as a word character, so a
-// bare \b never fires between an underscore and this token's first
-// character; see this file's doc comment above domainTokenRe), and
-// EVERY pattern gets its own capture group around its actual content,
-// whether or not it needed a boundary rewrite. That uniformity is what
-// lets replaceFirstNonEmptyGroup below identify, for any match anywhere
-// in the combined alternation, exactly which captured span is the real
-// token text: group 0 (the whole match) may also include a consumed
-// boundary character ahead of it, which must NOT be treated as part of
-// the token.
-//
-// The capture group also still gives every sub-pattern its own group
-// boundary for the (?i) case-insensitive-flag-scoping reason the
-// previous non-capturing-group version existed for (RE2 scopes an
-// inline flag to its enclosing group; without one, Razorpay's leading
-// "(?i)" would silently apply to every pattern listed after it too).
-func wrapDetokenizeBoundary(pattern string) string {
-	if rest, ok := strings.CutPrefix(pattern, `\b`); ok {
-		return `(?:^|[^0-9A-Za-z])(` + rest + `)`
-	}
-	return `(` + pattern + `)`
-}
-
-// combinedTokenPatternRe merges every tokenPatterns entry into ONE
-// compiled alternation so Detokenize does a single full-text scan
-// instead of one pass per credential format; every sub-pattern's
-// callback is identical (just store.LookupReal, nothing
-// pattern-specific), so there's no need for separate passes at all.
-// Detokenize runs only the part of it whose fixed text is present; see
-// detokenize_gate.go.
-var combinedTokenPatternRe = combineTokenPatterns(1<<len(tokenPatterns) - 1)
-
-// replaceFirstNonEmptyGroup finds every match of re in text and replaces
-// EACH with repl(capturedText), where capturedText comes from the first
-// capture group that actually matched (exactly one fires per match, by
-// construction; see wrapDetokenizeBoundary). Everything outside that
-// group, including a consumed boundary character ahead of it, which
-// group 0 (the whole match) spans but the token's own group doesn't,
-// is copied through unchanged. Needed instead of the stdlib's
-// ReplaceAllStringFunc (which always hands the callback the WHOLE
-// match) because these patterns can consume a boundary character ahead
-// of the real token as part of matching "a non-alnum character counts
-// as a boundary, not just \b's narrower definition."
-func replaceFirstNonEmptyGroup(re *regexp.Regexp, text string, repl func(string) string) string {
-	matches := re.FindAllStringSubmatchIndex(text, -1)
-	if matches == nil {
-		return text
-	}
-	var sb strings.Builder
-	last := 0
-	for _, m := range matches {
-		if m[0] < last {
-			continue // overlapped a previous match; skip
-		}
-		groupStart, groupEnd := -1, -1
-		for g := 1; 2*g+1 < len(m); g++ {
-			if m[2*g] != -1 {
-				groupStart, groupEnd = m[2*g], m[2*g+1]
-				break
-			}
-		}
-		if groupStart == -1 {
-			continue // shouldn't happen -- every alternative wraps its content in exactly one group
-		}
-		sb.WriteString(text[last:groupStart])
-		sb.WriteString(repl(text[groupStart:groupEnd]))
-		last = groupEnd
-	}
-	sb.WriteString(text[last:])
-	return sb.String()
 }
 
 // intlPhoneTokenRe matches a preserved-country-code international phone
@@ -1015,7 +932,7 @@ func (e *Engine) Detokenize(text string) string {
 	if mask == 0 {
 		return text
 	}
-	text = replaceFirstNonEmptyGroup(tokenPatternsFor(mask), text, func(tok string) string {
+	text = replaceSpans(text, tokenMatches(text, mask), func(tok string) string {
 		real, ok := e.store.LookupReal(tok)
 		if !ok {
 			return tok
@@ -1046,15 +963,12 @@ func isASCIILetter(c byte) bool {
 
 // detokenizeEmailLocalTokens restores "user-<hex>" to the real local
 // part alone. The stored value behind the token is the full lowercased
-// email address (see emailLocalTokenRe for why), so this extracts just
+// email address (see emailLocalTokenCore for why), so this extracts just
 // the piece before "@" rather than substituting the whole thing, which
 // would duplicate the domain the domain-token pass already restores next
 // to it.
 func (e *Engine) detokenizeEmailLocalTokens(text string, dbg *debuglog.Logger) string {
-	if !emailLocalTokenGateRe.MatchString(text) {
-		return text
-	}
-	return replaceFirstNonEmptyGroup(emailLocalTokenRe, text, func(tok string) string {
+	return replaceSpans(text, coreMatches(emailLocalTokenCore, text), func(tok string) string {
 		real, ok := e.store.LookupReal(tok)
 		if !ok {
 			return tok
@@ -1075,7 +989,11 @@ func (e *Engine) detokenizeIPv4Tokens(text string, dbg *debuglog.Logger) string 
 		!strings.Contains(text, tokenstore.TokenIPNetworkOverflowPrefix) {
 		return text
 	}
-	return ipNetworkTokenRe.ReplaceAllStringFunc(text, func(m string) string {
+	var cands []tokenSpan
+	for i, c := range ipNetworkTokenCores {
+		cands = c.candidates(text, i, cands)
+	}
+	return replaceSpans(text, pickMatches(cands), func(m string) string {
 		sub := ipNetworkTokenRe.FindStringSubmatch(m)
 		netToken := sub[1]
 		if realNet, ok := e.store.LookupReal(netToken); ok {
@@ -1085,6 +1003,15 @@ func (e *Engine) detokenizeIPv4Tokens(text string, dbg *debuglog.Logger) string 
 		}
 		return m
 	})
+}
+
+// ipNetworkTokenCores match what ipNetworkTokenRe matches, one placeholder
+// range each, so Go's matcher can jump to the fixed start; see
+// boundaryCore.
+var ipNetworkTokenCores = []boundaryCore{
+	{re: regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenIPNetworkPrefix) + `\d{1,3}\.\d{1,3}\b`), word: true},
+	{re: regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenIPNetworkPrefix2) + `\d{1,3}\.\d{1,3}\b`), word: true},
+	{re: regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenIPNetworkOverflowPrefix) + `\d{1,3}\.\d{1,3}\.\d{1,3}\b`), word: true},
 }
 
 // ipNetworkDashedTokenRe is ipNetworkTokenRe with dashes for dots: an
@@ -1206,10 +1133,7 @@ func hexToIPv6Groups(h string) string {
 // looks the real value up first, then checks how much of the text
 // immediately following the token matches that value's own suffix.
 func (e *Engine) detokenizeDomainTokens(text string, dbg *debuglog.Logger) string {
-	if !domainTokenGateRe.MatchString(text) {
-		return text
-	}
-	matches := domainTokenRe.FindAllStringSubmatchIndex(text, -1)
+	matches := coreMatches(domainTokenCore, text)
 	if matches == nil {
 		return text
 	}
@@ -1219,8 +1143,8 @@ func (e *Engine) detokenizeDomainTokens(text string, dbg *debuglog.Logger) strin
 	for _, m := range matches {
 		// m[2],m[3] is capture group 1 -- the token itself, excluding
 		// whatever boundary character group 0 (the whole match) may have
-		// consumed ahead of it. See domainTokenRe's doc comment.
-		start, tokEnd := m[2], m[3]
+		// consumed ahead of it. See domainTokenCore's doc comment.
+		start, tokEnd := m.start, m.end
 		if start < last {
 			continue // overlapped a previous (extended) match; skip
 		}

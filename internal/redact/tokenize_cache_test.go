@@ -370,12 +370,10 @@ func TestTokenizeCache_RepeatedTextRoundTripsCorrectly(t *testing.T) {
 	}
 }
 
-// TestCombinedTokenPatternRe_CaseInsensitivityDoesNotLeak is the
-// regression test for the subtlest part of merging tokenPatterns into
-// one alternation (see combinedTokenPatternRe's doc comment): the
-// Razorpay pattern's bare "(?i)" flag must stay scoped to ONLY its own
-// alternative, not leak into every pattern listed after it in the
-// combined regex. Checked directly at the regex level (not through
+// TestCombinedTokenPatternRe_CaseInsensitivityDoesNotLeak: the Razorpay
+// pattern's "(?i)" flag must apply to that pattern only, not to the ones
+// listed after or before it; it once leaked when the patterns were one
+// alternation. Checked on the matcher Detokenize uses (not through
 // Detokenize+store); a leaked case-insensitivity flag wouldn't be
 // visible through a round-trip test at all, since an over-matched
 // candidate with no corresponding store entry just gets left unchanged
@@ -384,7 +382,7 @@ func TestCombinedTokenPatternRe_CaseInsensitivityDoesNotLeak(t *testing.T) {
 	// Razorpay itself must still match case-insensitively, and that's the
 	// one pattern that's actually supposed to.
 	razorpayUpper := "RZP_LIVE_FAKEabcdef1234"
-	if !combinedTokenPatternRe.MatchString(razorpayUpper) {
+	if !matchesTokenPattern(razorpayUpper) {
 		t.Errorf("expected Razorpay's own case-insensitive match to still work, got no match for %q", razorpayUpper)
 	}
 
@@ -393,7 +391,7 @@ func TestCombinedTokenPatternRe_CaseInsensitivityDoesNotLeak(t *testing.T) {
 	// variant of its prefix; if it does, the (?i) flag leaked past
 	// razorpay's own alternative into this one.
 	customBlockUpper := "TOK-BLOCKED-" + strings.Repeat("AB12CD34", 4)
-	if combinedTokenPatternRe.MatchString(customBlockUpper) {
+	if matchesTokenPattern(customBlockUpper) {
 		t.Errorf("case-insensitivity leaked past the Razorpay alternative: uppercased custom-block-shaped text %q matched, but this pattern must be case-sensitive", customBlockUpper)
 	}
 
@@ -401,9 +399,28 @@ func TestCombinedTokenPatternRe_CaseInsensitivityDoesNotLeak(t *testing.T) {
 	// requires an UPPERCASE hex suffix specifically, so a lowercased
 	// variant must NOT match it).
 	awsKeyLower := strings.ToLower(tokenstore.TokenAWSKeyPrefix) + "abcdef1234567890"
-	if combinedTokenPatternRe.MatchString(awsKeyLower) {
+	if matchesTokenPattern(awsKeyLower) {
 		t.Errorf("expected the AWS key pattern to stay case-sensitive (requires uppercase hex), got a match for lowercased %q", awsKeyLower)
 	}
+
+	// The same with each prefix written as minted and only the variable
+	// part in the wrong case, so the fixed-text check lets them through
+	// to the patterns themselves.
+	for _, s := range []string{
+		tokenstore.TokenCustomBlockPrefix + strings.Repeat("AB12CD34", 4),
+		tokenstore.TokenAWSKeyPrefix + "abcdef123456",
+	} {
+		if matchesTokenPattern(s) {
+			t.Errorf("a case-sensitive pattern matched %q", s)
+		}
+	}
+}
+
+// matchesTokenPattern reports whether Detokenize's credential matching
+// finds a placeholder in s.
+func matchesTokenPattern(s string) bool {
+	m := tokenPatternMask(s)
+	return m != 0 && len(tokenMatches(s, m)) > 0
 }
 
 // TestTokenize_NoCrossDetectorContaminationWhenMixed is the direct

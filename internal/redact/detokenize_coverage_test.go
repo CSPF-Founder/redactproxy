@@ -77,7 +77,7 @@ func TestDetokenize_EveryEntityTypeRoundTrips(t *testing.T) {
 
 		// Embedded in ordinary prose, not alone: the detokenize patterns
 		// carry deliberate boundary rules (see engine.go's doc comment
-		// above domainTokenRe), so a token that only resolves in
+		// above domainTokenCore), so a token that only resolves in
 		// isolation would still be a real leak in practice.
 		if got := e.Detokenize("value " + wire + " here"); got != "value "+wantBack+" here" {
 			t.Errorf("%s: token %q did not detokenize back to %q (got %q); is there a matching entry in tokenPatterns, or a dedicated detokenizeXxx pass, with the right length?",
@@ -140,11 +140,11 @@ func TestDetokenize_TokenPatternsAreAllReachable(t *testing.T) {
 }
 
 // TestDetokenize_TokenPatternsDoNotOverlap confirms no two tokenPatterns
-// entries claim the same minted token. combinedTokenPatternRe merges
-// them into one alternation whose first matching branch wins, so an
-// overlap would mean one shape's tokens silently resolving through
-// another's branch, with the winner depending on declaration order
-// rather than on anything deliberate.
+// entries claim the same minted token. Where two patterns match at the
+// same place, the one listed first wins (see pickMatches), so an overlap
+// would mean one shape's tokens silently resolving through another's
+// pattern, with the winner depending on declaration order rather than
+// on anything deliberate.
 func TestDetokenize_TokenPatternsDoNotOverlap(t *testing.T) {
 	store, err := tokenstore.Open(filepath.Join(t.TempDir(), "tokens.db"))
 	if err != nil {

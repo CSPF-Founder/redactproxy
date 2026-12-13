@@ -3,20 +3,23 @@ package redact
 import (
 	"regexp"
 	"regexp/syntax"
+	"slices"
 	"strings"
-	"sync"
+	"unicode/utf8"
 )
 
 // Most text Detokenize sees holds no credential placeholder at all, and
-// combinedTokenPatternRe can't skip ahead to one: every alternative may
-// start with a boundary class, so Go's matcher steps through every byte
-// with the whole alternation live, about 0.5 MB/s. Every tokenPatterns
+// one alternation of every tokenPatterns entry (what Detokenize ran
+// before; see detokenize_reference_test.go) can't skip ahead to one:
+// every alternative may start with a boundary class, so Go's matcher
+// steps through every byte with the whole alternation live, about
+// 0.5 MB/s. Every tokenPatterns
 // entry needs a fixed piece of text ("FAKE-PASSWORD-", "tok-bearer-"),
 // though, and a pattern whose piece isn't in the text can't match there.
-// So Detokenize first checks which pieces are present, then runs an
-// alternation of just those patterns, in their original order; with
-// none present it does nothing. Leaving out alternatives that can't
-// match anywhere in the text doesn't change which match wins anywhere.
+// So Detokenize first checks which pieces are present and runs only
+// those patterns; with none present it does nothing. Leaving out
+// patterns that can't match anywhere in the text doesn't change which
+// match wins anywhere.
 
 // tokenLiteral is a fixed piece of text every match of one tokenPatterns
 // entry contains. fold is set for a case-insensitive pattern.
@@ -104,41 +107,132 @@ func tokenPatternMask(text string) uint64 {
 	return mask
 }
 
-// combineTokenPatterns builds the alternation of the tokenPatterns
-// entries set in mask, in their original order; see
-// wrapDetokenizeBoundary for the group each one gets.
-func combineTokenPatterns(mask uint64) *regexp.Regexp {
-	var parts []string
-	for i, re := range tokenPatterns {
-		if mask&(1<<i) != 0 {
-			parts = append(parts, wrapDetokenizeBoundary(re.String()))
-		}
-	}
-	return regexp.MustCompile(strings.Join(parts, "|"))
+// Even with only the present patterns, an alternation whose alternatives
+// start with a boundary class runs at about 4 MB/s, since Go's matcher
+// cannot jump to a fixed prefix. So each pattern is matched by its core,
+// the part after the boundary, which usually starts with fixed text Go
+// can jump to, and the boundary is checked in code. tokenMatches gives
+// the same matches the old alternation gave, in the same order.
+
+// boundaryCore is one detokenize pattern split into its core and whether
+// a boundary (start of text, or a character other than an ASCII letter or
+// digit) must come before it. word is the zero-width form, a leading \b:
+// the character before must not be an ASCII letter, digit or "_", and is
+// not part of the match.
+type boundaryCore struct {
+	re       *regexp.Regexp
+	boundary bool
+	word     bool
 }
 
-// tokenPatternSubsets caches combineTokenPatterns by mask. A text nearly
-// always holds placeholders of one or two kinds, so few masks occur; past
-// the cap, a new one is compiled for the call and not kept.
-var tokenPatternSubsets = struct {
-	mu sync.Mutex
-	re map[uint64]*regexp.Regexp
-}{re: make(map[uint64]*regexp.Regexp)}
-
-const tokenPatternSubsetsCap = 256
-
-func tokenPatternsFor(mask uint64) *regexp.Regexp {
-	tokenPatternSubsets.mu.Lock()
-	re, ok := tokenPatternSubsets.re[mask]
-	tokenPatternSubsets.mu.Unlock()
-	if ok {
-		return re
+func splitBoundary(pattern string) boundaryCore {
+	if rest, ok := strings.CutPrefix(pattern, `\b`); ok {
+		return boundaryCore{re: regexp.MustCompile(rest), boundary: true}
 	}
-	re = combineTokenPatterns(mask)
-	tokenPatternSubsets.mu.Lock()
-	if len(tokenPatternSubsets.re) < tokenPatternSubsetsCap {
-		tokenPatternSubsets.re[mask] = re
+	return boundaryCore{re: regexp.MustCompile(pattern)}
+}
+
+// tokenPatternCores holds each tokenPatterns entry as a boundaryCore, in
+// the same order. Each is compiled on its own, so Razorpay's "(?i)" stays
+// with Razorpay (in one alternation it had to be fenced into a group).
+// Only a leading \b is taken over by the code check; Razorpay's comes
+// after "(?i)" and stays a plain \b, as it always was.
+var tokenPatternCores = func() []boundaryCore {
+	out := make([]boundaryCore, len(tokenPatterns))
+	for i, re := range tokenPatterns {
+		out[i] = splitBoundary(re.String())
 	}
-	tokenPatternSubsets.mu.Unlock()
-	return re
+	return out
+}()
+
+// tokenSpan is one match: the token at [start, end), found by pattern
+// idx; from is where the old alternation's match began, at the boundary
+// character before the token when the pattern takes one.
+type tokenSpan struct {
+	from, start, end, idx int
+}
+
+// candidates lists every place c matches in text with its boundary met.
+func (c boundaryCore) candidates(text string, idx int, out []tokenSpan) []tokenSpan {
+	for pos := 0; pos < len(text); {
+		loc := c.re.FindStringIndex(text[pos:])
+		if loc == nil {
+			break
+		}
+		start, end := pos+loc[0], pos+loc[1]
+		pos = start + 1
+		if end == start {
+			continue
+		}
+		from := start
+		if c.word && start > 0 {
+			if b := text[start-1]; b == '_' || isAlnumByte(b) {
+				continue
+			}
+		}
+		if c.boundary && start > 0 {
+			r, size := utf8.DecodeLastRuneInString(text[:start])
+			if r < utf8.RuneSelf && isAlnumByte(byte(r)) {
+				continue
+			}
+			from = start - size
+		}
+		out = append(out, tokenSpan{from, start, end, idx})
+	}
+	return out
+}
+
+// pickMatches keeps the matches a leftmost-first alternation would make,
+// scanning left to right without overlap: the earliest start, and on a
+// tie the pattern listed first.
+func pickMatches(cands []tokenSpan) []tokenSpan {
+	slices.SortFunc(cands, func(a, b tokenSpan) int {
+		if a.from != b.from {
+			return a.from - b.from
+		}
+		return a.idx - b.idx
+	})
+	var out []tokenSpan
+	last := 0
+	for _, c := range cands {
+		if c.from < last {
+			continue
+		}
+		out = append(out, c)
+		last = c.end
+	}
+	return out
+}
+
+// tokenMatches finds the credential placeholders in text, for the
+// patterns set in mask (see tokenPatternMask).
+func tokenMatches(text string, mask uint64) []tokenSpan {
+	var cands []tokenSpan
+	for i, c := range tokenPatternCores {
+		if mask&(1<<i) != 0 {
+			cands = c.candidates(text, i, cands)
+		}
+	}
+	return pickMatches(cands)
+}
+
+// coreMatches is tokenMatches for one boundary pattern.
+func coreMatches(c boundaryCore, text string) []tokenSpan {
+	return pickMatches(c.candidates(text, 0, nil))
+}
+
+// replaceSpans replaces each span's token with repl of it.
+func replaceSpans(text string, spans []tokenSpan, repl func(string) string) string {
+	if len(spans) == 0 {
+		return text
+	}
+	var sb strings.Builder
+	last := 0
+	for _, m := range spans {
+		sb.WriteString(text[last:m.start])
+		sb.WriteString(repl(text[m.start:m.end]))
+		last = m.end
+	}
+	sb.WriteString(text[last:])
+	return sb.String()
 }
