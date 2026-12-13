@@ -126,7 +126,7 @@ say `~/clients/xyzcorp-pentest`, you would see:
 
 ```text
 WARNING: this folder's path ("/home/you/clients/xyzcorp-pentest") currently matches your own block-list pattern "(?i)XYZCorp":
-it WILL be sent unredacted on every request from here. Claude Code embeds this path in its own system prompt, which this proxy never scans.
+it WILL be sent unredacted on every request from here. Claude Code puts a name built from this path in its own system prompt, which this proxy never scans.
 Consider a different folder name.
 ```
 

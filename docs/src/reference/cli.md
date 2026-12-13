@@ -92,6 +92,10 @@ While it runs, the terminal is also a console: see
 redactproxy wizard [--engagement NAME] [--data-dir DIR] [--listen ADDR] [--prompt-reminder]
 ```
 
+`--listen` is the address written into the agent's settings, so it must
+match the one you start the proxy with. It needs a host and a port from
+1 to 65535; the wizard refuses anything else before asking a question.
+
 Interactive setup. In order, it:
 
 1. collects customer names and domains;
@@ -149,8 +153,11 @@ redactproxy rules audio       [flags] allow|block
 | `--domain` | `block` | value is a base domain; give it structure-preserving treatment everywhere it appears |
 | `--note` | `block`, `allow` | note explaining why the entry exists |
 
-`block` matches case-insensitively as a substring. `allow` matches the
-exact value only, except that a domain also covers the hosts under it.
+`block` matches case-insensitively as a substring. A literal `allow`
+entry matches the exact value only, except that a domain also covers the
+hosts under it. A `--regex` value, on either, is used as written:
+unanchored, and case-sensitive unless it starts with `(?i)`. Anchor an
+allow regex at both ends.
 `--domain` is refused on `allow`. An allow entry always overrides a block entry for the
 same value, so adding a value already in the other list is refused.
 

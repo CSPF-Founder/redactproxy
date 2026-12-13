@@ -379,8 +379,10 @@ redactproxy --debug-level new
 > and delete the file afterwards.
 
 Try `redactproxy tokens show` first. It lists every value that was
-replaced, without writing anything new to disk. A value missing from
-it was not recognized, and went out as it is.
+replaced, without writing anything new to disk. Hosts, email addresses
+and URLs are listed under their domain, so look for the domain, not the
+whole host. A value whose domain or own entry is missing was not
+recognized, and went out as it is.
 
 ## Reporting a bug
 

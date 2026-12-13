@@ -94,11 +94,14 @@ Arrays of entries.
 **Block** entries match case-insensitively as a substring. A `regex`
 entry is used as written, so it is case-sensitive unless it starts with
 `(?i)`.
-**Allow** entries match the exact value only, case-insensitively. An
+**Allow** literal entries match the exact value only, case-insensitively. An
 entry for a domain also covers the hosts under it; an entry for a host
 covers only that host. A `regex` allow entry is matched against what a
 detector found (a domain without its host part, a whole email address,
-an IP), never a whole host. `is_domain` has no effect on an allow entry.
+an IP), never a whole host. It is used as written, unanchored and
+case-sensitive, so anchor it at both ends (`^mylab\.internal$`): `dev`
+would exempt anything containing `dev`. `is_domain` has no effect on an
+allow entry.
 See [Allowing a value](../rules.md#allowing-a-value).
 
 An allow entry always overrides a block entry for the same value, with

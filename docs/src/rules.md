@@ -97,7 +97,7 @@ and friends) are not detected automatically, because `main.rs` and
 redactproxy rules allow "mylab.internal"
 ```
 
-An allow entry matches the **exact** value only, case-insensitively.
+A literal allow entry matches the **exact** value only, case-insensitively.
 That is deliberately narrower than `block`: an allow entry takes
 protection away, so it should be as specific as possible.
 
@@ -124,6 +124,11 @@ part), a whole email address, an IP address, a secret. So
 `--regex '^mylab\.'` covers every host under `mylab.internal`, and a
 pattern written for a host name such as `^dev` does not exempt
 `dev.client.com`. To allow one host, use a literal entry.
+
+A regex is used as written: unanchored and case-sensitive. `--regex dev`
+exempts every domain, email address and secret that contains `dev`,
+such as `devcorp.com`, `dev@client.com` or a token with `dev` in it.
+Anchor the pattern at both ends: `'^mylab\.internal$'`.
 
 Use it for your own infrastructure, your own testing tooling, and for
 false positives you want to stop seeing.
@@ -171,10 +176,11 @@ letting it scroll by as routine output.
 Some values keep being redacted after a disable:
 
 - **Another detector catches them.** A few shapes match more than one
-  category: a Google API key is also caught as a bearer token, a GPP
-  `cpassword` and a machine account's hash by the password detectors,
-  and much of a connection string by the domain and email detectors.
-  Only with all of them off does the value go through.
+  category: a GPP `cpassword` and a machine account's hash are also
+  caught by the password detectors, and much of a connection string by
+  the domain and email detectors. A Google API key is also caught as a
+  bearer token, but only after `Authorization: Bearer`; anywhere else it
+  goes through once `cloud.google_api_key` is off.
 - **Secrets already replaced.** Passwords, bearer tokens, connection
   strings and other secrets found only by the label beside them are
   recognized by value once the proxy has replaced them, because the
