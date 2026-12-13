@@ -34,6 +34,7 @@ import (
 	"regexp"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -239,6 +240,9 @@ func runProxy(args []string) error {
 	}
 	if err := checkMiBFlag("--debug-log-max-mb", *debugLogMaxMB, debuglog.DefaultMaxLogBytes>>20); err != nil {
 		return err
+	}
+	if *maxConcurrent < 0 {
+		return fmt.Errorf("--max-concurrent must not be negative, got %d; 0 uses the default of %d", *maxConcurrent, proxyserver.DefaultMaxConcurrent)
 	}
 
 	engagement, err := resolveEngagement(*engagementFlag)
@@ -1532,6 +1536,13 @@ const nonLoopbackWarning = "--listen is not a loopback address: this proxy is re
 // model to repeat placeholder values and read the real ones back. That
 // is why the flag is explicit, and the warning says so in those terms.
 func checkListenAddr(listen string, allowNonLoopback bool) (exposed bool, err error) {
+	// A service name ("127.0.0.1:http") would be looked up and bound as
+	// its port, 80 here; only a number is what anyone means.
+	if _, port, splitErr := net.SplitHostPort(listen); splitErr == nil {
+		if n, convErr := strconv.Atoi(port); convErr != nil || n < 0 || n > 65535 {
+			return false, fmt.Errorf("--listen %q: the port must be a number from 0 to 65535", listen)
+		}
+	}
 	if isLoopback(listen) {
 		return false, nil
 	}

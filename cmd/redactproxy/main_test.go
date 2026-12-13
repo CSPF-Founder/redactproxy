@@ -719,3 +719,18 @@ func TestIsAllowlistCategory(t *testing.T) {
 		}
 	}
 }
+
+// TestCheckListenAddr_PortMustBeNumeric: a service name such as "http"
+// was resolved and bound as its port (80) instead of being refused.
+func TestCheckListenAddr_PortMustBeNumeric(t *testing.T) {
+	for _, bad := range []string{"127.0.0.1:http", "localhost:https", "127.0.0.1:70000", "[::1]:-1"} {
+		if _, err := checkListenAddr(bad, false); err == nil || !strings.Contains(err.Error(), "port must be a number") {
+			t.Errorf("%q: expected a port error, got %v", bad, err)
+		}
+	}
+	for _, good := range []string{"127.0.0.1:8787", "localhost:0", "[::1]:18999"} {
+		if _, err := checkListenAddr(good, false); err != nil {
+			t.Errorf("%q: unexpected error %v", good, err)
+		}
+	}
+}
