@@ -52,9 +52,10 @@ relationships between hosts without ever seeing whose they are.
   `240.<a>.<b>.<host>`. The RFC 5737 documentation ranges (TEST-NET) are
   never used for placeholders.
 
-An address that is already inside one of these ranges is never redacted,
-because it cannot be told apart from a placeholder. That is harmless for
-`198.18.0.0/15` and for `240.0.0.0/8`, which real targets do not use.
+  An address already inside `198.18.0.0/15` or `240.0.0.0/8` (the part
+  of class E placeholders use, since they always start with `240.`) is
+  never redacted, because it cannot be told apart from a placeholder.
+  That is harmless: real targets do not use either range.
 - **`fd00::/8`** is RFC 4193 Unique Local Address space, never a real
   global address.
 - **`555-01XX`** is the NANP exchange reserved for fictional use under
@@ -167,7 +168,9 @@ of them is finite:
   /24 gets one, all in `198.18.0.0/15`. A request that needs a 513th
   fails closed rather than reusing a placeholder, and the proxy's log
   names the fix: restart it with `--extended-ipv4-pool`, which adds
-  65,536 more in `240.0.0.0/4`. A sweep of a whole /16 needs that flag.
+  65,536 more in `240.0.0.0/4`. A single /16 is 256 networks and fits;
+  output that spans several /16s, such as a sweep of a whole `10.0.0.0/8`,
+  needs the flag.
   Slots are not reused, so `tokens remove` does not free one. Turning
   the flag off again later is safe: placeholders already issued, in
   either range, keep working.

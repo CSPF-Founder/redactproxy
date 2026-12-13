@@ -12,8 +12,11 @@ emails, credentials, and more) with stable fake values, and on the way
 back it puts the real ones in again. The model only ever sees the fakes.
 Your tool calls still run against real infrastructure.
 
-It rewrites API traffic and nothing else. No added prompts, no tool
-restrictions, no change to how the agent behaves. It listens on
+The proxy rewrites API traffic and nothing else: it adds no prompts and
+restricts no tools. The setup wizard is separate and optional. It points
+the agent at the proxy, adds settings that stop it sending data around the proxy,
+and appends a short note about placeholders to `CLAUDE.md` or
+`AGENTS.md`; you can review or skip each. The proxy listens on
 loopback only, and refuses any other address unless you explicitly pass
 `--allow-non-loopback`. There is no
 telemetry, no sync, and no backup: everything it stores stays on the

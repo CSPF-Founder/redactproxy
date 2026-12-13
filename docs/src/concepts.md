@@ -24,7 +24,9 @@ value it recognizes with a placeholder. The upstream API sees only
 placeholders.
 
 **Inbound.** Every placeholder in the reply is swapped back to its real
-value before the reply reaches the agent. So when the model writes a
+value before the reply reaches the agent. The one exception is Messages
+API thinking blocks, which are signed and pass through as they are (see
+[Known gaps](./security/gaps.md#thinking-blocks)). So when the model writes a
 shell command against a placeholder hostname, the agent receives the
 real hostname and runs against real infrastructure.
 
@@ -74,8 +76,9 @@ in it:
   found.
 - The connection string collapses to one opaque placeholder, because
   the whole credential span is sensitive.
-- The `nginx` version banner, the latency, the port, and the Dell OUI
-  comment are untouched. They aren't client-identifying.
+- The `nginx` version banner, the latency, the port, and the comment
+  naming the MAC address vendor (Dell) are untouched. They aren't
+  client-identifying.
 - `github.com` is untouched, because it's on the built-in allowlist.
 - **`xyzcorp` in the GitHub URL path is untouched**, because a
   company name in a path has no detectable shape. That is exactly what
@@ -160,8 +163,10 @@ Deliberately not scanned:
   together are a cryptographic proof the API validates on replay, so any
   edit makes the next request fail.
 - Server-executed tool blocks (web search, web fetch, code execution,
-  server-side tool search). These run on Anthropic's own infrastructure
-  and never carry local client data.
+  server-side tool search). These run on Anthropic's own infrastructure.
+  The model writes their inputs, such as a search query, from the
+  already redacted conversation, and their results come from the web or
+  Anthropic's sandbox rather than from your machine.
 - Server-side `compaction` blocks. Like thinking, the summary is signed
   and must go back byte-for-byte, and it was written from the already
   redacted conversation.
@@ -172,8 +177,9 @@ Deliberately not scanned:
   [Attachments, images, video and audio](./rules.md#attachments-images-video-and-audio).
 
 A body is scanned whenever it is JSON, whatever its `Content-Type`
-header says; one that starts like JSON but is malformed is blocked. A
-gzip-compressed body is decompressed, scanned and forwarded
+header says; one that starts like JSON but is malformed is blocked, and
+a body that is not JSON at all, such as a form upload, is refused with
+a `415`. A gzip-compressed body is decompressed, scanned and forwarded
 uncompressed. Any other `Content-Encoding` is refused with a `415`,
 because a body the proxy cannot read is one it cannot redact.
 

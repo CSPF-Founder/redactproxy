@@ -47,9 +47,12 @@ resolves inside the current working directory. If a coding agent runs from here,
 it may be able to read this file"
 ```
 
-For Claude Code the wizard also adds a `permissions.deny` rule for the
-file's exact path, so Claude Code will not read it via `Read` or via `cat`/`head`/
-`tail`/`sed` in `Bash`. That rule is about stopping an accidental
+For Claude Code the wizard always adds a `permissions.deny` rule for
+this file's exact path, whether or not you ever turn debug logging on,
+so Claude Code will not read it via `Read` or via `cat`/`head`/
+`tail`/`sed` in `Bash`. The path comes from the data directory the
+wizard ran with: if you later start the proxy with a different
+`--data-dir`, run the wizard again so the rule follows. That rule is about stopping an accidental
 context load, not about stopping you: loosen it, or point a separate
 unrestricted session at the file, if you actually want a session to
 analyze the log.

@@ -29,8 +29,10 @@ The full list is in [Detector categories](../reference/categories.md).
 ## What it does not defend against
 
 It is **not** a data loss prevention system, a network control, or a
-sandbox. It has no opinion about what the agent does, no tool
-restrictions, and no added prompts. It edits API traffic and nothing else.
+sandbox. The proxy has no opinion about what the agent does, restricts
+no tools and adds no prompts: it edits API traffic and nothing else.
+What the wizard writes into the agent's own files is listed under
+[Scope boundaries](#scope-boundaries) below.
 
 It is also not a defense against you. Anyone who can run the binary can
 read `tokens.db` and see every mapping. The point is to control what

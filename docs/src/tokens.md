@@ -116,8 +116,10 @@ CLI, so they behave identically. Two differences worth knowing:
   commands are the ones that genuinely need the console.
 
 The console only activates when stdin is a real terminal. A
-`nohup`/systemd/background launch never treats redirected or piped stdin
-as commands.
+`nohup`/systemd launch never treats redirected or piped stdin as
+commands. A proxy started with `&` keeps serving requests in the
+background, and its console starts reading once you bring it back with
+`fg`.
 
 ## Reading the log lines
 

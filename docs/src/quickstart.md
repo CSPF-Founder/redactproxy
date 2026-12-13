@@ -222,8 +222,8 @@ note and the settings hardening, and have to point Claude Code at the
 proxy yourself:
 
 ```bash
-redactproxy --engagement eng-2026-014 &
-export ANTHROPIC_BASE_URL=http://127.0.0.1:8787
+redactproxy --engagement eng-2026-014    # terminal 1
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8787    # terminal 2
 claude
 ```
 
@@ -236,15 +236,26 @@ For OpenCode, write `opencode.json` by hand from
 
 ## Check it's working
 
-Ask the agent something that mentions a client value and watch what
-comes back. Or, in the proxy's own terminal, type:
+The agent's own answers can't tell you: replies come back with real
+values restored, so they look the same whether or not anything was
+redacted. Check on the proxy's side instead.
+
+Ask the agent to read a file that holds a client value, then type this
+in the proxy's own terminal:
 
 ```text
 show
 ```
 
 That prints every mapping minted so far, real value on the left and
-placeholder on the right.
+placeholder on the right. A value listed there was replaced before the
+request left your machine. A value you expected but don't see was not
+recognized: add a rule for it (see [Rules](./rules.md)).
+
+To see each substitution as it happens, restart the proxy once with
+`--debug-level replacements`. That writes real values to `debug.log`,
+so turn it off again afterwards (see
+[Debug logging](./security/debug-logging.md)).
 
 ## What next
 

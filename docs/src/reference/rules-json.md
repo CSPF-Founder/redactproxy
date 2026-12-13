@@ -48,7 +48,7 @@ description and, where relevant, its warning. Run
   "attachments": "block",
   "images": "block",
   "video": "block",
-  "audio": "allow"
+  "audio": "block"
 }
 ```
 

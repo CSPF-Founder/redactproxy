@@ -11,6 +11,9 @@ seeing and work from there.
 export PATH="$PATH:$(go env GOPATH)/bin"
 ```
 
+That lasts for the current shell only; add the same line to your shell
+profile (`~/.bashrc`, `~/.zshrc`) to keep it.
+
 or build locally and use the path directly:
 
 ```bash

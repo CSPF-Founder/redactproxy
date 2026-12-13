@@ -10,6 +10,26 @@ If you find one that isn't here, please open an
 for the smaller set of findings that go through private reporting
 instead.
 
+## At a glance
+
+What to do about each, most important first:
+
+| Gap | What to do |
+|---|---|
+| [Your folder name](#your-folder-name) | Name the folder after an engagement code, never the client |
+| [Names and prose](#names-and-prose) | Add every client name with `rules block` before you start |
+| [The Messages API system prompt](#the-messages-api-system-prompt) | OpenCode: use Chat Completions. Claude Code: keep client details out of custom agents and system-prompt flags |
+| [Attachments, images, video and audio](#attachments-images-video-and-audio) | Leave them blocked; extract text locally instead |
+| [Encoded data](#encoded-data) | Decode locally to a file, then let the agent read the file |
+| [The agent's non-proxied traffic](#the-agents-non-proxied-traffic) | Let the wizard write the agent's settings |
+| [`thinking` blocks](#thinking-blocks) | If a real value got out, start a new conversation |
+| [Parts of the request that are not scanned](#parts-of-the-request-that-are-not-scanned) | Don't name MCP servers or tools after the client |
+| [HTTP headers](#http-headers) | Keep client data out of custom headers |
+| [Transcripts and scrollback](#the-agents-transcripts-and-your-scrollback) | Treat them as engagement data |
+| [Bare apex domains on file-extension TLDs](#bare-apex-domains-on-file-extension-tlds) | `rules block --domain` for a client apex on `.ai`, `.sh`, `.do` ... |
+| [Where rules do and don't reach back](#where-rules-do-and-dont-reach-back) | Set rules before a conversation starts |
+| [Over-redaction](#over-redaction) | `rules allow` the false positive |
+
 ## Your folder name
 
 **The most important one, and the one redaction cannot fix.** How much
@@ -31,30 +51,29 @@ than one place:
 - **The project-memory directory name in the `system` field.** Claude
   Code builds it from the path with every `/` and `.` turned into `-`,
   so `~/clients/acme-bank-pentest` becomes
-  `-home-you-clients-acme-bank-pentest`. That field is deliberately never
-  scanned: it is Anthropic's own prompt boilerplate, and blanket-scanning
-  it does more harm than good.
+  `-home-you-clients-acme-bank-pentest`. The `system` field is Claude
+  Code's own prompt, and redactproxy never changes it (see
+  [The Messages API system prompt](#the-messages-api-system-prompt)).
 
 So a folder called `acme-bank-pentest` sends "acme bank" to the model on
-every single request, bypassing every block and allow rule no matter how
-thorough `rules.json` is. A `rules block` entry covers the copies in
-`messages` and `safeguards`, but not the one in `system`, and turning
-dots into dashes keeps even a domain-named folder like `acme-bank.com`
-from looking like a domain there.
+every single request, whatever `rules.json` says. A `rules block` entry
+covers the copies in `messages` and `safeguards`, but not the one in
+`system`, and turning dots into dashes keeps even a domain-named folder
+like `acme-bank.com` from looking like a domain there.
 
 A domain inside a path is also not detected on its own: in
-`/home/you/acme-bank.com/notes` it is redacted only once the proxy has
-seen `acme-bank.com` somewhere else, in the same request or earlier, or
-it is on your block list.
+`/home/you/acme-bank.com/notes` it is redacted only if it is on your
+block list or the proxy has already seen `acme-bank.com` somewhere else,
+in the same request or earlier.
 
 There is no fix in the tool for the `system` copy. **Name engagement
 folders after an engagement code, never after the client.** That holds
-for OpenCode as well: even on Chat Completions only a client name you
-added as a rule is redacted from the path, and Claude Code run in the
-same folder later would send it.
+for OpenCode too: even on Chat Completions only a client name you added
+as a rule is redacted from the path, and Claude Code run in the same
+folder later would send it.
 
 redactproxy checks for this. If your working directory matches one of
-your own block entries, the wizard warns when you set up and the proxy
+your own block entries, the wizard warns when you set up, and the proxy
 warns at startup and on every rule reload. The warning names the agent
 that leaks it; a folder set up only for OpenCode on Chat Completions
 gets a note instead, since the path is redacted there:
@@ -64,21 +83,58 @@ level=WARN msg="current directory matches a block-list pattern and WILL be sent
 to the upstream API unredacted..." cwd=/home/you/acme-bank-pentest
 ```
 
-That check only fires when the folder name matches a rule you already
+The check only fires when the folder name matches a rule you already
 added. It cannot catch a client name you never told it about.
 
-## Encoded data
+## Names and prose
 
-A config file piped through `base64`, an `xxd` dump, Terraform state, a
-gzipped blob: all of it goes straight through. Encoded text does not
-look like a domain, an email, or a credential to a regex.
+Only recognizable shapes get detected. Client names, trading names,
+product names, codenames and employee names in prose have no shape. Add
+them with `rules block`, which is what the wizard's first question is
+for.
 
-Decode it locally and look at it first. The placeholder note
-(`CLAUDE.md` or `AGENTS.md`) tells the model to decode to a file with a
-shell command and read the file back, so the decoded content gets a
-normal pass through redaction instead of arriving unprotected in the
-model's own output. See
-[the CLAUDE.md note](../claude-code.md#the-claudemd-note).
+After the folder name this is the gap with the widest reach, because a
+company name turns up in URL paths, ticket references, code comments,
+commit messages and file names, none of which a detector can recognize.
+
+## The Messages API system prompt
+
+On the Messages API the system prompt travels in its own top-level
+`system` field, and redactproxy never changes it. That keeps Claude
+Code's own prompt exactly as Claude Code sent it. Whatever else an agent
+puts there reaches the provider unredacted, whatever your rules say.
+
+**Claude Code.** Besides its own text, the field carries anything you
+add to the system prompt, as you wrote it:
+
+- the body of a custom agent file (`.claude/agents/<name>.md`), which
+  becomes the system prompt of every request that agent makes;
+- an output style;
+- `--system-prompt` and `--append-system-prompt`.
+
+Keep client names, hosts and addresses out of all of these. Put
+engagement details in `CLAUDE.md` or in the conversation, which are
+scanned.
+
+**OpenCode.** On the Messages API, OpenCode puts the working directory
+and the whole `AGENTS.md` there, along with any other instruction files
+you configured. A client name in `AGENTS.md` or in the folder path goes
+out as written.
+
+**Use Chat Completions for OpenCode.** There the system prompt is an
+ordinary message and is scanned. It is the wizard's default and
+recommended choice for z.ai. The wizard warns when you pick the Messages
+API for OpenCode, and the proxy warns at startup in a folder whose
+OpenCode uses it:
+
+```text
+WARNING: this folder's OpenCode uses the Anthropic Messages API (zai-coding-plan). Its
+system prompt, with the working directory and the whole AGENTS.md, goes to the
+provider unredacted. Run `redactproxy wizard` here and choose Chat Completions.
+```
+
+OpenCode with Claude has only the Messages API. In that setup keep
+client details out of `AGENTS.md` and out of the folder path.
 
 ## Attachments, images, video and audio
 
@@ -98,82 +154,52 @@ Rather than allowing them, extract the text locally first (`pdftotext
 report.pdf report.txt`) and have the agent read the text file, which
 gets a normal pass through redaction.
 
-## Claude Code: custom agent prompts and other system-prompt text
+## Encoded data
 
-On the Messages API the `system` field is never scanned, and it is not only Claude Code's
-own text. Anything you add to the system prompt travels in it as you
-wrote it:
+A config file piped through `base64`, an `xxd` dump, Terraform state, a
+gzipped blob: all of it goes straight through. Encoded text does not
+look like a domain, an email or a credential to a regex.
 
-- the body of a custom agent file (`.claude/agents/<name>.md`), which
-  becomes the system prompt of every request that agent makes;
-- an output style;
-- `--system-prompt` and `--append-system-prompt`.
+Decode it locally and look at it first. The placeholder note
+(`CLAUDE.md` or `AGENTS.md`) tells the model to decode to a file with a
+shell command and read the file back, so the decoded content gets a
+normal pass through redaction instead of arriving unprotected in the
+model's own output. See
+[the CLAUDE.md note](../claude-code.md#the-claudemd-note).
 
-Keep client names, hosts and addresses out of all of these. Put
-engagement details in `CLAUDE.md` or in the conversation, which are
-scanned.
+## The agent's non-proxied traffic
 
-## The Messages API system prompt
+Only model requests go through the proxy. Anything else an agent sends
+goes where it was going.
 
-On the Messages API the system prompt travels in its own top-level
-field, and redactproxy never changes it. That keeps Claude Code's own
-prompt exactly as Claude Code sent it.
+**Claude Code.** Feature flags, token refresh and several tools do not
+go through `ANTHROPIC_BASE_URL` at all. The wizard's settings close what
+configuration can close: the `Artifact` tool (a confirmed leak path that
+publishes unredacted to claude.ai), Remote Control, and the `WebFetch`
+preflight that sends target hostnames to Anthropic directly. If you
+didn't run the wizard, the proxy warns at startup and lists exactly what
+is missing. See [Configuring Claude Code](../claude-code.md).
 
-Other agents put more there. OpenCode on the Messages API puts the
-working directory and the whole `AGENTS.md`, along with any other
-instruction files you configured, so all of it reaches the provider
-unredacted whatever your rules say. A client name in `AGENTS.md` or in
-the folder path goes out as written.
+**OpenCode.** Session sharing to opencode.ai, any provider other than
+the proxied one, and a small model on another provider all go around the
+proxy. Web search runs on your machine and sends the real query to its
+search service. The wizard's `opencode.json` closes the first three and
+asks about web search, and the proxy checks the file at startup. See
+[Configuring OpenCode](../opencode.md).
 
-**Use Chat Completions for OpenCode.** There the system prompt is an
-ordinary message and is scanned. It is the wizard's default and
-recommended choice for z.ai. The wizard warns when you pick the Messages
-API for OpenCode, and the proxy warns at startup in a folder whose
-OpenCode uses it:
-
-```text
-WARNING: this folder's OpenCode uses the Anthropic Messages API (zai-coding-plan). Its
-system prompt, with the working directory and the whole AGENTS.md, goes to the
-provider unredacted. Run `redactproxy wizard` here and choose Chat Completions.
-```
-
-OpenCode with Claude has only the Messages API. In that setup keep client
-details out of `AGENTS.md` and out of the folder path.
-
-## Names and prose
-
-Only recognizable shapes get detected. Client names, trading names,
-product names, codenames, employee names in prose: none of them have a
-shape. Add them with `rules block`, which is what the wizard's first
-prompt is for.
-
-This is the gap with the widest blast radius after the folder name,
-because a company name appears in URL paths, ticket references, code
-comments, commit messages and file names, none of which any detector can
-recognize.
-
-## Bare apex domains on file-extension TLDs
-
-`.do`, `.ai`, `.rs`, `.sh`, `.py` and friends are not detected as bare
-apex domains, because `main.rs` and `logo.ai` are far more often
-filenames, and a detector that fires on those costs more than one that
-misses an edge case.
-
-Add the client's apex domain with `rules block --domain` when it sits on
-one of those. Subdomains and URLs on such a TLD are still detected
-normally; it is specifically the bare apex form that is excluded.
+**Other agents.** The proxy cannot see their settings. Go through the
+list in [Other agents](../other-agents.md).
 
 ## `thinking` blocks
 
-This one is about the Messages API. Thinking content is signed by the
-API. The text and its signature
-together are a cryptographic proof the API validates on replay, so any
-edit invalidates it and the next request fails.
+This one is about the Messages API. The API signs thinking content: the
+text and its signature together are a proof the API checks when the
+conversation is sent back, so any edit makes the next request fail.
 
 That means thinking blocks pass through unmodified in both directions.
 If a real value reaches the model some other way, the model can restate
-it in a thinking block, and that restatement is permanent for the life
-of the conversation. **Start a new conversation** if that happens.
+it in a thinking block, and that restatement stays for the life of the
+conversation. **Start a new conversation** if that happens.
 
 On Chat Completions there is no signature: reasoning text a client sends
 back is scanned like any other text.
@@ -213,64 +239,22 @@ redacted.
 ## The agent's transcripts and your scrollback
 
 Claude Code and OpenCode both store the real values you saw on screen,
-because detokenization happens before the response reaches them. Same
-for terminal scrollback. The proxy controls what reaches the provider, not what stays
-on your machine.
+because placeholders are swapped back before the response reaches them.
+The same goes for terminal scrollback. The proxy controls what reaches
+the provider, not what stays on your machine.
 
 Handle those under the same rules as the rest of the engagement data.
 
-## The agent's non-proxied traffic
+## Bare apex domains on file-extension TLDs
 
-Only model requests go through the proxy. Anything else an agent sends
-goes where it was going.
+`.do`, `.ai`, `.rs`, `.sh`, `.py` and friends are not detected as bare
+apex domains, because `main.rs` and `logo.ai` are far more often
+filenames, and a detector that fires on those costs more than one that
+misses an edge case.
 
-**Claude Code.** Feature flags, token refresh, and several tools do not
-go through `ANTHROPIC_BASE_URL` at all. The wizard's settings hardening
-closes what configuration can close: the `Artifact` tool (a confirmed
-leak path publishing unredacted to claude.ai), Remote Control, and the
-`WebFetch` preflight that sends target hostnames to Anthropic directly.
-If you didn't run the wizard, the proxy warns at startup and lists
-exactly what is missing. See
-[Configuring Claude Code](../claude-code.md).
-
-**OpenCode.** Session sharing to opencode.ai, any provider other than
-the proxied one, and a small model on another provider all go around the
-proxy. Web search runs on your machine and sends the real query to its
-search service. The wizard's `opencode.json` closes the first three and
-asks about web search, and the proxy checks the file at startup. See
-[Configuring OpenCode](../opencode.md).
-
-**Other agents.** The proxy cannot see their settings. Go through the
-list in [Other agents](../other-agents.md).
-
-## Over-redaction
-
-The opposite failure, and mostly harmless. The proxy inspects text with
-no notion of code structure, so something merely domain-shaped
-(`config.live`, where `.live` is a real suffix) can get tokenized.
-
-Two common code shapes are handled: names that look like filenames on a
-colliding TLD (`main.rs`, `server.py`, `table.style`), and method calls
-whose name is also a TLD (`datetime.now()`, `subprocess.run(...)`,
-`m.group(1)`), recognized by the `(` that follows. Plain attribute
-access (`config.live`, `user.email`) has no such signal and can still be
-tokenized.
-
-Operationally this costs nothing: the real value is substituted back
-before anything executes, on every response rather than just the first,
-so commands run correctly regardless. Fix it permanently with `rules
-allow`, and drop the mapping already minted with `tokens remove`.
-
-## Detection is best-effort, not a guarantee
-
-The detector set covers the shapes that show up in pentest work and is
-tested against a realistic corpus (nmap, whois, dig, gobuster,
-Metasploit output) plus a false-positive trap corpus. It is not a proof
-of coverage.
-
-Two things nobody has built yet, if you want the gaps closed: a local
-NER model for prose-shaped PII, and more Windows/AD artifacts (UNC
-paths, `domain\username`, LDAP DN components). See CONTRIBUTING.md.
+Add the client's apex domain with `rules block --domain` when it sits on
+one of those. Subdomains and URLs on such a TLD are still detected
+normally; only the bare apex form is excluded.
 
 ## Where rules do and don't reach back
 
@@ -283,14 +267,45 @@ change applies to every request from then on, earlier turns included:
   carried it. Start a fresh conversation if that matters.
 - **Disabling a category, or adding an allow entry, un-redacts.** The
   next request sends the matching values from earlier turns in the
-  clear, even though earlier requests carried them tokenized. Make
+  clear, even though earlier requests carried them as placeholders. Make
   these changes before a conversation starts, not in the middle of one.
-  Placeholders already minted keep detokenizing correctly either way.
+  Placeholders already minted keep being swapped back either way.
 
 Any of these changes also rewrites earlier turns, which the API sees as
 an edited history. That costs one prompt-cache miss, and on models that
-bind thinking blocks to the conversation (Claude Opus 5.5 and Fable 5.1,
-for example) the API may drop or reject the earlier thinking blocks. If
-requests start failing after a rule change, start a fresh conversation.
-Upgrading redactproxy in the middle of a conversation has the same
-effect whenever the new version detects more, or less, than the old one.
+bind thinking blocks to the conversation the API may drop or reject the
+earlier thinking blocks. If requests start failing after a rule change,
+start a fresh conversation. Upgrading redactproxy in the middle of a
+conversation has the same effect whenever the new version detects more,
+or less, than the old one.
+
+## Over-redaction
+
+The opposite failure, and mostly harmless. The proxy inspects text with
+no notion of code structure, so something merely domain-shaped
+(`config.live`, where `.live` is a real suffix) can get replaced.
+
+Two common code shapes are handled: names that look like filenames on a
+colliding TLD (`main.rs`, `server.py`, `table.style`), and method calls
+whose name is also a TLD (`datetime.now()`, `subprocess.run(...)`,
+`m.group(1)`), recognized by the `(` that follows. Plain attribute
+access (`config.live`, `user.email`) has no such signal and can still be
+replaced.
+
+Operationally this costs nothing: the real value is swapped back in
+every response before anything runs, so commands work regardless. Fix
+it for good with `rules allow`, and drop the mapping already minted with
+`tokens remove`.
+
+## Detection is best-effort, not a guarantee
+
+The detector set covers the shapes that show up in pentest work and is
+tested against a realistic corpus (nmap, whois, dig, gobuster,
+Metasploit output) plus a corpus of false-positive traps. It is not a
+proof of coverage.
+
+Two things nobody has built yet, if you want the gaps closed: a local
+named-entity model for names in prose, and more Windows and Active
+Directory artifacts (UNC paths, `domain\username`, LDAP DN components).
+See
+[CONTRIBUTING.md](https://github.com/CSPF-Founder/redactproxy/blob/main/CONTRIBUTING.md).

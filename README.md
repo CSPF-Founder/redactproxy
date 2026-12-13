@@ -23,9 +23,12 @@ name. Almost none of it has any reason to leave your machine. The model
 doesn't need the real hostname to reason about a finding. It needs one
 that stays the same every time it sees it.
 
-That is all redactproxy does. It rewrites the API traffic and nothing
-else: no added prompts, no tool restrictions, no change to how the
-agent behaves. It listens on loopback only, and refuses any other address
+That is all the proxy does. It rewrites the API traffic and nothing
+else: it adds no prompts and restricts no tools. The setup wizard is
+separate and asks before each change: it points the agent at the proxy,
+adds settings that stop it sending data around the proxy, and offers a
+short note about placeholders for `CLAUDE.md` or `AGENTS.md`. The proxy
+listens on loopback only, and refuses any other address
 unless you explicitly pass `--allow-non-loopback` (see [Listening beyond
 loopback](#listening-beyond-loopback)).
 
@@ -138,8 +141,8 @@ claude           # terminal 2, or `opencode`; the wizard already pointed it at t
 Or, for Claude Code, without the wizard:
 
 ```bash
-redactproxy --engagement eng-2026-014 &
-export ANTHROPIC_BASE_URL=http://127.0.0.1:8787
+redactproxy --engagement eng-2026-014    # terminal 1
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8787    # terminal 2
 claude
 ```
 

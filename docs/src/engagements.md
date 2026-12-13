@@ -56,7 +56,10 @@ redactproxy                                  # every time after
 redactproxy rules show                       # and for subcommands
 ```
 
-Passing a different name overwrites the marker. There is no default
+Passing a different name overwrites the marker, and the folder's
+commands use the new engagement's token store from then on. The proxy
+does not ask first (the wizard does), so check the name before you
+pass it in a folder that already has one. There is no default
 engagement name and no fallback: a command run in a folder with no
 marker and no `--engagement` fails rather than guessing, because a
 shared default is exactly how two clients end up in one token store.
@@ -74,7 +77,8 @@ re-sending the same content: each value is its own committed write.
 
 ## One process per engagement
 
-bbolt lets only one process hold `tokens.db` open at a time. Two
+`tokens.db` is a bbolt file, an embedded key-value database, and bbolt
+lets only one process hold `tokens.db` open at a time. Two
 consequences:
 
 - You cannot run two proxies for the same engagement. The second exits
