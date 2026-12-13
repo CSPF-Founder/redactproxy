@@ -1264,6 +1264,51 @@ var bearerRe = regexp.MustCompile(`(?i)\bBearer[ \t]+([A-Za-z0-9_\-.~+/]{20,}={0
 // API keys above.
 var bareCredentialKeywordRe = regexp.MustCompile(`(?i:(?:^|[^a-z0-9])(?:api[ _-]?key|access[ _-]?token|auth[ _-]?token|secret[ _-]?key|client[ _-]?secret|client[ _-]?id|consumer[ _-]?(?:key|secret)|auth[ _-]?key|access[ _-]?key|api[ _-]?secret)(?:$|[^a-z0-9]))(?:.|[\n\r]){0,200}?\b([A-Za-z0-9_-]{20,})\b`)
 
+// bareCredentialAdjacentRe is bareCredentialKeywordRe's keyword list
+// with the value straight after the label ("secret_key: X",
+// "SECRET_KEY = 'X'", "\"client_secret\": \"X\""), where "/", "+" and
+// "=" padding are allowed. bareCredentialKeywordRe leaves them out
+// because of its 200-character window (see there), but that left a
+// base64 secret half hidden: the old class claimed only the run after
+// its last "/", and everything before went out in clear. Right after
+// the label there is no room for a nearby URL, which was the reason to
+// leave them out, so the full value is claimed here and wins the
+// overlap as the longer match. bearerDetector.Detect only uses a match
+// that has a "/" or "+" (anything else bareCredentialKeywordRe already
+// claims whole) and that does not look like a path: no leading "/" or
+// "./", nothing like ".ext", ":" or "@" right after it, and either a "+"
+// or "=" or letters in both cases.
+var bareCredentialAdjacentRe = regexp.MustCompile(`(?i:(?:^|[^a-z0-9])(?:api[ _-]?key|access[ _-]?token|auth[ _-]?token|secret[ _-]?key|client[ _-]?secret|client[ _-]?id|consumer[ _-]?(?:key|secret)|auth[ _-]?key|access[ _-]?key|api[ _-]?secret)["']?[ \t]*[:=][ \t]*["']?)([A-Za-z0-9_+/-]{20,}={0,2})`)
+
+// isAdjacentSecret reports whether a bareCredentialAdjacentRe value at
+// text[start:end] is one to claim; see that regex's doc comment.
+func isAdjacentSecret(text string, start, end int) bool {
+	val := text[start:end]
+	if !strings.ContainsAny(val, "/+") || !strings.ContainsAny(val, "0123456789") {
+		return false
+	}
+	// A relative path ("config/keys/prod2024/svc") is one case of letters;
+	// base64 mixes both, or shows its "+" or "=".
+	if !strings.ContainsAny(val, "+=") &&
+		(!strings.ContainsAny(val, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") || !strings.ContainsAny(val, "abcdefghijklmnopqrstuvwxyz")) {
+		return false
+	}
+	if strings.HasPrefix(val, "/") || strings.HasPrefix(val, "./") || strings.HasPrefix(val, "-") {
+		return false
+	}
+	if end < len(text) {
+		switch text[end] {
+		case ':', '@':
+			return false
+		case '.':
+			if end+1 < len(text) && isAlnumByte(text[end+1]) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // awsSecretValueShapeRe is the exact value shape awsSecretKeyKeywordRe
 // requires (40 base64-alphabet characters, no underscore/hyphen/tilde).
 // bareCredentialKeywordRe's keyword list overlaps with AWS's own labeling
@@ -1352,6 +1397,11 @@ func (bearerDetector) Detect(text string) ([]Detection, error) {
 			continue // no digit at all -- an ordinary identifier/slug/name, not a generated secret
 		}
 		claim(start, end)
+	}
+	for _, m := range bareCredentialAdjacentRe.FindAllStringSubmatchIndex(text, -1) {
+		if isAdjacentSecret(text, m[2], m[3]) {
+			claim(m[2], m[3])
+		}
 	}
 	return out, nil
 }

@@ -1765,3 +1765,49 @@ func TestPhone_ParenthesizedAreaCodeReplacedWhole(t *testing.T) {
 		t.Errorf("expected both brackets replaced, got %q", out)
 	}
 }
+
+// TestBearerToken_LabelledSecretWithSlashRedactedWhole: a labelled value
+// holding "/" or "+" was claimed only after its last "/", sending the
+// rest in clear. Each engine is fresh, so no case is caught only because
+// an earlier one made its value known.
+func TestBearerToken_LabelledSecretWithSlashRedactedWhole(t *testing.T) {
+	for _, tc := range []struct{ in, secret string }{
+		{"secret_key: abcd1234EFGH5678/ijkl9012mnop3456qrst", "abcd1234EFGH5678"},
+		{"client_secret = Zx9/aB3+cD4eF5gH6iJ7kL8mN9oP0qR1sT2uV3w=", "Zx9/aB3"},
+		{`{"client_secret": "Zx9/aB3+cD4eF5gH6iJ7kL8mN9oP0qR1sT2uV3w="}`, "Zx9/aB3"},
+		{"MY_SERVICE_API_KEY='q8W/e7R+t6Y5u4I3o2P1a0S9d8F7g6H5'", "q8W/e7R"},
+	} {
+		e := newTypesEngine(t)
+		out, err := e.Tokenize(tc.in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, tc.secret) {
+			t.Errorf("part of the secret leaked: %q -> %q", tc.in, out)
+		}
+		if back := e.Detokenize(out); back != tc.in {
+			t.Errorf("round trip: %q -> %q -> %q", tc.in, out, back)
+		}
+	}
+}
+
+// TestBearerToken_LabelledPathNotClaimedAsSecret: the "/" allowed right
+// after a label must not turn a path or URL there into a secret.
+func TestBearerToken_LabelledPathNotClaimedAsSecret(t *testing.T) {
+	for _, in := range []string{
+		"api_key: config/keys/prod2024/service_account",
+		"api_key: config/keys/prod2024/Service_Account.json",
+		"api_key: ./keys/Prod2024/service_account_key",
+		"secret_key: docs/Settings2024/secret-key:section",
+		"api_key_file=keys/Prod2024/ServiceAccountKey",
+	} {
+		e := newTypesEngine(t)
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out != in {
+			t.Errorf("path redacted: %q -> %q", in, out)
+		}
+	}
+}
