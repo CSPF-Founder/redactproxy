@@ -83,3 +83,37 @@ func TestEngine_BlockNameAcrossSpacingAndInvisibleChars(t *testing.T) {
 		}
 	}
 }
+
+// TestEngine_IPv4InHostLabelIsRedacted: an address in a subdomain label
+// went out with the host, since the domain detection covering the whole
+// host won the overlap and kept its labels as written.
+func TestEngine_IPv4InHostLabelIsRedacted(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	for _, in := range []string{
+		"ssh ip-10-20-30-40.ec2.internal",
+		"curl https://10-20-30-40.acmecorp-fixture.com/x",
+		"open grafana.10.20.30.40.nip.io now",
+		"node IP-10-20-30-41.EC2.INTERNAL ready",
+		"plain 10.20.30.42 stays as before",
+	} {
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "20-30") || strings.Contains(out, "20.30") {
+			t.Errorf("LEAK: %q -> %q", in, out)
+			continue
+		}
+		if back := e.Detokenize(out); !strings.EqualFold(back, in) {
+			t.Errorf("round trip: %q -> %q -> %q", in, out, back)
+		}
+		t.Logf("%q -> %q", in, out)
+	}
+	// A version-like or out-of-range label is left alone.
+	for _, in := range []string{"v1-2-3-400.example-fixture.com", "build-2026-12-13.acmecorp-fixture.com"} {
+		out, _ := e.Tokenize(in)
+		if !strings.Contains(out, strings.Split(in, ".")[0]) {
+			t.Errorf("%q: label changed: %q", in, out)
+		}
+	}
+}

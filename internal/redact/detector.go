@@ -396,12 +396,12 @@ func (d domainDetector) Detect(text string) ([]Detection, error) {
 			if !d.forceAsDomain[registrable] && looksLikeMethodCall(text, matchStart, cand.ToOrig(len(cand.Clean)), parts.suffix) {
 				continue
 			}
-			out = append(out, Detection{
+			out = append(out, withHostIP(Detection{
 				Start: matchStart, End: end,
 				Lookups:           []lookup{{Real: registrable, Type: tokenstore.EntityDomain}},
 				Format:            func(tokens []string) string { return repl.format(tokens[0]) },
 				PreserveIfUnknown: isPathSegmentPosition(text, matchStart),
-			})
+			}, parts.subdomainPrefix))
 			continue
 		}
 
@@ -416,7 +416,7 @@ func (d domainDetector) Detect(text string) ([]Detection, error) {
 		matchStart, matchEnd := cand.ToOrig(0), cand.ToOrig(len(cand.Clean))
 		if registrable, forced := forcedDomainSuffix(lower, d.forceAsDomain); forced {
 			prefix := lower[:len(lower)-len(registrable)]
-			out = append(out, Detection{
+			out = append(out, withHostIP(Detection{
 				Start: matchStart, End: matchEnd,
 				Lookups: []lookup{{Real: registrable, Type: tokenstore.EntityDomain}},
 				Format: func(tokens []string) string {
@@ -429,10 +429,63 @@ func (d domainDetector) Detect(text string) ([]Detection, error) {
 					return prefix + tokens[0]
 				},
 				PreserveIfUnknown: isPathSegmentPosition(text, matchStart),
-			})
+			}, prefix))
 		}
 	}
 	return out, nil
+}
+
+// Host names often carry an IPv4 address in a subdomain label: EC2's
+// "ip-10-20-30-40.ec2.internal", "10-20-30-40.acme.com", the wildcard
+// DNS services' "grafana.10.20.30.40.nip.io". The domain detector keeps
+// subdomain labels as they are, and its detection covers the whole host,
+// so the IPv4 detector's match inside it lost the overlap and the address
+// went out. hostDashedIPRe and hostDottedIPRe find one in a subdomain
+// prefix (which always ends in "."); withHostIP replaces it there.
+var (
+	hostDashedIPRe = regexp.MustCompile(`(?:^|[.\-])(\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3})[.\-]`)
+	hostDottedIPRe = regexp.MustCompile(`(?:^|[.\-])(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\.`)
+)
+
+// withHostIP adds to a domain detection the IPv4 network of an address
+// written in its subdomain prefix, and formats that address the way the
+// IPv4 detector would ("198.18.0.40"), with dashes when the host wrote
+// it with dashes ("198-18-0-40"). The domain stays the first lookup, as
+// PreserveIfUnknown expects. A prefix with no address, or one in a range
+// the IPv4 detector also leaves alone, returns det unchanged.
+func withHostIP(det Detection, prefix string) Detection {
+	if prefix == "" || !strings.ContainsAny(prefix, "0123456789") {
+		return det
+	}
+	dashed := true
+	m := hostDashedIPRe.FindStringSubmatch(prefix)
+	if m == nil {
+		dashed = false
+		if m = hostDottedIPRe.FindStringSubmatch(prefix); m == nil {
+			return det
+		}
+	}
+	written := m[1]
+	addr, err := netip.ParseAddr(strings.ReplaceAll(written, "-", "."))
+	if err != nil || !addr.Is4() || tokenstore.IsIPv4PlaceholderAddr(addr) || isReservedIP(addr) {
+		return det
+	}
+	b := addr.As4()
+	networkKey := fmt.Sprintf("%d.%d.%d", b[0], b[1], b[2])
+	hostOctet := fmt.Sprintf("%d", b[3])
+	format := det.Format
+	det.Lookups = append(det.Lookups, lookup{Real: networkKey, Type: tokenstore.EntityIPNetwork})
+	det.Format = func(tokens []string) string {
+		out := format(tokens[:1])
+		placeholder := tokens[1] + "." + hostOctet
+		if dashed {
+			placeholder = strings.ReplaceAll(placeholder, ".", "-")
+		}
+		// The prefix is kept verbatim at the start of out; if it was
+		// dropped (see subdomainLeaksOrgName), there is nothing to do.
+		return strings.Replace(out, written, placeholder, 1)
+	}
+	return det
 }
 
 // forcedDomainSuffix reports whether lower IS, or ends with a "."

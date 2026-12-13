@@ -973,6 +973,7 @@ func (e *Engine) Detokenize(text string) string {
 	text = e.detokenizeDomainTokens(text, dbg)
 	text = e.detokenizeEmailLocalTokens(text, dbg)
 	text = e.detokenizeIPv4Tokens(text, dbg)
+	text = e.detokenizeDashedIPv4Tokens(text, dbg)
 	text = e.detokenizeIPv6Tokens(text, dbg)
 	text = e.detokenizeIntlPhoneTokens(text, dbg)
 	text = replaceFirstNonEmptyGroup(combinedTokenPatternRe, text, func(tok string) string {
@@ -1028,6 +1029,29 @@ func (e *Engine) detokenizeIPv4Tokens(text string, dbg *debuglog.Logger) string 
 		netToken := sub[1]
 		if realNet, ok := e.store.LookupReal(netToken); ok {
 			real := realNet + "." + sub[2]
+			dbg.Replacement("detokenize", "ip_network", real, m)
+			return real
+		}
+		return m
+	})
+}
+
+// ipNetworkDashedTokenRe is ipNetworkTokenRe with dashes for dots: an
+// IPv4 placeholder written into a host label ("ip-198-18-0-40.ec2…"; see
+// withHostIP).
+var ipNetworkDashedTokenRe = regexp.MustCompile(`\b((?:198-18-|198-19-)\d{1,3}|240-\d{1,3}-\d{1,3})-(\d{1,3})\b`)
+
+// detokenizeDashedIPv4Tokens restores a dashed IPv4 placeholder to the
+// real address, dashed the same way. Text with no "198-1" or "240-" in
+// it, nearly all of it, skips the regex.
+func (e *Engine) detokenizeDashedIPv4Tokens(text string, dbg *debuglog.Logger) string {
+	if !strings.Contains(text, "198-1") && !strings.Contains(text, "240-") {
+		return text
+	}
+	return ipNetworkDashedTokenRe.ReplaceAllStringFunc(text, func(m string) string {
+		sub := ipNetworkDashedTokenRe.FindStringSubmatch(m)
+		if realNet, ok := e.store.LookupReal(strings.ReplaceAll(sub[1], "-", ".")); ok {
+			real := strings.ReplaceAll(realNet, ".", "-") + "-" + sub[2]
 			dbg.Replacement("detokenize", "ip_network", real, m)
 			return real
 		}
