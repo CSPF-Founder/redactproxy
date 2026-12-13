@@ -265,7 +265,6 @@ func TestConsoleRules_FlagIsRefusedNotSavedAsText(t *testing.T) {
 		{"block", "--data-dir", "/tmp", "Qux"},
 		{"block", "--Regex", "Baz"},
 		{"allow", "--", "--note", "y"},
-		{"allow", "x", "--"},
 	} {
 		out := captureStdout(t, func() { handleRulesConsoleLine("eng", rulesPath, line) })
 		if !strings.Contains(out, "takes no flags") {
@@ -282,5 +281,28 @@ func TestConsoleRules_FlagIsRefusedNotSavedAsText(t *testing.T) {
 	captureStdout(t, func() { handleRulesConsoleLine("eng", rulesPath, []string{"block", "-home-you-clients-xyzcorp"}) })
 	if cfg := loadRulesTestConfig(t, rulesPath); len(cfg.Block) != 2 || cfg.Block[0].Value != "Xyz - Corp" || cfg.Block[1].Value != "-home-you-clients-xyzcorp" {
 		t.Fatalf("a value starting with - should be saved, got %+v", cfg.Block)
+	}
+}
+
+// TestConsoleRules_QuotesStrippedAndDashesKept: quotes typed from habit
+// were saved as part of the value, and " -- " inside a value was refused.
+func TestConsoleRules_QuotesStrippedAndDashesKept(t *testing.T) {
+	rulesPath := filepath.Join(t.TempDir(), "rules.json")
+	for _, line := range [][]string{
+		{"block", `"Acme`, `Corp"`},
+		{"block", "'Globex'"},
+		{"block", "Wayne", "--", "Enterprises"},
+		{"block", `"`},
+	} {
+		captureStdout(t, func() { handleRulesConsoleLine("eng", rulesPath, line) })
+	}
+	cfg := loadRulesTestConfig(t, rulesPath)
+	var got []string
+	for _, b := range cfg.Block {
+		got = append(got, b.Value)
+	}
+	want := []string{"Acme Corp", "Globex", "Wayne -- Enterprises", `"`}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("saved %q, want %q", got, want)
 	}
 }

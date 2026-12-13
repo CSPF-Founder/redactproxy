@@ -239,8 +239,13 @@ func isRuleFlag(s string) bool {
 // firstRuleFlag returns the first word of words that isRuleFlag refuses.
 // Every word is checked, not only the first: "Foo --regex" would
 // otherwise be saved as the literal "Foo --regex" and never match Foo.
+// A bare "--" is refused only first, where it can only be meant as the
+// end of flags; later it is ordinary text ("Wayne -- Enterprises").
 func firstRuleFlag(words []string) (string, bool) {
-	for _, w := range words {
+	for i, w := range words {
+		if i > 0 && strings.Trim(w, "-") == "" {
+			continue
+		}
 		if isRuleFlag(w) {
 			return w, true
 		}
@@ -256,5 +261,17 @@ func requireOneArg(fields []string, usage string, fn func(value string) error) e
 		fmt.Println("usage:", usage)
 		return nil
 	}
-	return fn(strings.Join(fields, " "))
+	return fn(unquote(strings.Join(fields, " ")))
+}
+
+// unquote removes one pair of matching quotes around v. The standalone
+// command needs them for a value with spaces, so they're typed here from
+// habit, and saved as part of the value they'd stop it ever matching:
+// the console's `rules block "Acme Corp"` blocked the text "Acme Corp"
+// with its quotes, and Acme Corp itself went out unredacted.
+func unquote(v string) string {
+	if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
+		return v[1 : len(v)-1]
+	}
+	return v
 }
