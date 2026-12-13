@@ -168,7 +168,7 @@ of them is finite:
   /24 gets one, all in `198.18.0.0/15`. A request that needs a 513th
   fails closed rather than reusing a placeholder, and the proxy's log
   names the fix: restart it with `--extended-ipv4-pool`, which adds
-  65,536 more in `240.0.0.0/4`. A single /16 is 256 networks and fits;
+  65,536 more in `240.0.0.0/8`. A single /16 is 256 networks and fits;
   output that spans several /16s, such as a sweep of a whole `10.0.0.0/8`,
   needs the flag.
   Slots are not reused, so `tokens remove` does not free one. Turning

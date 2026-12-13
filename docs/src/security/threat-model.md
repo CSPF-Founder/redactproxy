@@ -49,8 +49,9 @@ reaches a third party, not to withhold anything from the operator.
    traffic. A web page in your browser is not such a process: requests
    whose `Host` is a DNS name you did not list with `--allow-host`, or
    that carry a foreign `Origin`, are refused, which closes DNS
-   rebinding and cross-origin requests. `--allow-non-loopback` lifts the restriction, and with it
-   this assumption: the proxy has no authentication and detokenizes
+   rebinding and cross-origin requests. `--allow-non-loopback` lifts the
+   loopback-only restriction, and with it this assumption (the `Host`
+   and `Origin` checks still apply): the proxy has no authentication and detokenizes
    every response, so every host that can reach the port is then as
    trusted as a local process. The flag logs a warning for that reason,
    and running with it means you take on securing the network path.
