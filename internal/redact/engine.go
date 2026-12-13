@@ -1022,6 +1022,11 @@ func (e *Engine) SafeFlushPoint(buf []byte) int {
 	return e.store.SafeFlushPoint(buf)
 }
 
+// isASCIILetter reports whether c is an ASCII letter.
+func isASCIILetter(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
+}
+
 // detokenizeEmailLocalTokens restores "user-<hex>" to the real local
 // part alone. The stored value behind the token is the full lowercased
 // email address (see emailLocalTokenRe for why), so this extracts just
@@ -1236,10 +1241,11 @@ func (e *Engine) detokenizeDomainTokens(text string, dbg *debuglog.Logger) strin
 				echoed := "." + suffix
 				// Only a whole suffix: "tok….company" must not lose
 				// ".com" and come back as "acmecorp.company". Only a
-				// letter or digit continues it: "tok….com-subs.txt" is
-				// the suffix followed by a dash.
+				// letter continues it, since a suffix never goes on
+				// with a digit: "tok….com-subs.txt" and "tok….com1" are
+				// the suffix followed by something else.
 				if after := text[end:]; strings.HasPrefix(after, echoed) &&
-					(len(after) == len(echoed) || !isAlnumByte(after[len(echoed)])) {
+					(len(after) == len(echoed) || !isASCIILetter(after[len(echoed)])) {
 					end += len(echoed)
 				}
 			}

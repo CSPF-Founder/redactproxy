@@ -446,10 +446,10 @@ func TestEngine_DomainBackstop_CatchesForcedDomainInsideOtherHosts(t *testing.T)
 
 // TestEngine_DetokenizeSuffixBeforeDash: the label-boundary check on the
 // echoed suffix counted "-" as continuing it, so "tok….com-subs.txt" came
-// back as "acmecorp.com.com-subs.txt".
+// back as "acmecorp.com.com-subs.txt". A digit glued on is the same case.
 func TestEngine_DetokenizeSuffixBeforeDash(t *testing.T) {
 	e, _ := newCorpusEngine(t)
-	for _, in := range []string{"acmecorp-fixture.com-subs.txt", "https---www.acmecorp-fixture.com-443.jpeg", "acmecorp-fixture.com_x"} {
+	for _, in := range []string{"acmecorp-fixture.com-subs.txt", "https---www.acmecorp-fixture.com-443.jpeg", "acmecorp-fixture.com_x", "acmecorp-fixture.com1", "acmecorp-fixture.com10.42.17.23"} {
 		out, err := e.Tokenize("host portal.acmecorp-fixture.com")
 		if err != nil {
 			t.Fatal(err)
