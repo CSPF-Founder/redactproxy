@@ -247,3 +247,32 @@ func TestConsoleLoop_HandlesUnterminatedLastLine(t *testing.T) {
 		t.Fatalf("lines = %q, want %q", got, want)
 	}
 }
+
+// TestConsoleRules_FlagIsRefusedNotSavedAsText: the console's block and
+// allow take no flags, and "rules block --regex Foo" used to save the
+// literal text "--regex Foo". A value merely starting with "-", such as
+// Claude Code's project folder name, is still accepted.
+func TestConsoleRules_FlagIsRefusedNotSavedAsText(t *testing.T) {
+	rulesPath := filepath.Join(t.TempDir(), "rules.json")
+	for _, line := range [][]string{
+		{"block", "--regex", "Foo"},
+		{"block", "--domain", "xyz.internal"},
+		{"allow", "-note=x", "y"},
+		{"block", "--regex=Foo"},
+	} {
+		out := captureStdout(t, func() { handleRulesConsoleLine("eng", rulesPath, line) })
+		if !strings.Contains(out, "takes no flags") {
+			t.Errorf("%q: expected a refusal, got %q", line, out)
+		}
+	}
+	if _, err := os.Stat(rulesPath); err == nil {
+		cfg := loadRulesTestConfig(t, rulesPath)
+		if len(cfg.Block)+len(cfg.Allow) != 0 {
+			t.Fatalf("nothing should be saved, got block %+v allow %+v", cfg.Block, cfg.Allow)
+		}
+	}
+	captureStdout(t, func() { handleRulesConsoleLine("eng", rulesPath, []string{"block", "-home-you-clients-xyzcorp"}) })
+	if cfg := loadRulesTestConfig(t, rulesPath); len(cfg.Block) != 1 || cfg.Block[0].Value != "-home-you-clients-xyzcorp" {
+		t.Fatalf("a value starting with - should be saved, got %+v", cfg.Block)
+	}
+}

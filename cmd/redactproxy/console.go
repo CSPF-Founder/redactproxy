@@ -190,13 +190,13 @@ func handleRulesConsoleLine(engagement, rulesPath string, args []string) {
 		err = requireOneArg(rest, "rules disable <category>", func(v string) error {
 			return toggleCategoryCore(rulesPath, v, false)
 		})
-	case "block":
-		err = requireOneArg(rest, "rules block <value>", func(v string) error {
-			return addRuleValueCore(rulesPath, ruleAddRequest{Value: v})
-		})
-	case "allow":
-		err = requireOneArg(rest, "rules allow <value>", func(v string) error {
-			return addRuleValueCore(rulesPath, ruleAddRequest{Value: v, Allow: true})
+	case "block", "allow":
+		if len(rest) > 0 && isRuleFlag(rest[0]) {
+			fmt.Printf("the console's rules %s takes no flags (%s would be saved as text); use \"redactproxy rules %s %s ...\" in another terminal\n", verb, rest[0], verb, rest[0])
+			return
+		}
+		err = requireOneArg(rest, "rules "+verb+" <value>", func(v string) error {
+			return addRuleValueCore(rulesPath, ruleAddRequest{Value: v, Allow: verb == "allow"})
 		})
 	case "remove":
 		err = requireOneArg(rest, "rules remove <value>", func(v string) error {
@@ -213,6 +213,16 @@ func handleRulesConsoleLine(engagement, rulesPath string, args []string) {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 	}
+}
+
+// isRuleFlag reports whether s is one of the standalone rules command's
+// flags (--regex, --domain, --note, with one or two dashes, with or
+// without "=value"), which the console does not take. Other values that
+// start with "-" stay allowed: Claude Code's project folder names look
+// like "-home-you-clients-acme".
+func isRuleFlag(s string) bool {
+	name, _, _ := strings.Cut(strings.TrimLeft(s, "-"), "=")
+	return strings.HasPrefix(s, "-") && (name == "regex" || name == "domain" || name == "note")
 }
 
 // requireOneArg joins fields back into a single value (so a value with
