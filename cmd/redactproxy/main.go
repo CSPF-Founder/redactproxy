@@ -196,6 +196,7 @@ func setUsage(fs *flag.FlagSet) {
 }
 
 func runProxy(args []string) error {
+	ignoreBackgroundTerminalWrite()
 	fs := flag.NewFlagSet("redactproxy", flag.ExitOnError)
 	setUsage(fs)
 	var (
