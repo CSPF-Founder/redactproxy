@@ -203,6 +203,36 @@ var scannableContextSections = map[string]bool{
 
 var contextSectionHeaderRe = regexp.MustCompile(`(?m)^# (\S+)\n`)
 
+// knownContextSections are the section names Claude Code itself writes
+// into the environment-context reminder. Inside a scanned section
+// (CLAUDE.md, git status), a "# Name" line ends the section only when
+// Name is one of these: CLAUDE.md files have their own one-word headings
+// ("# Scope", "# Credentials"), and taking those for a new, protected
+// section left the rest of the file unscanned.
+var knownContextSections = map[string]bool{
+	"claudeMd":    true,
+	"gitStatus":   true,
+	"userEmail":   true,
+	"currentDate": true,
+}
+
+// contextSections returns the header matches of contextSectionHeaderRe
+// in body that start a new section, dropping a header inside a scanned
+// section unless it names a known section.
+func contextSections(body string) [][]int {
+	var out [][]int
+	inScanned := false
+	for _, h := range contextSectionHeaderRe.FindAllStringSubmatchIndex(body, -1) {
+		name := body[h[2]:h[3]]
+		if inScanned && !knownContextSections[name] {
+			continue
+		}
+		out = append(out, h)
+		inScanned = scannableContextSections[name]
+	}
+	return out
+}
+
 // protectSystemReminders wraps tf so it applies correctly across every
 // <system-reminder>...</system-reminder> span found in s: verbatim
 // protection for known-fixed boilerplate, selective per-section handling
@@ -284,7 +314,7 @@ func handleSystemReminder(reminder string, tf func(string) (string, error)) (str
 // scannableContextSections, leaving every other section -- including
 // the intro line and anything trailing the last section -- untouched.
 func scanEnvironmentContext(body string, tf func(string) (string, error)) (string, error) {
-	headers := contextSectionHeaderRe.FindAllStringSubmatchIndex(body, -1)
+	headers := contextSections(body)
 	if headers == nil {
 		return body, nil // no named sections found -- nothing to selectively scan
 	}

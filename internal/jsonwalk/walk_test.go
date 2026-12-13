@@ -107,6 +107,22 @@ func TestTokenize_EnvironmentContextClaudeMdScannedUserEmailNot(t *testing.T) {
 	}
 }
 
+// TestTokenize_EnvironmentContextClaudeMdHeadingsStayScanned: a one-word
+// heading inside CLAUDE.md ("# Scope") was taken for a new, protected
+// section, so the rest of the file went out unscanned on every turn.
+func TestTokenize_EnvironmentContextClaudeMdHeadingsStayScanned(t *testing.T) {
+	in := []byte(`{"messages":[{"role":"user","content":"<system-reminder>As you answer the user's questions, you can use the following context:\n# claudeMd\nIntro\n# Scope\nportal.real-target.example\n# Credentials\nAKIA\n# userEmail\noperator@internal-harness.example\n# currentDate\nToday\n</system-reminder>"}]}`)
+	out, err := Tokenize(in, markTransform)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := gjson.GetBytes(out, "messages.0.content").String()
+	want := "<system-reminder>As you answer the user's questions, you can use the following context:\n# claudeMd\nTOK:Intro\n# Scope\nportal.real-target.example\n# Credentials\nAKIA\n# userEmail\noperator@internal-harness.example\n# currentDate\nToday\n</system-reminder>"
+	if content != want {
+		t.Fatalf("CLAUDE.md headings must stay inside the scanned section:\n  got:  %q\n  want: %q", content, want)
+	}
+}
+
 // TestTokenize_KnownFixedReminderBoilerplateNeverScanned verifies
 // multiple reminder blocks matching a known-fixed shape (agent/skill
 // listings, plan-mode notices, etc.) in the same string all pass through
