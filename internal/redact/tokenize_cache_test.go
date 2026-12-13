@@ -77,11 +77,11 @@ func TestTokenizeCache_HitSkipsDetectionEntirely(t *testing.T) {
 func TestTokenizeCache_EvictsOldestPastCapacity(t *testing.T) {
 	c := newTokenizeCache()
 	const overshoot = 50
-	for i := range tokenizeCacheCapacity + overshoot {
+	for i := range tokenizeCacheMaxEntries + overshoot {
 		c.put(fmt.Sprintf("distinct text %d", i), "out", nil, 0, 0)
 	}
-	if got := c.len(); got != tokenizeCacheCapacity {
-		t.Fatalf("cache grew to %d entries; it must stay capped at %d", got, tokenizeCacheCapacity)
+	if got := c.len(); got != tokenizeCacheMaxEntries {
+		t.Fatalf("cache grew to %d entries; it must stay capped at %d", got, tokenizeCacheMaxEntries)
 	}
 
 	// The oldest entries are the ones that went, and the newest stayed:
@@ -91,7 +91,7 @@ func TestTokenizeCache_EvictsOldestPastCapacity(t *testing.T) {
 	if _, _, _, ok := c.get("distinct text 0", 0); ok {
 		t.Error("expected the oldest entry to have been evicted")
 	}
-	newest := fmt.Sprintf("distinct text %d", tokenizeCacheCapacity+overshoot-1)
+	newest := fmt.Sprintf("distinct text %d", tokenizeCacheMaxEntries+overshoot-1)
 	if _, _, _, ok := c.get(newest, 0); !ok {
 		t.Error("expected the most recently added entry to still be resident")
 	}
@@ -107,7 +107,7 @@ func TestTokenizeCache_RecentUseDefersEviction(t *testing.T) {
 	const keepMe = "the system prompt, resent every turn"
 	c.put(keepMe, "out", nil, 0, 0)
 
-	for i := range tokenizeCacheCapacity - 1 {
+	for i := range tokenizeCacheMaxEntries - 1 {
 		c.put(fmt.Sprintf("churn %d", i), "out", nil, 0, 0)
 		if _, _, _, ok := c.get(keepMe, 0); !ok {
 			t.Fatalf("the repeatedly-read entry was evicted after %d insertions", i+1)
@@ -451,5 +451,46 @@ func TestTokenize_NoCrossDetectorContaminationWhenMixed(t *testing.T) {
 	back := e.Detokenize(out1)
 	if back != text {
 		t.Errorf("round-trip mismatch on mixed corpus:\n  want: %q\n  got:  %q", text, back)
+	}
+}
+
+// TestTokenizeCache_EvictsBySize: the size cap holds whatever the entry
+// count, and the newest entry stays even when it alone is over it.
+func TestTokenizeCache_EvictsBySize(t *testing.T) {
+	c := newTokenizeCache()
+	big := strings.Repeat("x", 1<<20) // shared, so the test itself stays small
+	for i := range 300 {
+		c.put(fmt.Sprintf("big %d", i), big, nil, 0, 0)
+	}
+	if c.bytes > tokenizeCacheMaxBytes || c.len() >= 300 || c.len() < 200 {
+		t.Fatalf("size cap not applied: %d entries, %d bytes", c.len(), c.bytes)
+	}
+	huge := strings.Repeat("y", tokenizeCacheMaxBytes+1)
+	c.put("huge", huge, nil, 0, 0)
+	if _, _, _, ok := c.get("huge", 0); !ok || c.len() != 1 {
+		t.Fatalf("an entry over the cap on its own must still be kept, alone: %d entries", c.len())
+	}
+}
+
+// TestTokenize_LongHistoryStaysCached: every request resends the whole
+// history in order. With more strings than the old 4096-entry cap, LRU
+// eviction dropped each one just before it was needed: no hits at all.
+func TestTokenize_LongHistoryStaysCached(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	texts := make([]string, 6000)
+	for i := range texts {
+		texts[i] = fmt.Sprintf("tool output %d: host db%d.example-client.com answered", i, i)
+		if _, err := e.Tokenize(texts[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gen := e.gen.Load() + e.store.DeleteCount()
+	for _, s := range texts {
+		if _, _, _, ok := e.cache.get(s, gen); !ok {
+			t.Fatalf("history text evicted before the next request: %q", s)
+		}
+		if _, err := e.Tokenize(s); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

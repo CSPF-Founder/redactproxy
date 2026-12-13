@@ -6,15 +6,23 @@ import (
 	"sync"
 )
 
-// tokenizeCacheCapacity bounds memory in a long-running engagement:
-// without a cap, a session with many large, mostly-distinct tool
-// outputs over hours would grow this cache without limit. Sized well
-// above what a typical conversation's distinct message/tool-result count
-// looks like in practice, so the entries that actually matter (the
-// system prompt, CLAUDE.md note, and early conversation turns, each
-// resent unchanged on every subsequent call) stay resident for the life
-// of a normal session rather than getting evicted by churn.
-const tokenizeCacheCapacity = 4096
+// tokenizeCacheMaxBytes and tokenizeCacheMaxEntries bound memory in a
+// long-running engagement. Every request resends the whole history in
+// order, so once the history no longer fits, least-recently-used
+// eviction drops each entry just before it is needed again and every
+// request rescans everything: a cap of 4096 entries went from all hits
+// at 4,000 strings to none at 4,200. The cap is therefore set by size,
+// far above one session's history (a 1 MB request holds about 2,000
+// strings), with an entry count as well so tiny strings cannot grow the
+// index without bound.
+const (
+	tokenizeCacheMaxBytes   = 256 << 20
+	tokenizeCacheMaxEntries = 1 << 18
+)
+
+// tokenizeCacheEntryOverhead approximates an entry's memory beyond its
+// strings: the list element, the map slot, the key and the struct.
+const tokenizeCacheEntryOverhead = 160
 
 // tokenizeCacheKey is a content hash, not the raw text itself,
 // deliberately, so a cache entry never pins a large input string's
@@ -62,6 +70,7 @@ type tokenizeCache struct {
 	mu    sync.Mutex
 	ll    *list.List // front = most recently used
 	items map[tokenizeCacheKey]*list.Element
+	bytes int // sum of entrySize over the entries
 }
 
 type tokenizeCacheEntry struct {
@@ -79,8 +88,16 @@ type tokenizeCacheEntry struct {
 func newTokenizeCache() *tokenizeCache {
 	return &tokenizeCache{
 		ll:    list.New(),
-		items: make(map[tokenizeCacheKey]*list.Element, tokenizeCacheCapacity),
+		items: make(map[tokenizeCacheKey]*list.Element),
 	}
+}
+
+func (en *tokenizeCacheEntry) size() int {
+	n := tokenizeCacheEntryOverhead + len(en.value)
+	for _, k := range en.kept {
+		n += len(k) + 16
+	}
+	return n
 }
 
 // get returns a hit only if the cached entry's generation matches gen;
@@ -110,18 +127,22 @@ func (c *tokenizeCache) put(text, value string, kept []string, gen, labelVer uin
 	defer c.mu.Unlock()
 	if el, ok := c.items[key]; ok {
 		entry := el.Value.(*tokenizeCacheEntry)
+		c.bytes -= entry.size()
 		entry.value, entry.kept, entry.gen, entry.labelVer = value, kept, gen, labelVer
+		c.bytes += entry.size()
 		c.ll.MoveToFront(el)
-		return
+	} else {
+		entry := &tokenizeCacheEntry{key: key, value: value, kept: kept, gen: gen, labelVer: labelVer}
+		c.items[key] = c.ll.PushFront(entry)
+		c.bytes += entry.size()
 	}
-	el := c.ll.PushFront(&tokenizeCacheEntry{key: key, value: value, kept: kept, gen: gen, labelVer: labelVer})
-	c.items[key] = el
-	if c.ll.Len() > tokenizeCacheCapacity {
+	// Never evict the entry just stored, however large it is.
+	for c.ll.Len() > 1 && (c.ll.Len() > tokenizeCacheMaxEntries || c.bytes > tokenizeCacheMaxBytes) {
 		oldest := c.ll.Back()
-		if oldest != nil {
-			c.ll.Remove(oldest)
-			delete(c.items, oldest.Value.(*tokenizeCacheEntry).key)
-		}
+		entry := oldest.Value.(*tokenizeCacheEntry)
+		c.ll.Remove(oldest)
+		delete(c.items, entry.key)
+		c.bytes -= entry.size()
 	}
 }
 
@@ -133,7 +154,8 @@ func (c *tokenizeCache) clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.ll.Init()
-	c.items = make(map[tokenizeCacheKey]*list.Element, tokenizeCacheCapacity)
+	c.items = make(map[tokenizeCacheKey]*list.Element)
+	c.bytes = 0
 }
 
 func (c *tokenizeCache) len() int {
