@@ -76,6 +76,14 @@ If the agent really does run on another machine, add
 `--allow-non-loopback` and read the warning it prints first; see
 [Running the agent on another machine](../engagements.md#running-the-agent-on-another-machine).
 
+## The agent can't connect
+
+The proxy isn't running, or runs on another address. Claude Code
+reports a connection error and retries; OpenCode shows a request
+error. Neither falls back to the provider directly while its settings
+point at the proxy, so nothing leaks: start `redactproxy` in the
+folder and try again.
+
 ## Claude Code isn't going through the proxy
 
 The proxy prints no traffic and Claude Code behaves normally. Check, in
@@ -87,9 +95,10 @@ order:
    ```
    It must match the address the proxy actually bound, including a
    non-default `--listen`.
-2. Is `ANTHROPIC_BASE_URL` set in the shell to something else? A shell
-   export overrides nothing here, but a stale one from another
-   engagement points you at the wrong proxy. `echo $ANTHROPIC_BASE_URL`.
+2. Is `ANTHROPIC_BASE_URL` set in the shell to something else? In a
+   folder with the settings file, the file's value is the one used. In
+   a folder without it, a stale export from another engagement sends
+   Claude Code to that engagement's proxy. `echo $ANTHROPIC_BASE_URL`.
 3. Did you start `claude` from the same folder? The settings file is
    per-folder.
 
@@ -369,8 +378,9 @@ redactproxy --debug-level new
 > [Debug logging](../security/debug-logging.md) before turning it on,
 > and delete the file afterwards.
 
-Try `redactproxy tokens show` first. It answers "what has the model
-seen?" without writing anything new to disk.
+Try `redactproxy tokens show` first. It lists every value that was
+replaced, without writing anything new to disk. A value missing from
+it was not recognized, and went out as it is.
 
 ## Reporting a bug
 

@@ -190,4 +190,5 @@ The URL must be absolute and must use `http` or `https`. A typo like
 provider's key is the agent's concern: it is sent as a header the agent
 already attaches, forwarded through untouched. It lives in
 `.claude/settings.local.json` for Claude Code, and in `opencode.json` or
-OpenCode's own key store for OpenCode.
+OpenCode's own key store for OpenCode. Both files sit in the engagement
+folder, so keep them out of version control.

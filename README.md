@@ -128,8 +128,9 @@ finishes by offering two things for this folder:
   doesn't protect](#what-this-doesnt-protect)).
 
 It also warns if the folder you run it in is named after the client.
-Claude Code embeds that path in every request in a part the proxy never
-scans, so no rule can redact it.
+Claude Code puts a name built from that path into a part of every
+request the proxy never scans, so no rule can redact that copy (the
+other copies of the path are scanned).
 
 Then, in the same folder:
 

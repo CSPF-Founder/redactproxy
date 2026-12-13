@@ -144,7 +144,16 @@ appended the redaction-placeholder note to ./CLAUDE.md
 
 Configure Claude Code in this folder to use the proxy automatically (writes ./.claude/settings.local.json)? [Y/n] y
 wrote ./.claude/settings.local.json
+
+Optional: a per-prompt reminder. In a long session Claude can drift from the
+CLAUDE.md note (retyping a placeholder wrongly, commenting on fake IP ranges).
+This adds a one-line reminder of the rules to every prompt you send. It costs
+about 60 words of input per prompt, and you can remove it from the settings later.
+Add the per-prompt reminder? [y/N]
 ```
+
+The reminder is optional; Enter skips it. See
+[the prompt reminder hook](./claude-code.md#the-prompt-reminder-hook).
 
 For OpenCode:
 
@@ -180,7 +189,7 @@ redactproxy
 ```
 
 ```text
-level=INFO msg="rules loaded" disabled_count=0 block_entries=1 domain_entries=1 allow_entries=0 block_attachments=true block_images=true block_video=true block_audio=true
+level=INFO msg="rules loaded" disabled_count=0 block_entries=2 domain_entries=1 allow_entries=0 block_attachments=true block_images=true block_video=true block_audio=true
 level=INFO msg="redactproxy listening" addr=127.0.0.1:8787 engagement=eng-2026-014 ...
 
 redactproxy is running. This folder's Claude Code is already configured to use it
