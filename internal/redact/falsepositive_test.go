@@ -82,3 +82,17 @@ func TestDomain_CodeObjectAccessLeftAlone(t *testing.T) {
 		"this.acmecorp-fixture.email x":     "acmecorp-fixture",
 	})
 }
+
+// 0.0.0.0/8 is "this network": the bind-all address, never a host.
+func TestIPv4_ThisNetworkLeftAlone(t *testing.T) {
+	checkLeftAlone(t, []string{"listen on 0.0.0.0:8080", "tcp 0 0 0.0.0.0:22 0.0.0.0:* LISTEN"})
+}
+
+// An SNMP OID has 6+ numbers and only its first four fit an address;
+// tcpdump's "address.port" has 5 and must stay redacted.
+func TestIPv4_SNMPOIDLeftAloneTcpdumpPortRedacted(t *testing.T) {
+	checkLeftAlone(t, []string{"OID 1.3.6.1.4.1.311.21.8", "snmpwalk .1.3.6.1.2.1.1.1.0 = STRING: x"})
+	checkRedacted(t, map[string]string{
+		"10.20.30.5.443 > 10.20.31.6.51234: Flags [S]": "10.20.3",
+	})
+}

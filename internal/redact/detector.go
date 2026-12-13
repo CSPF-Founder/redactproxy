@@ -887,7 +887,10 @@ func (ipv4Detector) Detect(text string) ([]Detection, error) {
 			continue // already a token, or in a range tokens are minted from
 		}
 		if isReservedIP(addr) {
-			continue // loopback or an RFC 5737 documentation range
+			continue // loopback, 0.0.0.0/8, or an RFC 5737 documentation range
+		}
+		if dottedRunParts(text, loc[0], loc[1]) >= 6 {
+			continue // part of an SNMP OID ("1.3.6.1.4.1.311"), not an address
 		}
 
 		// Tokenize the /24 network (first three octets), preserve the
@@ -907,6 +910,28 @@ func (ipv4Detector) Detect(text string) ([]Detection, error) {
 		})
 	}
 	return out, nil
+}
+
+// dottedRunParts counts the numbers in the run of digits and dots around
+// text[start:end]. An address is 4, or 5 when tcpdump appends the port
+// ("10.0.0.5.443 > 10.0.0.6.80"); an SNMP OID is 6 or more
+// ("1.3.6.1.4.1.311", ".1.3.6.1.2.1.1.1.0"), and only its first four
+// happen to fit an address.
+func dottedRunParts(text string, start, end int) int {
+	isRun := func(c byte) bool { return c == '.' || c >= '0' && c <= '9' }
+	for start > 0 && isRun(text[start-1]) {
+		start--
+	}
+	for end < len(text) && isRun(text[end]) {
+		end++
+	}
+	n := 0
+	for part := range strings.SplitSeq(text[start:end], ".") {
+		if part != "" {
+			n++
+		}
+	}
+	return n
 }
 
 // --- IPv6 ------------------------------------------------------------------
