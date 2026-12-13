@@ -270,11 +270,13 @@ func runProxy(args []string) error {
 	// comment) before falling back further to the real Anthropic API.
 	// An explicit --upstream always wins outright, matching --disable's
 	// same "CLI flag is a this-run-only override" convention.
+	upstreamFromFile := false
 	if *upstream == "" {
 		if persisted, ok, err := readPersistedUpstream(upstreamPath); err != nil {
 			return err
 		} else if ok {
 			*upstream = persisted
+			upstreamFromFile = true
 		} else {
 			*upstream = "https://api.anthropic.com"
 		}
@@ -348,6 +350,9 @@ func runProxy(args []string) error {
 	// fail once Claude Code actually sends something through it.
 	if upstreamURL.Scheme != "http" && upstreamURL.Scheme != "https" {
 		return fmt.Errorf("--upstream must use http or https, got scheme %q in %q", upstreamURL.Scheme, *upstream)
+	}
+	if err := checkUpstreamPlaceholder(upstreamURL, upstreamFromFile, upstreamPath); err != nil {
+		return err
 	}
 
 	exposed, err := checkListenAddr(*listen, *allowNonLoop)
@@ -1039,6 +1044,20 @@ func debugLogPathFor(dataDir, engagement string) (string, error) {
 // a header Claude Code already attaches, forwarded through untouched by
 // buildUpstreamRequest) and lives in .claude/settings.local.json's env
 // block instead, written by offerProjectSettings.
+// checkUpstreamPlaceholder refuses the wizard's manual-provider
+// skeleton URL (manualUpstreamPlaceholder) left unedited, so the proxy
+// stops at startup with what to edit instead of starting and failing on
+// the agent's first request.
+func checkUpstreamPlaceholder(u *url.URL, fromFile bool, upstreamPath string) error {
+	if !strings.Contains(strings.ToUpper(u.Host), manualValuePlaceholder) {
+		return nil
+	}
+	if fromFile {
+		return fmt.Errorf("the upstream in %s is still the wizard's placeholder (%s): put your provider's base URL there, or run 'redactproxy wizard' again", upstreamPath, u.Redacted())
+	}
+	return fmt.Errorf("--upstream %s is the wizard's placeholder, not a provider URL", u.Redacted())
+}
+
 func upstreamPathFor(dataDir, engagement string) (string, error) {
 	dir, err := engagementDir(dataDir, engagement)
 	if err != nil {

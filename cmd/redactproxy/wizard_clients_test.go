@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -651,5 +652,26 @@ func TestCWDLeakLogger(t *testing.T) {
 	unknown := run(func(string) {})
 	if !strings.Contains(unknown, "level=WARN") || !strings.Contains(unknown, "other agents on the Anthropic Messages API") {
 		t.Errorf("no agent configured: %s", unknown)
+	}
+}
+
+// TestCheckUpstreamPlaceholder: the wizard's unedited manual skeleton is
+// refused at startup, naming the file to edit; a real URL passes.
+func TestCheckUpstreamPlaceholder(t *testing.T) {
+	skeleton, err := url.Parse(manualUpstreamPlaceholder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = checkUpstreamPlaceholder(skeleton, true, "/data/eng/upstream.txt")
+	if err == nil || !strings.Contains(err.Error(), "/data/eng/upstream.txt") || !strings.Contains(err.Error(), "wizard") {
+		t.Fatalf("skeleton from upstream.txt: got %v", err)
+	}
+	lower, _ := url.Parse("https://replace-me.example.com/v1")
+	if err := checkUpstreamPlaceholder(lower, false, "/x"); err == nil || !strings.Contains(err.Error(), "--upstream") {
+		t.Fatalf("skeleton via --upstream: got %v", err)
+	}
+	real, _ := url.Parse("https://api.z.ai/api/anthropic")
+	if err := checkUpstreamPlaceholder(real, true, "/x"); err != nil {
+		t.Fatalf("real upstream refused: %v", err)
 	}
 }
