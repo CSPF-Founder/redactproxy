@@ -276,3 +276,25 @@ func TestKnownValue_RepeatInSameTextFirstTime(t *testing.T) {
 		t.Fatalf("second call differs: %q vs %q", again, out)
 	}
 }
+
+// TestKnownValue_LongerNewPasswordInSameText: with "Winter2026!" already
+// known, a text that labels "Winter2026!xY" and repeats it must not match
+// the repeat as the shorter value and send "xY" in clear.
+func TestKnownValue_LongerNewPasswordInSameText(t *testing.T) {
+	e, store := newCorpusEngine(t)
+	if _, err := e.Tokenize("password: Winter2026!"); err != nil {
+		t.Fatal(err)
+	}
+	in := "password: Winter2026!xY\nlater: Winter2026!xY was reused\n"
+	out, err := e.Tokenize(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, ok := store.LookupToken("Winter2026!xY")
+	if !ok || strings.Count(out, tok) != 2 || strings.Contains(out, "xY") {
+		t.Fatalf("repeat not replaced as the new value: %q", out)
+	}
+	if got := e.Detokenize(out); got != in {
+		t.Fatalf("round trip: %q", got)
+	}
+}

@@ -237,28 +237,22 @@ func (e *Engine) Tokenize(text string) (string, error) {
 		return "", err
 	}
 
-	dets, err := e.collectDetections(text)
+	result, kept, err := e.mainPass(text)
 	if err != nil {
 		return "", err
 	}
-	dets = append(dets, e.knownValueDetections(text)...)
-	dets = e.filterAllowed(dets, text)
-	dets = e.filterAlreadyTokenized(dets, text)
-	dets = resolveOverlaps(dets)
-
-	result, kept, err := e.applyDetections(text, dets)
-	if err != nil {
-		return "", err
-	}
-	kept = append(kept, keptPre...)
-
-	// A password learnt from its label in this very text can stand again
-	// further on without a label; see knownValuePass.
+	// The pass looks for known label-only values (passwords and the like)
+	// before it mints anything, so one learnt from its label in this very
+	// text was missed where the text repeats it without the label, or
+	// matched there as an older, shorter known value. When the call added
+	// such a value, run the pass again: everything it minted is in the
+	// store now, so this gives exactly what a later call would.
 	if e.store.LabelOnlyVersion() != labelVer {
-		if result, err = e.knownValuePass(result); err != nil {
+		if result, kept, err = e.mainPass(text); err != nil {
 			return "", err
 		}
 	}
+	kept = append(kept, keptPre...)
 
 	// Unconditional final pass: re-scan the block patterns against the
 	// already-substituted output; see blockListSafetyPass's doc comment
@@ -492,25 +486,17 @@ func (e *Engine) blockListSafetyPass(text string) (string, error) {
 	return result, err
 }
 
-// knownValuePass replaces label-only values (passwords and the like) in
-// text that already went through the main pass. The main pass looks for
-// them before it mints anything, so a value learnt from its label in a
-// text ("password: X") was missed where the same text repeats it without
-// one; later texts were fine. Tokenize runs this only when the call
-// itself added such a value. Matches inside placeholders are dropped, as
-// in the main pass.
-func (e *Engine) knownValuePass(text string) (string, error) {
-	dets := e.knownValueDetections(text)
-	if len(dets) == 0 {
-		return text, nil
+// mainPass runs every detector and the known-value search over text and
+// substitutes the result; see applyDetections for kept.
+func (e *Engine) mainPass(text string) (string, []string, error) {
+	dets, err := e.collectDetections(text)
+	if err != nil {
+		return "", nil, err
 	}
+	dets = append(dets, e.knownValueDetections(text)...)
 	dets = e.filterAllowed(dets, text)
 	dets = e.filterAlreadyTokenized(dets, text)
-	if len(dets) == 0 {
-		return text, nil
-	}
-	result, _, err := e.applyDetections(text, resolveOverlaps(dets))
-	return result, err
+	return e.applyDetections(text, resolveOverlaps(dets))
 }
 
 // domainBackstopPass replaces the operator's --domain values where they
