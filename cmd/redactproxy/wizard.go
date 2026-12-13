@@ -1327,30 +1327,30 @@ func promptForEngagement(r *bufio.Reader, dataDir string) (string, error) {
 }
 
 // promptYesNo asks a yes/no question, defaulting to defaultYes on a bare
-// Enter or EOF. Anything else that isn't a recognized y/yes/n/no is
-// treated as no (the same safe-by-default direction as before, never
-// silently opt in to the write this question is gating) but says so
-// explicitly, rather than moving straight to the next question with no
-// indication the input wasn't understood.
+// Enter or EOF. Anything that isn't a recognized y/yes/n/no asks again:
+// treating it as either answer could be the unsafe one, since for some
+// questions (such as "Block video?") no is the answer that lowers
+// protection.
 func promptYesNo(r *bufio.Reader, question string, defaultYes bool) bool {
 	hint := "[Y/n]"
 	if !defaultYes {
 		hint = "[y/N]"
 	}
-	fmt.Printf("%s %s ", question, hint)
-	line, err := r.ReadString('\n')
-	trimmed := strings.TrimSpace(line)
-	lower := strings.ToLower(trimmed)
-	if lower == "" || errors.Is(err, io.EOF) {
-		return defaultYes
+	for {
+		fmt.Printf("%s %s ", question, hint)
+		line, err := r.ReadString('\n')
+		trimmed := strings.TrimSpace(line)
+		lower := strings.ToLower(trimmed)
+		switch {
+		case lower == "y" || lower == "yes":
+			return true
+		case lower == "n" || lower == "no":
+			return false
+		case lower == "" || err != nil:
+			return defaultYes
+		}
+		fmt.Printf("  %q not recognized; answer y or n\n", trimmed)
 	}
-	if lower == "y" || lower == "yes" {
-		return true
-	}
-	if lower != "n" && lower != "no" {
-		fmt.Printf("  %q not recognized as yes or no; treating as no\n", trimmed)
-	}
-	return false
 }
 
 // promptLines reads lines from r until a blank line or EOF, appending

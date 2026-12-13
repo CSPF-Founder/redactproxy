@@ -675,3 +675,30 @@ func TestCheckUpstreamPlaceholder(t *testing.T) {
 		t.Fatalf("real upstream refused: %v", err)
 	}
 }
+
+// TestPromptYesNo_UnrecognizedAsksAgain: an answer that is neither yes
+// nor no is asked again rather than taken as no, which for "Block
+// video?" would have saved "allow".
+func TestPromptYesNo_UnrecognizedAsksAgain(t *testing.T) {
+	cases := []struct {
+		in         string
+		defaultYes bool
+		want       bool
+	}{
+		{"1\ny\n", false, true},
+		{"1\nn\n", true, false},
+		{"maybe\n\n", true, true},
+		{"1\n", false, false}, // EOF after an unrecognized answer: the default
+		{"1", true, true},     // unrecognized with no newline, then EOF
+		{"YES\n", false, true},
+	}
+	for _, c := range cases {
+		var got bool
+		out := captureStdout(t, func() {
+			got = promptYesNo(bufio.NewReader(strings.NewReader(c.in)), "Block video?", c.defaultYes)
+		})
+		if got != c.want {
+			t.Errorf("input %q default %v: got %v, want %v (output %q)", c.in, c.defaultYes, got, c.want, out)
+		}
+	}
+}

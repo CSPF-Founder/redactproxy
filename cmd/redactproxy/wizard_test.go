@@ -399,14 +399,17 @@ func TestPromptYesNo_BareEnterUsesDefaultSilently(t *testing.T) {
 	}
 }
 
-func TestPromptYesNo_UnrecognizedInputWarnsAndTreatsAsNo(t *testing.T) {
-	r := bufio.NewReader(strings.NewReader("abc\n"))
+func TestPromptYesNo_UnrecognizedInputWarnsAndAsksAgain(t *testing.T) {
+	r := bufio.NewReader(strings.NewReader("abc\nn\n"))
 	var got bool
 	out := captureStdout(t, func() {
 		got = promptYesNo(r, "question?", true)
 	})
 	if got {
-		t.Fatal("expected unrecognized input to be treated as no, even with defaultYes=true")
+		t.Fatal("expected the second answer (n) to be used after the unrecognized one")
+	}
+	if strings.Count(out, "question?") != 2 {
+		t.Errorf("expected the question to be asked twice, got: %s", out)
 	}
 	if !strings.Contains(out, `"abc"`) || !strings.Contains(out, "not recognized") {
 		t.Errorf("expected a visible warning naming the unrecognized input, got: %s", out)
