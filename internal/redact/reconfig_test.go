@@ -168,3 +168,50 @@ func TestEngine_AllowList_DomainEntryCoversSubdomains(t *testing.T) {
 		}
 	}
 }
+
+// TestEngine_AllowList_RegexEntryDoesNotMatchWholeHost: only a literal
+// allow entry is compared with a detection's whole host. A regex entry
+// written for something else ("^dev", "box2") must not exempt a client
+// host that happens to contain it; that would send the client's domain
+// out next to its own token.
+func TestEngine_AllowList_RegexEntryDoesNotMatchWholeHost(t *testing.T) {
+	for _, pat := range []string{`^dev`, `box2`, `(?i)^dev\..*$`} {
+		e, _ := newCorpusEngine(t)
+		e.SetAllowPatterns([]*regexp.Regexp{regexp.MustCompile(pat)})
+		for _, in := range []string{
+			"see dev.clientsecret-fixture.com now",
+			"mail jane@dev.clientsecret-fixture.com now",
+			"ssh box2.clientsecret-fixture.com now",
+		} {
+			out, err := e.Tokenize(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(out, "clientsecret-fixture") {
+				t.Errorf("regex allow %q exempted a client host: %q -> %q", pat, in, out)
+			}
+		}
+	}
+}
+
+func TestLiteralAllowValue(t *testing.T) {
+	cases := []struct {
+		src  string
+		want string
+		ok   bool
+	}{
+		{`(?i)^box2\.mylab\.internal$`, "box2.mylab.internal", true},
+		{`(?i)^` + regexp.QuoteMeta(`a+b(c)*.x`) + `$`, "a+b(c)*.x", true},
+		{`(?i)^dev.*$`, "", false},
+		{`^dev`, "", false},
+		{`(?i)^(.*\.)?github\.com$`, "", false},
+		{`(?i)^$`, "", false},
+		{`(?i)^box2\.x$extra`, "", false},
+	}
+	for _, c := range cases {
+		got, ok := literalAllowValue(c.src)
+		if got != c.want || ok != c.ok {
+			t.Errorf("literalAllowValue(%q) = %q, %v; want %q, %v", c.src, got, ok, c.want, c.ok)
+		}
+	}
+}

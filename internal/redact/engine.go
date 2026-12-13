@@ -31,7 +31,7 @@ type Engine struct {
 	store         *tokenstore.Store
 	known         knownValues
 	detectors     atomic.Pointer[[]Detector]
-	allowPatterns atomic.Pointer[[]*regexp.Regexp]
+	allowPatterns atomic.Pointer[allowSet]
 	debug         atomic.Pointer[debuglog.Logger]
 	cache         *tokenizeCache
 	// gen tags which SetDetectors/SetAllowPatterns generation the active
@@ -59,9 +59,58 @@ type Engine struct {
 func New(store *tokenstore.Store, detectors ...Detector) *Engine {
 	e := &Engine{store: store, cache: newTokenizeCache()}
 	e.detectors.Store(&detectors)
-	defaults := BuiltinAllowPatterns(nil)
-	e.allowPatterns.Store(&defaults)
+	e.allowPatterns.Store(newAllowSet(BuiltinAllowPatterns(nil)))
 	return e
+}
+
+// allowSet is the allow-list as one value, so a reload swaps the
+// patterns and the literal hosts derived from them together.
+type allowSet struct {
+	patterns []*regexp.Regexp
+	// hosts holds, lowercased, the value of every allow pattern that is
+	// a plain literal, "(?i)^value$" as rules.json literal entries
+	// compile. Only these are compared with a detection's whole host;
+	// a regex entry is matched against lookup values alone, so "^dev"
+	// cannot exempt dev.<client domain>.
+	hosts map[string]bool
+}
+
+func newAllowSet(patterns []*regexp.Regexp) *allowSet {
+	set := &allowSet{patterns: append([]*regexp.Regexp(nil), patterns...)}
+	for _, re := range patterns {
+		if v, ok := literalAllowValue(re.String()); ok {
+			if set.hosts == nil {
+				set.hosts = map[string]bool{}
+			}
+			set.hosts[strings.ToLower(v)] = true
+		}
+	}
+	return set
+}
+
+// literalAllowValue returns the literal value of a pattern written as
+// "(?i)^" + regexp.QuoteMeta(value) + "$", and false for anything else.
+func literalAllowValue(src string) (string, bool) {
+	inner, ok := strings.CutPrefix(src, "(?i)^")
+	if !ok {
+		return "", false
+	}
+	inner, ok = strings.CutSuffix(inner, "$")
+	if !ok || inner == "" {
+		return "", false
+	}
+	var b strings.Builder
+	for i := 0; i < len(inner); i++ {
+		if inner[i] == '\\' && i+1 < len(inner) {
+			i++
+		}
+		b.WriteByte(inner[i])
+	}
+	v := b.String()
+	if regexp.QuoteMeta(v) != inner {
+		return "", false
+	}
+	return v, true
 }
 
 // SetDebugLogger sets (or replaces) the optional debug sink; see
@@ -108,8 +157,7 @@ func (e *Engine) SetDetectors(detectors []Detector) {
 // Also bumps the cache generation and clears the tokenize cache, for the
 // identical reason SetDetectors does; see its doc comment.
 func (e *Engine) SetAllowPatterns(patterns []*regexp.Regexp) {
-	cp := append([]*regexp.Regexp(nil), patterns...)
-	e.allowPatterns.Store(&cp)
+	e.allowPatterns.Store(newAllowSet(patterns))
 	e.gen.Add(1)
 	e.cache.clear()
 }
@@ -524,8 +572,10 @@ func (e *Engine) collectDetections(text string) ([]Detection, error) {
 // for a single host, "box.mylab.internal", matched nothing at all. For
 // a detection that carries a domain, the host it matched (the part after
 // any "@") is therefore checked too, so a host entry covers that host.
+// Only literal entries are compared with the host (see allowSet.hosts).
 func (e *Engine) filterAllowed(dets []Detection, text string) []Detection {
-	patterns := *e.allowPatterns.Load()
+	set := e.allowPatterns.Load()
+	patterns := set.patterns
 	if len(patterns) == 0 {
 		return dets
 	}
@@ -555,7 +605,7 @@ func (e *Engine) filterAllowed(dets []Detection, text string) []Detection {
 			if at := strings.LastIndexByte(host, '@'); at >= 0 {
 				host = host[at+1:]
 			}
-			allowed = matches(strings.ToLower(host))
+			allowed = set.hosts[strings.ToLower(host)]
 		}
 		if !allowed {
 			out = append(out, d)
