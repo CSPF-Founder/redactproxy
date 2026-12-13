@@ -949,8 +949,8 @@ func (ipv6Detector) Detect(text string) ([]Detection, error) {
 // (555) 867-5309) and the whois-style "+1.4155551234" format: a country
 // code, a single dot, then the remaining digits with no further
 // separators, which is how registrars commonly report registrant phone
-// numbers.
-var phoneRe = regexp.MustCompile(`\b(?:\+1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}\b|\+\d{1,3}\.\d{6,14}\b`)
+// numbers. After a ")" the separator is optional: "(555)867-5309".
+var phoneRe = regexp.MustCompile(`\b(?:\+1[-.\s]?)?\(?(?:\d{3}\)[-.\s]?|\d{3}[-.\s])\d{3}[-.\s]\d{4}\b|\+\d{1,3}\.\d{6,14}\b`)
 
 type phoneDetector struct{}
 

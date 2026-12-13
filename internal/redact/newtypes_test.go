@@ -1748,7 +1748,7 @@ func TestBareHost_OrdinaryNamesLeftAlone(t *testing.T) {
 // come out as "(469-555-0112", the "(" kept and the ")" replaced.
 func TestPhone_ParenthesizedAreaCodeReplacedWhole(t *testing.T) {
 	e, _ := newCorpusEngine(t)
-	for _, in := range []string{"call (212) 734-2196 now", "call(212) 734-2196", "call 212-734-2196 now", "call 212) 734-2196 now"} {
+	for _, in := range []string{"call (212) 734-2196 now", "call(212) 734-2196", "call 212-734-2196 now", "call 212) 734-2196 now", "call (212)734-2196 now"} {
 		out, err := e.Tokenize(in)
 		if err != nil {
 			t.Fatal(err)
