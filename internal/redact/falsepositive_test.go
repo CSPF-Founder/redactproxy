@@ -67,3 +67,18 @@ func TestDomain_CabFileLeftAlone(t *testing.T) {
 		"api.mytaxi.cab":           "mytaxi",
 	})
 }
+
+// "this.email", "self.host", "window.top": attribute access on a
+// language or browser object. A longer name starting with one of those
+// words can be a real host and is still redacted.
+func TestDomain_CodeObjectAccessLeftAlone(t *testing.T) {
+	checkLeftAlone(t, []string{
+		"if (this.email) self.host = window.top; location.host = x",
+		"t0 = performance.now; d = datetime.date; navigator.online",
+	})
+	checkRedacted(t, map[string]string{
+		"see location.acmecorp-fixture.com": "acmecorp-fixture",
+		"self.service.acmecorp-fixture.io":  "acmecorp-fixture",
+		"this.acmecorp-fixture.email x":     "acmecorp-fixture",
+	})
+}

@@ -396,6 +396,9 @@ func (d domainDetector) Detect(text string) ([]Detection, error) {
 			if !d.forceAsDomain[registrable] && looksLikeMethodCall(text, matchStart, cand.ToOrig(len(cand.Clean)), parts.suffix) {
 				continue
 			}
+			if !d.forceAsDomain[registrable] && isCodeObjectAccess(strings.ToLower(candidate)) {
+				continue
+			}
 			out = append(out, withHostIP(Detection{
 				Start: matchStart, End: end,
 				Lookups:           []lookup{{Real: registrable, Type: tokenstore.EntityDomain}},
@@ -827,6 +830,28 @@ func looksLikeMethodCall(text string, start, end int, suffix string) bool {
 		return false
 	}
 	return true
+}
+
+// codeObjectNames are names that, as the first of exactly two labels, make
+// a candidate an attribute access in code, never a domain: the language's
+// own self-reference ("this.email", "self.host") or a browser or
+// standard-library object ("window.top", "location.host",
+// "performance.now", "datetime.date"). Unlike methodNameTLDs this keys on
+// the left side, which no company's domain is named, so it needs no "("
+// and costs no client domain on a word TLD. A longer name
+// ("location.acme.com", "self.service.acme.io") is left to the usual
+// checks, since those words are plausible subdomains.
+var codeObjectNames = map[string]bool{
+	"this": true, "self": true, "window": true, "document": true,
+	"navigator": true, "location": true, "performance": true,
+	"datetime": true, "dateutil": true, "urllib": true,
+}
+
+// isCodeObjectAccess reports whether candidate (lowercased) is
+// "<codeObjectName>.<one label>".
+func isCodeObjectAccess(candidate string) bool {
+	name, rest, ok := strings.Cut(candidate, ".")
+	return ok && codeObjectNames[name] && !strings.Contains(rest, ".")
 }
 
 // startsWithIPv4Re matches text that opens with a dotted-quad address,
