@@ -1419,11 +1419,14 @@ func (bearerDetector) Detect(text string) ([]Detection, error) {
 // JSON or a dict, and must hold a digit and be 16+ characters, so a
 // short or all-letter setting ("session=none") is left alone.
 //
-// Names ending in "_session" cover Laravel, CodeIgniter and Rails
+// JSESSIONIDSSO is Tomcat's single sign-on cookie; Drupal names its
+// cookie "SESS" or "SSESS" plus 32 hex characters, and ASP adds 8
+// letters to "ASPSESSIONID". Names ending in "_session" cover Laravel,
+// CodeIgniter and Rails
 // ("_myapp_session"). Flask's "session" cookie holds a signed token that
 // jwtDetector or itsdangerousDetector already claim; such values are
 // left to them, as bearerDetector does with JWTs.
-var sessionCookieRe = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_.])(?:jsessionid|phpsessid|asp\.net_sessionid|aspsessionid[a-z]{8}|connect\.sid|[a-z0-9_]*_session|session(?:[_-]?id)?|sessid)(?:=|["'][ \t]*:[ \t]*["'])([A-Za-z0-9%._~+/=-]{16,})`)
+var sessionCookieRe = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_.])(?:jsessionid(?:sso)?|phpsessid|s?sess[0-9a-f]{32}|asp\.net_sessionid|aspsessionid[a-z]{8}|connect\.sid|[a-z0-9_]*_session|session(?:[_-]?id)?|sessid)(?:=|["'][ \t]*:[ \t]*["'])([A-Za-z0-9%._~+/=-]{16,})`)
 
 // itsdangerousValueRe is the value shape itsdangerousRe claims.
 var itsdangerousValueRe = regexp.MustCompile(`^[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{4,10}\.[A-Za-z0-9_-]{15,}$`)
