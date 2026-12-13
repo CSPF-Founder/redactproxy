@@ -1,0 +1,45 @@
+package redact
+
+import (
+	"strings"
+	"testing"
+)
+
+// The cases below are values real sessions redacted that hold nothing to
+// protect. Each fix keeps the real values next to them redacted; those
+// are checked too.
+
+func tokenizeFresh(t *testing.T, in string) string {
+	t.Helper()
+	e, _ := newCorpusEngine(t)
+	out, err := e.Tokenize(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func checkLeftAlone(t *testing.T, cases []string) {
+	t.Helper()
+	for _, in := range cases {
+		if out := tokenizeFresh(t, in); out != in {
+			t.Errorf("redacted, but holds nothing to protect:\n  in:  %q\n  out: %q", in, out)
+		}
+	}
+}
+
+func checkRedacted(t *testing.T, cases map[string]string) {
+	t.Helper()
+	for in, real := range cases {
+		if out := tokenizeFresh(t, in); strings.Contains(out, real) {
+			t.Errorf("%q went out in clear:\n  in:  %q\n  out: %q", real, in, out)
+		}
+	}
+}
+
+// Real Aadhaar numbers never start with 0 or 1; 12 digits that do and
+// happen to pass the checksum (1 in 10 do) are something else.
+func TestAadhaar_LeadingZeroOrOneIsNotAadhaar(t *testing.T) {
+	checkLeftAlone(t, []string{"ref 1232 1233 1234", "id 0720 2148 4375", "155855108733"})
+	checkRedacted(t, map[string]string{"Aadhaar: 2406 2412 2506": "2406 2412 2506"})
+}

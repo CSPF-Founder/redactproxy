@@ -1820,8 +1820,8 @@ func (aadhaarDetector) Detect(text string) ([]Detection, error) {
 	for _, loc := range aadhaarRe.FindAllStringIndex(text, -1) {
 		val := text[loc[0]:loc[1]]
 		digits := strings.ReplaceAll(val, " ", "")
-		if strings.HasPrefix(digits, "0000") {
-			continue // this tool's own token range (real Aadhaar numbers never start 0 or 1)
+		if digits[0] == '0' || digits[0] == '1' {
+			continue // real Aadhaar numbers never start 0 or 1 (UIDAI); "0000" is also this tool's own token range
 		}
 		if isDegenerateDigitRun(digits) {
 			continue // e.g. "000000000000" or "123456789012", never a real Aadhaar
