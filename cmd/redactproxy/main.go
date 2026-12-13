@@ -808,10 +808,11 @@ func buildDetectors(compiled *rules.Compiled) []redact.Detector {
 // warnIfCWDMayLeak checks whether cwd's full path matches any compiled
 // Block pattern, and reports each match via warn if so.
 //
-// Why this check exists at all: Claude Code embeds its own working
-// directory (and a project-memory directory path derived from it,
-// e.g. "-home-user-engagements-xyz-example/memory/") into the Messages API
-// "system" field on every request. This proxy deliberately never scans
+// Why this check exists at all: Claude Code puts a project-memory
+// directory name built from its working directory (e.g.
+// "-home-user-engagements-xyz-example/memory/") into the Messages API
+// "system" field on every request, and OpenCode on the Messages API puts
+// the path itself there. This proxy deliberately never scans
 // "system" (see jsonwalk's collectPaths doc comment: real operator
 // content lives in "messages", and blanket-scanning Anthropic's own
 // tool-description boilerplate there does more harm than good). That
@@ -858,7 +859,7 @@ func cwdLeakAgent(claude, openCodeMessages, openCodeChat bool) string {
 func cwdLeakReason(agent string) string {
 	switch agent {
 	case "Claude Code":
-		return "Claude Code embeds this path in its own system prompt, which this proxy never scans."
+		return "Claude Code puts a name built from this path in its own system prompt, which this proxy never scans."
 	case "OpenCode":
 		return "OpenCode on the Anthropic Messages API puts this path in the system prompt, which this proxy never scans."
 	default:
@@ -1538,10 +1539,8 @@ const nonLoopbackWarning = "--listen is not a loopback address: this proxy is re
 func checkListenAddr(listen string, allowNonLoopback bool) (exposed bool, err error) {
 	// A service name ("127.0.0.1:http") would be looked up and bound as
 	// its port, 80 here; only a number is what anyone means.
-	if _, port, splitErr := net.SplitHostPort(listen); splitErr == nil {
-		if n, convErr := strconv.Atoi(port); convErr != nil || n < 0 || n > 65535 {
-			return false, fmt.Errorf("--listen %q: the port must be a number from 0 to 65535", listen)
-		}
+	if _, port, splitErr := net.SplitHostPort(listen); splitErr == nil && !validPort(port) {
+		return false, fmt.Errorf("--listen %q: the port must be a number from 0 to 65535", listen)
 	}
 	if isLoopback(listen) {
 		return false, nil
@@ -1550,6 +1549,35 @@ func checkListenAddr(listen string, allowNonLoopback bool) (exposed bool, err er
 		return false, fmt.Errorf("--listen %q is not a loopback address; refusing to bind. This proxy handles real client data and has no authentication, so anyone who can reach it can read that data back. If you really need it reachable from another machine, pass --allow-non-loopback as well and read the warning it prints", listen)
 	}
 	return true, nil
+}
+
+// validPort reports whether port is written in plain digits and is at
+// most 65535. strconv.Atoi alone also takes "+8787" and "-0", which bind
+// but would be copied as written into an agent's settings URL.
+func validPort(port string) bool {
+	if port == "" || len(port) > 5 {
+		return false
+	}
+	for _, c := range port {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	n, err := strconv.Atoi(port)
+	return err == nil && n <= 65535
+}
+
+// checkWizardListen checks the --listen the wizard writes into the
+// agent's settings: it needs a host and a real port, since the agent
+// connects to exactly this address, and port 0 (any free port) can't be
+// known in advance. A non-loopback address is allowed, as the proxy can
+// be started with --allow-non-loopback.
+func checkWizardListen(listen string) error {
+	_, port, err := net.SplitHostPort(listen)
+	if err != nil || !validPort(port) || port == "0" || strings.TrimLeft(port, "0") != port {
+		return fmt.Errorf("--listen %q: give a host and a port from 1 to 65535, e.g. 127.0.0.1:8787", listen)
+	}
+	return nil
 }
 
 // isLoopback reports whether addr (a --listen value) resolves to a

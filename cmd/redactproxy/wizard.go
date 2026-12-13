@@ -41,6 +41,12 @@ func runWizard(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := checkWizardListen(*listen); err != nil {
+		return err
+	}
+	if !isLoopback(*listen) {
+		fmt.Printf("note: %s is not a loopback address; start the proxy with --allow-non-loopback as well\n", *listen)
+	}
 
 	reader := bufio.NewReader(os.Stdin)
 

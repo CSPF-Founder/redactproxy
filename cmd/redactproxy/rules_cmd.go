@@ -93,15 +93,18 @@ silently do the wrong thing:
     redactproxy rules block  [--engagement NAME] [--data-dir DIR] [--regex] [--domain] [--note "..."] <value>
       always redact this: matches ANY text CONTAINING it (case-insensitive
       substring), so "XyzExampleCorp" also catches "XyzExampleCorporation".
-      --domain treats the value as a base domain, so its subdomains, emails
+      A --regex value is used as written: case-sensitive unless it starts
+      with (?i). --domain treats the value as a base domain, so its subdomains, emails
       and URLs get domain-shaped placeholders too.
     redactproxy rules allow  [--engagement NAME] [--data-dir DIR] [--regex] [--note "..."] <value>
       never redact this: matches ONLY this EXACT value (case-insensitive),
       deliberately narrower than block since this reduces protection. A
       domain also covers the hosts under it ("mylab.internal" covers
       "box.mylab.internal"); a host covers only that host. A --regex allow
-      entry is matched against what a detector found (a domain, email, IP
-      or secret), never a whole host name.
+      entry is used as written (unanchored, case-sensitive) against what a
+      detector found (a domain, email, IP or secret), never a whole host
+      name: "dev" would exempt any of those containing "dev", so anchor it,
+      e.g. '^mylab\.internal$'.
     redactproxy rules remove [--engagement NAME] [--data-dir DIR] <value>
       removes the value from block and/or allow, whichever it's in.
 
@@ -455,7 +458,7 @@ func rulesAdd(args []string, allow bool) error {
 		// error teaching the fix and just repeating the same command
 		// shape that already failed.
 		if allow {
-			return fmt.Errorf("usage: redactproxy rules allow [--regex] [--note \"...\"] <value>; flags must come before the value, e.g. \"rules allow --regex '^dev'\", not \"rules allow '^dev' --regex\"")
+			return fmt.Errorf("usage: redactproxy rules allow [--regex] [--note \"...\"] <value>; flags must come before the value, e.g. \"rules allow --regex '^mylab\\.internal$'\", not \"rules allow '^mylab\\.internal$' --regex\"")
 		}
 		return fmt.Errorf("usage: redactproxy rules block [--regex] [--domain] [--note \"...\"] <value>; flags must come before the value, e.g. \"rules block --domain widgetcorp.do\", not \"rules block widgetcorp.do --domain\"")
 	}

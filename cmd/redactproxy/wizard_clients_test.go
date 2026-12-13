@@ -646,7 +646,7 @@ func TestCWDLeakLogger(t *testing.T) {
 		}
 		offerOpenCodeSettings(reader("\n"), dir, addr, zaiPlan{coding: true}) // both agents
 	})
-	if !strings.Contains(claude, "level=WARN") || !strings.Contains(claude, "Claude Code embeds") {
+	if !strings.Contains(claude, "level=WARN") || !strings.Contains(claude, "Claude Code puts a name built from this path") {
 		t.Errorf("Claude Code and OpenCode: %s", claude)
 	}
 	unknown := run(func(string) {})

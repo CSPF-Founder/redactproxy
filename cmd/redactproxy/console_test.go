@@ -259,6 +259,13 @@ func TestConsoleRules_FlagIsRefusedNotSavedAsText(t *testing.T) {
 		{"block", "--domain", "xyz.internal"},
 		{"allow", "-note=x", "y"},
 		{"block", "--regex=Foo"},
+		{"block", "Foo", "--regex"},
+		{"block", "Foo2", "--note", "why"},
+		{"block", "--engagement", "other", "Bar"},
+		{"block", "--data-dir", "/tmp", "Qux"},
+		{"block", "--Regex", "Baz"},
+		{"allow", "--", "--note", "y"},
+		{"allow", "x", "--"},
 	} {
 		out := captureStdout(t, func() { handleRulesConsoleLine("eng", rulesPath, line) })
 		if !strings.Contains(out, "takes no flags") {
@@ -271,8 +278,9 @@ func TestConsoleRules_FlagIsRefusedNotSavedAsText(t *testing.T) {
 			t.Fatalf("nothing should be saved, got block %+v allow %+v", cfg.Block, cfg.Allow)
 		}
 	}
+	captureStdout(t, func() { handleRulesConsoleLine("eng", rulesPath, []string{"block", "Xyz", "-", "Corp"}) })
 	captureStdout(t, func() { handleRulesConsoleLine("eng", rulesPath, []string{"block", "-home-you-clients-xyzcorp"}) })
-	if cfg := loadRulesTestConfig(t, rulesPath); len(cfg.Block) != 1 || cfg.Block[0].Value != "-home-you-clients-xyzcorp" {
+	if cfg := loadRulesTestConfig(t, rulesPath); len(cfg.Block) != 2 || cfg.Block[0].Value != "Xyz - Corp" || cfg.Block[1].Value != "-home-you-clients-xyzcorp" {
 		t.Fatalf("a value starting with - should be saved, got %+v", cfg.Block)
 	}
 }

@@ -158,7 +158,8 @@ func handleConsoleLine(store *tokenstore.Store, engagement, dbPath, rulesPath, l
 rules commands: rules show | rules enable <category> | rules disable <category>
                 | rules block <value> | rules allow <value> | rules remove <value>
                 | rules attachments|images|video|audio allow|block
-  (rules block/allow here don't support --regex/--note; use the standalone
+  (rules block/allow here take one plain value: no --regex, --domain or
+  --note, and the engagement is this proxy's; use the standalone
   "redactproxy rules block/allow" command for those)`)
 	default:
 		fmt.Printf("unknown command %q; type \"help\"\n", fields[0])
@@ -191,8 +192,8 @@ func handleRulesConsoleLine(engagement, rulesPath string, args []string) {
 			return toggleCategoryCore(rulesPath, v, false)
 		})
 	case "block", "allow":
-		if len(rest) > 0 && isRuleFlag(rest[0]) {
-			fmt.Printf("the console's rules %s takes no flags (%s would be saved as text); use \"redactproxy rules %s %s ...\" in another terminal\n", verb, rest[0], verb, rest[0])
+		if flag, ok := firstRuleFlag(rest); ok {
+			fmt.Printf("the console's rules %s takes no flags (%s would be saved as text); use \"redactproxy rules %s ...\" in another terminal (the console always works on this proxy's engagement)\n", verb, flag, verb)
 			return
 		}
 		err = requireOneArg(rest, "rules "+verb+" <value>", func(v string) error {
@@ -216,13 +217,35 @@ func handleRulesConsoleLine(engagement, rulesPath string, args []string) {
 }
 
 // isRuleFlag reports whether s is one of the standalone rules command's
-// flags (--regex, --domain, --note, with one or two dashes, with or
-// without "=value"), which the console does not take. Other values that
-// start with "-" stay allowed: Claude Code's project folder names look
-// like "-home-you-clients-acme".
+// flags (--regex, --domain, --note, --engagement, --data-dir, with any
+// number of dashes, any letter case, with or without "=value") or a bare
+// "--", none of which the console takes. Other values that start with
+// "-" stay allowed: Claude Code's project folder names look like
+// "-home-you-clients-acme".
 func isRuleFlag(s string) bool {
+	if !strings.HasPrefix(s, "-") {
+		return false
+	}
 	name, _, _ := strings.Cut(strings.TrimLeft(s, "-"), "=")
-	return strings.HasPrefix(s, "-") && (name == "regex" || name == "domain" || name == "note")
+	switch strings.ToLower(name) {
+	case "":
+		return len(s) > 1 // "--", but a lone "-" is ordinary text
+	case "regex", "domain", "note", "engagement", "data-dir":
+		return true
+	}
+	return false
+}
+
+// firstRuleFlag returns the first word of words that isRuleFlag refuses.
+// Every word is checked, not only the first: "Foo --regex" would
+// otherwise be saved as the literal "Foo --regex" and never match Foo.
+func firstRuleFlag(words []string) (string, bool) {
+	for _, w := range words {
+		if isRuleFlag(w) {
+			return w, true
+		}
+	}
+	return "", false
 }
 
 // requireOneArg joins fields back into a single value (so a value with
