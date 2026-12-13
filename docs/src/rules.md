@@ -101,8 +101,21 @@ protection away, so it should be as specific as possible.
 Domains are the one widening. An entry for a domain covers it and every
 host under it: `mylab.internal` also leaves `box.mylab.internal` and
 `ops@mylab.internal` alone. An entry for a host, such as
-`box.mylab.internal`, covers only that host, so `db.mylab.internal` is
-still redacted. `--domain` is for block entries only.
+`box.mylab.internal`, covers only that host and email addresses at it,
+so `db.mylab.internal` is still redacted. `--domain` is for block
+entries only.
+
+Allowing a host shows its domain. With `box.mylab.internal` allowed,
+the model can work out that the placeholder in `db.<placeholder>.internal`
+stands for `mylab`. Use host entries for your own infrastructure, not
+for a client's.
+
+A `--regex` allow entry is matched against what the detector found,
+not the whole host: the domain (`mylab.internal`, without the host
+part), a whole email address, an IP address, a secret. So
+`--regex '^mylab\.'` covers every host under `mylab.internal`, and a
+pattern written for a host name such as `^dev` does not exempt
+`dev.client.com`. To allow one host, use a literal entry.
 
 Use it for your own infrastructure, your own testing tooling, and for
 false positives you want to stop seeing.
