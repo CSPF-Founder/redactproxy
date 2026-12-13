@@ -252,6 +252,14 @@ func (e *Engine) Tokenize(text string) (string, error) {
 	}
 	kept = append(kept, keptPre...)
 
+	// A password learnt from its label in this very text can stand again
+	// further on without a label; see knownValuePass.
+	if e.store.LabelOnlyVersion() != labelVer {
+		if result, err = e.knownValuePass(result); err != nil {
+			return "", err
+		}
+	}
+
 	// Unconditional final pass: re-scan the block patterns against the
 	// already-substituted output; see blockListSafetyPass's doc comment
 	// for why this needs to exist as a SEPARATE pass rather than relying
@@ -481,6 +489,27 @@ func (e *Engine) blockListSafetyPass(text string) (string, error) {
 	}
 	dets = resolveOverlaps(dets) // in case two block patterns overlap each other
 	result, _, err := e.applyDetections(text, dets)
+	return result, err
+}
+
+// knownValuePass replaces label-only values (passwords and the like) in
+// text that already went through the main pass. The main pass looks for
+// them before it mints anything, so a value learnt from its label in a
+// text ("password: X") was missed where the same text repeats it without
+// one; later texts were fine. Tokenize runs this only when the call
+// itself added such a value. Matches inside placeholders are dropped, as
+// in the main pass.
+func (e *Engine) knownValuePass(text string) (string, error) {
+	dets := e.knownValueDetections(text)
+	if len(dets) == 0 {
+		return text, nil
+	}
+	dets = e.filterAllowed(dets, text)
+	dets = e.filterAlreadyTokenized(dets, text)
+	if len(dets) == 0 {
+		return text, nil
+	}
+	result, _, err := e.applyDetections(text, resolveOverlaps(dets))
 	return result, err
 }
 

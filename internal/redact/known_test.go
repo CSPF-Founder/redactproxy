@@ -251,3 +251,28 @@ func TestKnownValues_CacheMatchesRescan(t *testing.T) {
 		}
 	}
 }
+
+// TestKnownValue_RepeatInSameTextFirstTime: a password learnt from its
+// label is also replaced where the same text repeats it without one, on
+// the first request, and both places get the same placeholder.
+func TestKnownValue_RepeatInSameTextFirstTime(t *testing.T) {
+	e, store := newCorpusEngine(t)
+	in := "password: Winter2026!xY\nlater: Winter2026!xY was reused on 10.42.17.23\n"
+	out, err := e.Tokenize(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "Winter2026") {
+		t.Fatalf("unlabelled repeat sent in clear: %q", out)
+	}
+	tok, ok := store.LookupToken("Winter2026!xY")
+	if !ok || strings.Count(out, tok) != 2 {
+		t.Fatalf("expected the same placeholder twice, got %q", out)
+	}
+	if got := e.Detokenize(out); got != in {
+		t.Fatalf("round trip: %q", got)
+	}
+	if again, _ := e.Tokenize(in); again != out {
+		t.Fatalf("second call differs: %q vs %q", again, out)
+	}
+}
