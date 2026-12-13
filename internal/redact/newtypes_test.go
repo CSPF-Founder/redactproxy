@@ -1811,3 +1811,54 @@ func TestBearerToken_LabelledPathNotClaimedAsSecret(t *testing.T) {
 		}
 	}
 }
+
+// TestSessionCookie_RedactedAndRestored covers the cookie forms seen in
+// web testing: Set-Cookie, Cookie, curl -b, a jsessionid in a URL, JSON.
+func TestSessionCookie_RedactedAndRestored(t *testing.T) {
+	const id = "E5998B725038055ECB8FA9D2E4F55556"
+	for _, in := range []string{
+		"Set-Cookie: JSESSIONID=" + id + "; Path=/JavaVulnerableLab; HttpOnly",
+		"<a href=\"/app/URLRewriting.jsp;jsessionid=" + id + "\">",
+		"curl -b 'JSESSIONID=" + id + "' http://h/",
+		"Cookie: PHPSESSID=" + id + "; lang=en",
+		"Cookie: ASP.NET_SessionId=" + id,
+		"Cookie: connect.sid=s%3A" + id + ".Yb3kq9ZqvR0x2mM8m1Lr2y3Q6u",
+		"Cookie: laravel_session=" + id + "; XSRF-TOKEN=x",
+		`{"sessionid": "` + id + `"}`,
+		"the session cookie was JSESSIONID=" + id + ".",
+	} {
+		e := newTypesEngine(t)
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, id) {
+			t.Errorf("session ID leaked: %q -> %q", in, out)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip: %q -> %q -> %q", in, out, back)
+		}
+	}
+}
+
+// TestSessionCookie_SettingsLeftAlone: short, all-letter or unlabelled
+// values are not session IDs.
+func TestSessionCookie_SettingsLeftAlone(t *testing.T) {
+	for _, in := range []string{
+		"session=none",
+		"--session=default-profile-name",
+		"user_session=abcdefghijklmnopqrst",
+		"session: claude-opus-5-5-20261201",
+		"sessions=E5998B725038055ECB8FA9D2E4F55556",
+		"mysession=E5998B725038055ECB8FA9D2E4F55556",
+	} {
+		e := newTypesEngine(t)
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out != in {
+			t.Errorf("not a session cookie, but redacted: %q -> %q", in, out)
+		}
+	}
+}

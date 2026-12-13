@@ -1406,6 +1406,52 @@ func (bearerDetector) Detect(text string) ([]Detection, error) {
 	return out, nil
 }
 
+// --- Session cookies ----------------------------------------------------
+//
+// A session cookie's value is as good as the user's password while the
+// session lasts, and it is everywhere in web testing output: Set-Cookie
+// headers, curl -b, a ";jsessionid=" rewritten into a URL. Seen live:
+// one JVL run sent 85 different JSESSIONIDs in clear. Like the other
+// keyword rules, a value is claimed only after a name that says what it
+// is, here a well-known session cookie name, never on shape alone
+// (session IDs look like any other hex or base64 run). The value must
+// follow "=" directly, or be the quoted value of that quoted key in
+// JSON or a dict, and must hold a digit and be 16+ characters, so a
+// short or all-letter setting ("session=none") is left alone.
+//
+// Names ending in "_session" cover Laravel, CodeIgniter and Rails
+// ("_myapp_session"). Flask's "session" cookie holds a signed token that
+// jwtDetector or itsdangerousDetector already claim; such values are
+// left to them, as bearerDetector does with JWTs.
+var sessionCookieRe = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_.])(?:jsessionid|phpsessid|asp\.net_sessionid|aspsessionid[a-z]{8}|connect\.sid|[a-z0-9_]*_session|session(?:[_-]?id)?|sessid)(?:=|["'][ \t]*:[ \t]*["'])([A-Za-z0-9%._~+/=-]{16,})`)
+
+// itsdangerousValueRe is the value shape itsdangerousRe claims.
+var itsdangerousValueRe = regexp.MustCompile(`^[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{4,10}\.[A-Za-z0-9_-]{15,}$`)
+
+type sessionCookieDetector struct{}
+
+func (sessionCookieDetector) Detect(text string) ([]Detection, error) {
+	var out []Detection
+	for _, m := range sessionCookieRe.FindAllStringSubmatchIndex(text, -1) {
+		start, end := m[2], m[3]
+		for end > start && text[end-1] == '.' {
+			end-- // a sentence's full stop, not part of the value
+		}
+		val := text[start:end]
+		if len(val) < 16 || !strings.ContainsAny(val, "0123456789") {
+			continue
+		}
+		if strings.HasPrefix(val, tokenstore.TokenBearerPrefix) || strings.HasPrefix(val, tokenstore.TokenJWTPrefix) || strings.HasPrefix(val, tokenstore.TokenItsdangerousPrefix) {
+			continue // already a token
+		}
+		if jwtRe.MatchString(val) || itsdangerousValueRe.MatchString(val) {
+			continue // a signed token; its own detector claims it
+		}
+		out = append(out, simpleDetection(start, end, val, tokenstore.EntityBearerToken))
+	}
+	return out, nil
+}
+
 // --- AWS access key ID -------------------------------------------------
 
 // All eight of AWS's own documented unique-identifier prefixes for this

@@ -1,6 +1,6 @@
 # Detector categories
 
-There are 47 detector categories. Each can be enabled or disabled per
+There are 48 detector categories. Each can be enabled or disabled per
 engagement:
 
 ```bash
@@ -120,6 +120,7 @@ the same source. This page is that list, grouped.
 | `secrets.password` | Plaintext passwords labeled by a password-like key (DB_PASSWORD=..., "password": "...", password: ...). |
 | `secrets.password_hash` | Password hashes (MD5/NTLM/SHA-1/SHA-256), only when labeled by a nearby keyword, or in an Impacket secretsdump-style LM:NT pair. |
 | `secrets.pem_key` | PEM-armored private key blocks. |
+| `secrets.session_cookie` | Session cookie values after a well-known cookie name (JSESSIONID=, PHPSESSID=, connect.sid=, sessionid=, ..._session=). |
 | `secrets.vendor_keys` | Other vendor-prefixed keys: Google OAuth, Hugging Face, Shopify, PyPI, Databricks, Slack app, Telegram and Discord bot tokens, Microsoft Entra client secrets, and the signature of an Azure SAS URL. |
 
 ### `vcs`
