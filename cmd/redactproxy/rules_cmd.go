@@ -75,7 +75,9 @@ func printRulesUsage() {
 	fmt.Println(`redactproxy rules: inspect or edit a saved rules.json. Changes reach an
 already-running proxy for the same engagement within a couple of seconds, with
 no restart needed, since rules.json isn't lock-held the way tokens.db is. The
-same commands also work typed directly into a running proxy's own console.
+same commands also work typed directly into a running proxy's own console,
+where block and allow take a plain literal value only (no --regex, --domain
+or --note).
 
 There are two kinds of thing you can name here. They're always separate
 commands, never guessed from the argument, since guessing wrong would
@@ -85,16 +87,21 @@ silently do the wrong thing:
   ("allowlist.wellknown_platforms"); see the list ` + "`rules show`" + ` prints.
     redactproxy rules enable  [--engagement NAME] [--data-dir DIR] <category>
     redactproxy rules disable [--engagement NAME] [--data-dir DIR] <category>
+      a bare prefix ("cloud") switches every subcategory under it.
 
   A VALUE: a literal string or (--regex) pattern you add by hand.
-    redactproxy rules block  [--engagement NAME] [--data-dir DIR] [--regex] [--note "..."] <value>
+    redactproxy rules block  [--engagement NAME] [--data-dir DIR] [--regex] [--domain] [--note "..."] <value>
       always redact this: matches ANY text CONTAINING it (case-insensitive
       substring), so "XyzExampleCorp" also catches "XyzExampleCorporation".
+      --domain treats the value as a base domain, so its subdomains, emails
+      and URLs get domain-shaped placeholders too.
     redactproxy rules allow  [--engagement NAME] [--data-dir DIR] [--regex] [--note "..."] <value>
       never redact this: matches ONLY this EXACT value (case-insensitive),
       deliberately narrower than block since this reduces protection. A
       domain also covers the hosts under it ("mylab.internal" covers
-      "box.mylab.internal"); a host covers only that host.
+      "box.mylab.internal"); a host covers only that host. A --regex allow
+      entry is matched against what a detector found (a domain, email, IP
+      or secret), never a whole host name.
     redactproxy rules remove [--engagement NAME] [--data-dir DIR] <value>
       removes the value from block and/or allow, whichever it's in.
 
@@ -427,7 +434,11 @@ func rulesAdd(args []string, allow bool) error {
 	}
 	ef := newEngagementFlags("redactproxy rules " + name)
 	isRegex := ef.fs.Bool("regex", false, "treat the value as a regular expression instead of a literal string")
-	isDomain := ef.fs.Bool("domain", false, "block only: value is a domain, so it gets the same structure-preserving token treatment as any domain this tool finds on its own, everywhere it appears (subdomains, emails, URLs included), not just this exact literal text. Pass the BASE domain only (no \"www.\", no subdomain)")
+	domainHelp := "value"
+	if allow {
+		domainHelp = "not for allow entries, and refused here: an allow entry on a domain already covers the hosts under it. On block, the value"
+	}
+	isDomain := ef.fs.Bool("domain", false, domainHelp+" is a domain, so it gets the same structure-preserving token treatment as any domain this tool finds on its own, everywhere it appears (subdomains, emails, URLs included), not just this exact literal text. Pass the BASE domain only (no \"www.\", no subdomain)")
 	note := ef.fs.String("note", "", "optional note explaining why this entry exists")
 	_, path, err := ef.parse(args, rulesPathFor)
 	if err != nil {
@@ -443,7 +454,10 @@ func rulesAdd(args []string, allow bool) error {
 		// repeating the usage string, is the difference between this
 		// error teaching the fix and just repeating the same command
 		// shape that already failed.
-		return fmt.Errorf("usage: redactproxy rules %s [--regex] [--domain] [--note \"...\"] <value>; flags must come before the value, e.g. \"rules %s --domain widgetcorp.do\", not \"rules %s widgetcorp.do --domain\"", name, name, name)
+		if allow {
+			return fmt.Errorf("usage: redactproxy rules allow [--regex] [--note \"...\"] <value>; flags must come before the value, e.g. \"rules allow --regex '^dev'\", not \"rules allow '^dev' --regex\"")
+		}
+		return fmt.Errorf("usage: redactproxy rules block [--regex] [--domain] [--note \"...\"] <value>; flags must come before the value, e.g. \"rules block --domain widgetcorp.do\", not \"rules block widgetcorp.do --domain\"")
 	}
 	return addRuleValueCore(path, ruleAddRequest{
 		Value:    ef.fs.Arg(0),

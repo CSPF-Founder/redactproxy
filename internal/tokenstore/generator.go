@@ -419,7 +419,7 @@ func nextIPNetwork(tx *bolt.Tx, existingTokens map[string]string, limit uint32) 
 	}
 	if n > limit {
 		if limit < ExtendedIPNetworks {
-			return "", fmt.Errorf("%w (%d networks in 198.18.0.0/15); restart the proxy with --extended-ipv4-pool to continue in 240.0.0.0/4", ErrIPv4Exhausted, limit)
+			return "", fmt.Errorf("%w (%d networks in 198.18.0.0/15); restart the proxy with --extended-ipv4-pool to continue in 240.0.0.0/8", ErrIPv4Exhausted, limit)
 		}
 		return "", fmt.Errorf("%w (%d networks)", ErrIPv4Exhausted, limit)
 	}

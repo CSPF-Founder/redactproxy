@@ -80,7 +80,7 @@ Placeholder shapes:
 func runMemory(args []string) error {
 	fs := flag.NewFlagSet("redactproxy memory", flag.ExitOnError)
 	setUsage(fs)
-	write := fs.String("write", "", "write the snippet to this file instead of printing it (./CLAUDE.md for Claude Code, ./AGENTS.md for OpenCode and most other agents); appends if the file already exists")
+	write := fs.String("write", "", "write the snippet to this file instead of printing it (./CLAUDE.md for Claude Code, ./AGENTS.md for OpenCode and most other agents); appends to an existing file, and leaves a file that already has the note unchanged")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

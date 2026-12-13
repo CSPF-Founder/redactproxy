@@ -203,14 +203,14 @@ func runProxy(args []string) error {
 	var (
 		listen         = fs.String("listen", defaultListenAddr, "address to listen on (loopback only unless --allow-non-loopback is also given)")
 		allowNonLoop   = fs.Bool("allow-non-loopback", false, "allow --listen on a non-loopback address (a LAN IP, 0.0.0.0, the bare \":8787\" shorthand). The proxy has no authentication: anyone who can reach the port can use it and get this engagement's REAL values back in responses. Logs a warning at startup. Only for a network you fully control")
-		allowHost      = fs.String("allow-host", "", "comma-separated DNS names clients may use to reach this proxy, e.g. buildbox.lan. Requests addressed to localhost or to any IP address are always accepted; any other Host is refused as a possible browser DNS-rebinding attack, whatever --listen is. Usually needed only when another machine connects by name (with --allow-non-loopback)")
-		extendedIPv4   = fs.Bool("extended-ipv4-pool", false, "allow fake IPv4 networks from 240.0.0.0/4 (reserved class E space) once the default pool is used up. By default each distinct real /24 gets a placeholder from 198.18.0.0/15, which holds 512; after that a request naming a new network is blocked. With this flag placeholders continue as 240.x.x.x, for 65,536 more networks. Placeholders already issued keep working either way")
+		allowHost      = fs.String("allow-host", "", "comma-separated DNS names clients may use to reach this proxy, e.g. buildbox.lan. Requests addressed to localhost or to any IP address are always accepted; any other Host is refused as a possible browser DNS-rebinding attack, whatever --listen is. Needed only when a client reaches the proxy by such a name, usually another machine with --allow-non-loopback")
+		extendedIPv4   = fs.Bool("extended-ipv4-pool", false, "allow fake IPv4 networks from 240.0.0.0/8 (part of the reserved class E space) once the default pool is used up. By default each distinct real /24 gets a placeholder from 198.18.0.0/15, which holds 512; after that a request naming a new network is blocked. With this flag placeholders continue as 240.x.x.x, for 65,536 more networks. Placeholders already issued keep working either way")
 		engagementFlag = fs.String("engagement", "", "engagement name; each engagement gets its own persistent token store. Remembered per-folder after the first explicit use (see .redactproxy-engagement), so you don't have to repeat it on every run from the same folder.")
 		dataDir        = fs.String("data-dir", "", "base directory for engagement data (default: $HOME/.redactproxy)")
 		upstream       = fs.String("upstream", "", "the real API base URL to proxy to (default: https://api.anthropic.com, or whatever 'redactproxy wizard' saved for this engagement in upstream.txt under its data dir)")
 		maxBodyMB      = fs.Int64("max-body-mb", proxyserver.DefaultMaxBodyBytes>>20, "maximum request/response body size this proxy will buffer, in MiB (0 uses the default)")
 		maxConcurrent  = fs.Int("max-concurrent", proxyserver.DefaultMaxConcurrent, "maximum number of requests actively buffering a body at once; more get a 503 until one finishes (0 uses the default)")
-		disable        = fs.String("disable", "", "comma-separated detector categories/subcategories to disable for this run only, e.g. cloud.aws,network.mac; merged with rules.json's own disabled list, not a replacement for it. For a persisted change, use 'redactproxy rules disable <category>' instead")
+		disable        = fs.String("disable", "", "comma-separated detector categories/subcategories to disable for this run only, e.g. cloud.aws,network.mac; merged with rules.json's own disabled list, not a replacement for it, and kept across rule reloads. An unknown name stops startup. For a persisted change, use 'redactproxy rules disable <category>' instead")
 		debugLevelStr  = fs.String("debug-level", "off", "debug logging verbosity: off, new (first-seen real values), replacements (every substitution), or full (entire request/response bodies, real and tokenized). Every level above 'off' writes REAL client values to debug.log in plain text. Levels are cumulative: each one includes everything the level before it logs.")
 		debugLogMaxMB  = fs.Int64("debug-log-max-mb", debuglog.DefaultMaxLogBytes>>20, "size, in MiB, at which debug.log is gzip-archived as a timestamp-named part (e.g. debug.log.<when>.gz) and a fresh debug.log is started; 'full' level especially can grow large fast, since every logged request body is the whole conversation history so far (0 uses the default)")
 	)
@@ -629,7 +629,7 @@ func newEngagementFlags(command string) *engagementFlags {
 	return &engagementFlags{
 		fs:         fs,
 		engagement: fs.String("engagement", "", "engagement name (remembered per-folder; see .redactproxy-engagement)"),
-		dataDir:    fs.String("data-dir", "", "base directory for engagement data"),
+		dataDir:    fs.String("data-dir", "", "base directory for engagement data (default: $HOME/.redactproxy)"),
 	}
 }
 
