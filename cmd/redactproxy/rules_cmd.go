@@ -484,6 +484,9 @@ func addRuleValueCore(path string, req ruleAddRequest) error {
 	if allow {
 		name = "allow"
 	}
+	if allow && isDomain {
+		return fmt.Errorf("--domain is for block entries only; an allow entry on a domain already covers the hosts under it, so add it without --domain")
+	}
 	entry := rules.Entry{Value: value, Regex: isRegex, IsDomain: isDomain, Note: req.Note}
 	probe := &rules.Config{Block: []rules.Entry{entry}}
 	if allow {

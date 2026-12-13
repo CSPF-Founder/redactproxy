@@ -419,3 +419,16 @@ func TestSetMediaCore(t *testing.T) {
 		t.Error("an unknown value should be refused")
 	}
 }
+
+// TestAddRuleValueCore_AllowWithDomainRefused: --domain only means
+// something on a block entry; on allow it was stored and then ignored.
+func TestAddRuleValueCore_AllowWithDomainRefused(t *testing.T) {
+	path := rulesTestPath(t)
+	err := addRuleValueCore(path, ruleAddRequest{Value: "mylab.internal", Allow: true, IsDomain: true})
+	if err == nil || !strings.Contains(err.Error(), "--domain is for block entries only") {
+		t.Fatalf("expected a refusal, got %v", err)
+	}
+	if cfg := loadRulesTestConfig(t, path); len(cfg.Allow) != 0 {
+		t.Fatalf("nothing should be saved, got %+v", cfg.Allow)
+	}
+}
