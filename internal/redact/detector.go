@@ -957,6 +957,12 @@ type phoneDetector struct{}
 func (phoneDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
 	for _, loc := range phoneRe.FindAllStringIndex(text, -1) {
+		// "\b" cannot sit before "(", so "(212) 734-2196" matches from
+		// the "2" and its ")" would be replaced while the "(" stayed.
+		// Take the "(" in too when the area code is closed by ")".
+		if loc[0] > 0 && text[loc[0]-1] == '(' && loc[1]-loc[0] > 3 && text[loc[0]+3] == ')' {
+			loc[0]--
+		}
 		val := text[loc[0]:loc[1]]
 		normalized := strings.ReplaceAll(strings.ReplaceAll(val, ".", "-"), " ", "-")
 		if strings.Contains(normalized, tokenstore.TokenPhonePrefix) {

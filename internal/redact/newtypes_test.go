@@ -1743,3 +1743,25 @@ func TestBareHost_OrdinaryNamesLeftAlone(t *testing.T) {
 		}
 	}
 }
+
+// TestPhone_ParenthesizedAreaCodeReplacedWhole: "(212) 734-2196" used to
+// come out as "(469-555-0112", the "(" kept and the ")" replaced.
+func TestPhone_ParenthesizedAreaCodeReplacedWhole(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	for _, in := range []string{"call (212) 734-2196 now", "call(212) 734-2196", "call 212-734-2196 now", "call 212) 734-2196 now"} {
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "734") {
+			t.Errorf("%q leaked: %q", in, out)
+		}
+		if strings.Count(out, "(") != strings.Count(out, ")") && strings.Contains(in, "(") {
+			t.Errorf("%q left an unmatched bracket: %q", in, out)
+		}
+	}
+	out, _ := e.Tokenize("call (212) 734-2196 now")
+	if !strings.HasPrefix(out, "call ") || strings.Contains(out, "(") {
+		t.Errorf("expected both brackets replaced, got %q", out)
+	}
+}
