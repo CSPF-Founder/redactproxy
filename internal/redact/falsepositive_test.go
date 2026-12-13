@@ -56,3 +56,14 @@ func TestPEM_CodeBetweenMarkersLeftAlone(t *testing.T) {
 		`k = "-----BEGIN PRIVATE KEY-----\n" + "` + body + `" + "\n-----END PRIVATE KEY-----"`: body,
 	})
 }
+
+// Windows cabinet files are file names, like .py and .md; a real .cab
+// host with any URL context is still a host.
+func TestDomain_CabFileLeftAlone(t *testing.T) {
+	checkLeftAlone(t, []string{"Downloading en.cab and de-de.cab", "expand kb5005565-x64.cab"})
+	checkRedacted(t, map[string]string{
+		"https://cdn.mytaxi.cab/x": "mytaxi",
+		"www.mytaxi.cab":           "mytaxi",
+		"api.mytaxi.cab":           "mytaxi",
+	})
+}
