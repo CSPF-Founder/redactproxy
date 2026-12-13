@@ -43,9 +43,9 @@ every `rules` and `tokens` subcommand.
 | `--upstream` | `upstream.txt`, else `https://api.anthropic.com` | the API base URL to proxy to |
 | `--disable` | none | comma-separated categories to disable for this run only |
 | `--debug-level` | `off` | `off`, `new`, `replacements`, `full`; see [Debug logging](../security/debug-logging.md) |
-| `--debug-log-max-mb` | `10` | size at which `debug.log` is gzipped and restarted |
-| `--max-body-mb` | `64` | maximum request/response body this proxy will buffer |
-| `--max-concurrent` | `16` | maximum requests actively buffering a body at once |
+| `--debug-log-max-mb` | `10` | size at which `debug.log` is gzipped and restarted; `0` uses the default |
+| `--max-body-mb` | `64` | maximum request/response body this proxy will buffer; `0` uses the default |
+| `--max-concurrent` | `16` | maximum requests actively buffering a body at once (more get a `503`); `0` uses the default |
 
 `--listen` is validated as loopback at startup. `127.0.0.1`, `::1` and
 `localhost` are accepted; anything else, including the bare `:8787`

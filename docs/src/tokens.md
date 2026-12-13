@@ -110,7 +110,8 @@ CLI, so they behave identically. Two differences worth knowing:
 - The console's `block`/`allow` are the simplified form. Everything
   after the verb is one literal value, so `rules block XYZ Another Corp`
   works without quoting, but there is no `--regex`, `--domain` or
-  `--note`. Use the standalone CLI in a second terminal for those.
+  `--note`: the console refuses them rather than saving them as text.
+  Use the standalone CLI in a second terminal for those.
 - `rules` commands would work from another terminal anyway, since
   `rules.json` is not lock-held. They are here for parity. The token
   commands are the ones that genuinely need the console.

@@ -243,8 +243,10 @@ the Messages API, so the system prompt gap applies.
 
 ## Running both agents in one folder
 
-Answer **3) Both** and the wizard writes both `.claude/settings.local.json`
-and `opencode.json`, and offers both `CLAUDE.md` and `AGENTS.md`. One
+Answer **3) Both** and the wizard writes `.claude/settings.local.json`
+and offers both `CLAUDE.md` and `AGENTS.md`. It writes `opencode.json`
+too with z.ai; for Claude or a provider you enter by hand it prints the
+OpenCode values instead, as above. One
 proxy serves both agents, since they share the engagement and its
 placeholders. With z.ai, Claude Code uses z.ai's Anthropic endpoint and
 OpenCode the API you chose. The wizard asks for the key once, "for

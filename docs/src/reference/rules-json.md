@@ -91,7 +91,9 @@ Arrays of entries.
 | `note` | string | omitted | free text explaining why the entry exists |
 | `is_domain` | bool | omitted | block entries only; give the value structure-preserving domain treatment |
 
-**Block** entries match case-insensitively as a substring.
+**Block** entries match case-insensitively as a substring. A `regex`
+entry is used as written, so it is case-sensitive unless it starts with
+`(?i)`.
 **Allow** entries match the exact value only, case-insensitively. An
 entry for a domain also covers the hosts under it; an entry for a host
 covers only that host. A `regex` allow entry is matched against what a

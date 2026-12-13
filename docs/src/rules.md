@@ -56,6 +56,9 @@ Or use a regex:
 redactproxy rules block --regex --note "customer VPN range" '10\.42\.\d+\.\d+'
 ```
 
+A regex is used exactly as written, so it is **case-sensitive** unless
+you start it with `(?i)`: `'(?i)project\s+falcon\d+'`.
+
 ### Blocking a domain
 
 By default `rules block` treats its value as opaque text: matched and
@@ -104,6 +107,11 @@ host under it: `mylab.internal` also leaves `box.mylab.internal` and
 `box.mylab.internal`, covers only that host and email addresses at it,
 so `db.mylab.internal` is still redacted. `--domain` is for block
 entries only.
+
+An allow entry does not undo a block entry it merely contains. With
+`XYZCorp` blocked, allowing `XYZCorp-lab` still leaves `XYZCorp`
+redacted inside it, because the block entry matches the substring. To
+keep `XYZCorp-lab`, make the block entry narrower.
 
 Allowing a host shows its domain. With `box.mylab.internal` allowed,
 the model can work out that the placeholder in `db.<placeholder>.internal`
@@ -160,8 +168,13 @@ Disabling a detector is a real reduction in protection, so the proxy
 logs a warning line for it at startup and on every reload, rather than
 letting it scroll by as routine output.
 
-Two cases keep some redaction after a disable:
+Some values keep being redacted after a disable:
 
+- **Another detector catches them.** A few shapes match more than one
+  category: a Google API key is also caught as a bearer token, a GPP
+  `cpassword` and a machine account's hash by the password detectors,
+  and much of a connection string by the domain and email detectors.
+  Only with all of them off does the value go through.
 - **Secrets already replaced.** Passwords, bearer tokens, connection
   strings and other secrets found only by the label beside them are
   recognized by value once the proxy has replaced them, because the
