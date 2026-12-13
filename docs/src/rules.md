@@ -29,9 +29,10 @@ a couple of seconds. No restart, and no dropped in-flight request.
 > conversation starts. See
 > [Where rules do and don't reach back](./security/gaps.md#where-rules-do-and-dont-reach-back).
 
-If a reload finds `rules.json` invalid, the proxy logs the error and
-keeps the previous rules active rather than starting to send unredacted
-traffic.
+If a reload finds `rules.json` invalid, or the file has been removed,
+the proxy logs the error and keeps the previous rules active rather
+than starting to send unredacted traffic. A removed file applies again
+as soon as it is back; to run with no rules at all, restart the proxy.
 
 ## Blocking a value
 
@@ -40,7 +41,11 @@ redactproxy rules block "XYZCorp"
 ```
 
 A block entry matches **case-insensitively as a substring**, so
-`XYZCorp` also catches `XYZCorporation`. This is what you
+`XYZCorp` also catches `XYZCorporation`. The space in a multi-word
+entry matches any spacing, so `Acme Corp` also catches `Acme  Corp` and
+a line wrapped between the two words. Zero-width characters and soft
+hyphens inside a name, which text copied from web pages can carry, don't
+stop a match either. This is what you
 use for everything with no detectable shape: client names, trading
 names, product names, internal codenames, project names.
 

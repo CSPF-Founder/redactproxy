@@ -260,7 +260,8 @@ Three usual causes:
 2. **An allow entry is shadowing it.** An allow entry always overrides a
    block entry for the same value. `rules show` flags the pair.
 3. **The file didn't reload.** Check the proxy's output for
-   `rules.json reload failed; keeping previous rules active`, then run
+   `rules.json reload failed; keeping previous rules active` (or
+   `rules.json watch error … was removed`), then run
    `redactproxy rules validate`.
 
 ## `rules.json is invalid` on startup

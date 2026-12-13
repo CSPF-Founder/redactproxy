@@ -97,6 +97,14 @@ After the folder name this is the gap with the widest reach, because a
 company name turns up in URL paths, ticket references, code comments,
 commit messages and file names, none of which a detector can recognize.
 
+A block entry also has to be spelled the same way as the text. Spacing,
+letter case, zero-width characters and soft hyphens are allowed for, but
+other spellings are not: `Müller` written with a separate combining
+accent (as macOS file names store it), `\u00fc` escapes in raw JSON
+output, lookalike letters from another alphabet, or a defanged
+`acme[.]com`. Add those spellings as entries of their own if your data
+has them.
+
 ## The Messages API system prompt
 
 On the Messages API the system prompt travels in its own top-level
