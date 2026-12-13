@@ -3,10 +3,12 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
 )
@@ -28,21 +30,58 @@ import (
 // there to type into it, and because treating arbitrary redirected or
 // piped stdin as commands would be a surprising, unintended side effect
 // for a non-interactive launch.
+//
+// A launch with `&` from an interactive shell keeps the terminal as
+// stdin but runs as a background job, and a background job that reads
+// the terminal is stopped by the kernel (SIGTTIN), proxy and all. So
+// the console ignores SIGTTIN and reads only while the proxy is the
+// terminal's foreground job: in the background it waits, and after `fg`
+// it starts reading.
 func startConsole(store *tokenstore.Store, engagement, dbPath, rulesPath string) {
 	if !stdinIsTerminal() {
 		return
 	}
+	ignoreBackgroundTerminalRead()
 	fmt.Fprintln(os.Stderr, `Type here any time without stopping the proxy: "show", "remove <value>", "rules ...", "help".`)
-	go func() {
-		scanner := bufio.NewScanner(os.Stdin)
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if line == "" {
-				continue
-			}
-			handleConsoleLine(store, engagement, dbPath, rulesPath, line)
+	go consoleLoop(os.Stdin, stdinIsForeground, consoleForegroundPoll, func(line string) {
+		handleConsoleLine(store, engagement, dbPath, rulesPath, line)
+	})
+}
+
+// consoleForegroundPoll is how often a backgrounded console checks
+// whether it has been brought to the foreground.
+const consoleForegroundPoll = 250 * time.Millisecond
+
+// consoleLoop hands each non-empty line read from r to handle. It reads
+// only while foreground reports true, polling every poll until it does.
+// A read error while in the background (EIO, since SIGTTIN is ignored)
+// sends it back to waiting; end of input or any other error ends it.
+func consoleLoop(r io.Reader, foreground func() bool, poll time.Duration, handle func(string)) {
+	br := bufio.NewReader(r)
+	var pending strings.Builder
+	for {
+		for !foreground() {
+			time.Sleep(poll)
 		}
-	}()
+		chunk, err := br.ReadString('\n')
+		pending.WriteString(chunk)
+		if err == nil {
+			if line := strings.TrimSpace(pending.String()); line != "" {
+				handle(line)
+			}
+			pending.Reset()
+			continue
+		}
+		if errors.Is(err, io.EOF) {
+			if line := strings.TrimSpace(pending.String()); line != "" {
+				handle(line)
+			}
+			return
+		}
+		if foreground() {
+			return // a real read error, not a background one
+		}
+	}
 }
 
 func stdinIsTerminal() bool {

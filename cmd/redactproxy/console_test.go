@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
 )
@@ -162,5 +165,85 @@ func TestStartConsole_NonTerminalStdinReturnsImmediately(t *testing.T) {
 	})
 	if out != "" {
 		t.Fatalf("expected no console banner when stdin isn't a terminal, got: %s", out)
+	}
+}
+
+// scriptedReader returns each step's data and error in turn, then EOF.
+type scriptedReader struct {
+	steps []readStep
+}
+
+type readStep struct {
+	data string
+	err  error
+}
+
+func (s *scriptedReader) Read(p []byte) (int, error) {
+	if len(s.steps) == 0 {
+		return 0, io.EOF
+	}
+	st := s.steps[0]
+	s.steps = s.steps[1:]
+	return copy(p, st.data), st.err
+}
+
+// TestConsoleLoop_WaitsInBackgroundAndKeepsReadingAfterFg covers a proxy
+// started with `&`: while it is a background job a terminal read fails
+// (EIO, with SIGTTIN ignored), and the console must wait rather than
+// give up, then read normally once brought to the foreground. A line
+// typed across the failed read must arrive whole.
+func TestConsoleLoop_WaitsInBackgroundAndKeepsReadingAfterFg(t *testing.T) {
+	eio := errors.New("read /dev/stdin: input/output error")
+	r := &scriptedReader{steps: []readStep{
+		{data: "sh", err: eio},
+		{data: "ow\nhelp\n"},
+	}}
+	// Foreground answers: first wait check true (the read is attempted),
+	// then false after the EIO (so it is treated as background), then
+	// false once more in the wait loop, then true from then on.
+	answers := []bool{true, false, false}
+	foreground := func() bool {
+		if len(answers) == 0 {
+			return true
+		}
+		a := answers[0]
+		answers = answers[1:]
+		return a
+	}
+	var got []string
+	done := make(chan struct{})
+	go func() {
+		consoleLoop(r, foreground, time.Millisecond, func(line string) { got = append(got, line) })
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("consoleLoop did not return at end of input")
+	}
+	if want := []string{"show", "help"}; !slices.Equal(got, want) {
+		t.Fatalf("lines = %q, want %q", got, want)
+	}
+}
+
+// TestConsoleLoop_ForegroundReadErrorEnds confirms a read error while in
+// the foreground is not mistaken for a background one and retried
+// forever.
+func TestConsoleLoop_ForegroundReadErrorEnds(t *testing.T) {
+	r := &scriptedReader{steps: []readStep{{err: errors.New("boom")}, {data: "show\n"}}}
+	var got []string
+	consoleLoop(r, func() bool { return true }, time.Millisecond, func(line string) { got = append(got, line) })
+	if len(got) != 0 {
+		t.Fatalf("expected no lines after a foreground read error, got %q", got)
+	}
+}
+
+// TestConsoleLoop_HandlesUnterminatedLastLine keeps the old scanner's
+// behaviour of running a final line typed before Ctrl-D.
+func TestConsoleLoop_HandlesUnterminatedLastLine(t *testing.T) {
+	var got []string
+	consoleLoop(strings.NewReader("\n  \nshow"), func() bool { return true }, time.Millisecond, func(line string) { got = append(got, line) })
+	if want := []string{"show"}; !slices.Equal(got, want) {
+		t.Fatalf("lines = %q, want %q", got, want)
 	}
 }
