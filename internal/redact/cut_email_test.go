@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
 )
 
 func newCutEmailEngine(t *testing.T) *Engine {
@@ -82,5 +84,14 @@ func TestCutEmail_LeavesUnflaggedTextAlone(t *testing.T) {
 		if out != in {
 			t.Errorf("changed %q to %q", in, out)
 		}
+	}
+}
+
+// TestCutEmailLocalPass_GateCoversBothTokenKinds: the pass is skipped
+// unless the text has "@" + the domain token prefix, which must also
+// start a block token.
+func TestCutEmailLocalPass_GateCoversBothTokenKinds(t *testing.T) {
+	if !strings.HasPrefix(tokenstore.TokenCustomBlockPrefix, tokenstore.TokenDomainPrefix) {
+		t.Fatalf("block tokens no longer start with %q; cutEmailLocalPass's check misses them", tokenstore.TokenDomainPrefix)
 	}
 }

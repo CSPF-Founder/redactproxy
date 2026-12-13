@@ -543,7 +543,9 @@ var cutEmailLocalRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9._%+\-])([A-Za-z0-9._%
 // token that is the registrable domain, which gives the same key, and so
 // the same token, as the whole address would have.
 func (e *Engine) cutEmailLocalPass(text string) (string, error) {
-	if !strings.Contains(text, "@") {
+	// Both token kinds cutEmailLocalRe takes start with "tok"; the regex
+	// itself can't skip ahead, so most text is ruled out here.
+	if !strings.Contains(text, "@"+tokenstore.TokenDomainPrefix) {
 		return text, nil
 	}
 	matches := cutEmailLocalRe.FindAllStringSubmatchIndex(text, -1)
