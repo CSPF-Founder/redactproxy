@@ -702,3 +702,18 @@ func TestPromptYesNo_UnrecognizedAsksAgain(t *testing.T) {
 		}
 	}
 }
+
+// TestKnownCategoryName: --disable accepts what `rules disable` accepts
+// and nothing else.
+func TestKnownCategoryName(t *testing.T) {
+	for _, ok := range []string{"cloud", "cloud.aws", "allowlist", "allowlist.wellknown_platforms", "contact.email"} {
+		if !knownCategoryName(ok) {
+			t.Errorf("%q should be known", ok)
+		}
+	}
+	for _, bad := range []string{"bogus.cat", "cloud.", "cloud.aw", "Cloud", ""} {
+		if knownCategoryName(bad) {
+			t.Errorf("%q should not be known", bad)
+		}
+	}
+}

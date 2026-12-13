@@ -371,6 +371,9 @@ func runProxy(args []string) error {
 	if *disable != "" {
 		for s := range strings.SplitSeq(*disable, ",") {
 			if s = strings.TrimSpace(s); s != "" {
+				if !knownCategoryName(s) {
+					return fmt.Errorf("--disable: %q is not a known category or category.subcategory; run `redactproxy rules show` for the list", s)
+				}
 				cliDisabled = append(cliDisabled, s)
 			}
 		}
@@ -1044,6 +1047,18 @@ func debugLogPathFor(dataDir, engagement string) (string, error) {
 // a header Claude Code already attaches, forwarded through untouched by
 // buildUpstreamRequest) and lives in .claude/settings.local.json's env
 // block instead, written by offerProjectSettings.
+// knownCategoryName reports whether name is a category ("cloud") or a
+// category.subcategory ("cloud.aws") that exists, the same names
+// `rules disable` accepts.
+func knownCategoryName(name string) bool {
+	for _, c := range redact.AllCategoryInfo() {
+		if name == c.Category || name == c.Category+"."+c.Subcategory {
+			return true
+		}
+	}
+	return false
+}
+
 // checkUpstreamPlaceholder refuses the wizard's manual-provider
 // skeleton URL (manualUpstreamPlaceholder) left unedited, so the proxy
 // stops at startup with what to edit instead of starting and failing on
