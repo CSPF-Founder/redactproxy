@@ -313,6 +313,12 @@ tested against a realistic corpus (nmap, whois, dig, gobuster,
 Metasploit output) plus a corpus of false-positive traps. It is not a
 proof of coverage.
 
+One shape it knowingly passes: a cloud provider's own host names, such
+as `ec2-54-210-11-12.compute-1.amazonaws.com`, are on the built-in
+allowlist, so the client's address written in them goes out with the
+name. The same address written on its own is replaced. If those names
+matter on an engagement, add them with `rules block`.
+
 Two things nobody has built yet, if you want the gaps closed: a local
 named-entity model for names in prose, and more Windows and Active
 Directory artifacts (UNC paths, `domain\username`, LDAP DN components).

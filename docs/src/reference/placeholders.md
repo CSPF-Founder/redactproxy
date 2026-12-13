@@ -32,6 +32,10 @@ rahul.menon@xyzcorp-...        ->  user-428791a054d2@tok5198ede8bdbb1ada.interna
 10.42.7.19                     ->  198.18.0.19
 ```
 
+An address written into a host name is replaced inside it, in the same
+form: `ip-10-42-7-19.ec2.internal` becomes `ip-198-18-0-19.tok….internal`,
+and `grafana.10.42.7.19.nip.io` becomes `grafana.198.18.0.19.tok….io`.
+
 The subdomain, the shared org token across hostname and email, and the
 host octet all survive. That is what lets the model reason about
 relationships between hosts without ever seeing whose they are.
@@ -136,6 +140,12 @@ visually distinct.
 
 **Stable.** The same real value always maps to the same placeholder for
 the life of the engagement.
+
+**Domains come back in lower case.** `ACME.LOCAL` and `Mail.AcmeCorp.com`
+are restored as `acme.local` and `mail.acmecorp.com`. DNS doesn't care,
+but a few things do: a Kerberos realm is case-sensitive, so a `krb5.conf`
+or `kinit user@ACME.LOCAL` the model writes back can name `acme.local`
+and fail to find the realm. Check the case before running those.
 
 **Random, not derived.** Placeholders come from `crypto/rand`. There is
 nothing in one to reverse, and no information about the value it stands
