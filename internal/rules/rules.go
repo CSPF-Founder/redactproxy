@@ -538,8 +538,9 @@ func compileEntry(e Entry, exactMatch bool) (*regexp.Regexp, error) {
 }
 
 // blockLiteralPattern quotes a literal block value, letting each run of
-// whitespace in it match any run of whitespace: "Acme Corp" also matches
-// "Acme  Corp" and a line wrapped as "Acme\nCorp". A single-word value
+// whitespace in it match any run of whitespace, Unicode spaces such as
+// the no-break space in PDF and HTML text included: "Acme Corp" also
+// matches "Acme  Corp" and a line wrapped as "Acme\nCorp". A single-word value
 // compiles exactly as before.
 func blockLiteralPattern(v string) string {
 	words := strings.Fields(v)
@@ -549,5 +550,5 @@ func blockLiteralPattern(v string) string {
 	for i, w := range words {
 		words[i] = regexp.QuoteMeta(w)
 	}
-	return strings.Join(words, `\s+`)
+	return strings.Join(words, `[\s\p{Zs}]+`)
 }

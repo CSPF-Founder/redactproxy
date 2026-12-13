@@ -746,7 +746,7 @@ func TestCompile_BlockLiteralMatchesAnyWhitespace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{"Acme Corp", "acme\nCORP", "Acme \t Corp"} {
+	for _, s := range []string{"Acme Corp", "acme\nCORP", "Acme \t Corp", "Acme\u00a0Corp", "Acme\u202fCorp"} {
 		if !c.Block[0].MatchString(s) {
 			t.Errorf("block %q should match %q", c.Block[0], s)
 		}

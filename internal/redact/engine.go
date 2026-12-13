@@ -231,6 +231,7 @@ func (e *Engine) Tokenize(text string) (string, error) {
 		return "", fmt.Errorf("text contains invalid UTF-8")
 	}
 
+	key := text // the cache key: the text as given, before the backstop rewrites it
 	text, preCacheable, err := e.domainBackstopPass(text)
 	if err != nil {
 		return "", err
@@ -268,7 +269,7 @@ func (e *Engine) Tokenize(text string) (string, error) {
 	}
 
 	if cacheable {
-		e.cache.put(text, result, gen, labelVer)
+		e.cache.put(key, result, gen, labelVer)
 	}
 	return result, nil
 }
@@ -1175,9 +1176,11 @@ func (e *Engine) detokenizeDomainTokens(text string, dbg *debuglog.Logger) strin
 			if suffix != "" {
 				echoed := "." + suffix
 				// Only a whole suffix: "tok….company" must not lose
-				// ".com" and come back as "acmecorp.company".
+				// ".com" and come back as "acmecorp.company". Only a
+				// letter or digit continues it: "tok….com-subs.txt" is
+				// the suffix followed by a dash.
 				if after := text[end:]; strings.HasPrefix(after, echoed) &&
-					(len(after) == len(echoed) || !isLabelByte(after[len(echoed)])) {
+					(len(after) == len(echoed) || !isAlnumByte(after[len(echoed)])) {
 					end += len(echoed)
 				}
 			}

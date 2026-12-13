@@ -92,11 +92,11 @@ func NewDomainBackstop(forced map[string]bool) Detector {
 		if !ok || label == "" || suffix == "" {
 			continue // a bare name; the block detector and domain detector cover it
 		}
-		// The trailing [.-] plus a label character keeps this to a
-		// value followed by more labels, so an ordinary mention ending
-		// the host ("portal.acmecorp.com", "acmecorp.com.") stays with
-		// the domain detector.
-		pat := `(?i)` + regexp.QuoteMeta(label) + `[.\-]` + strings.ReplaceAll(regexp.QuoteMeta(suffix), `\.`, `[.\-]`) + `[.\-][a-z0-9]`
+		// The trailing [._-] plus a letter or digit keeps this to a value
+		// followed by more of a name (another label, "_full", "-subs"),
+		// so an ordinary mention ending the host ("portal.acmecorp.com",
+		// "acmecorp.com.") stays with the domain detector.
+		pat := `(?i)` + regexp.QuoteMeta(label) + `[.\-]` + strings.ReplaceAll(regexp.QuoteMeta(suffix), `\.`, `[.\-]`) + `[._\-][a-z0-9]`
 		d.entries = append(d.entries, backstopEntry{re: regexp.MustCompile(pat), registrable: registrable, suffix: suffix})
 	}
 	return d
@@ -122,12 +122,14 @@ func (d domainBackstop) backstopDetections(text string) []Detection {
 	for _, en := range d.entries {
 		for _, loc := range en.re.FindAllStringIndex(text, -1) {
 			loc[1] -= 2 // the separator and label character after the value
-			if loc[0] > 0 && isLabelByte(text[loc[0]-1]) {
+			if loc[0] > 0 && isAlnumByte(text[loc[0]-1]) {
 				continue // "notacmecorp.com": part of a longer label
 			}
 			val := text[loc[0]:loc[1]]
 			if strings.EqualFold(val, en.registrable) {
-				suffix := text[loc[1]-len(en.suffix) : loc[1]]
+				// The suffix as stored (lower case), which is what
+				// Detokenize compares the echoed suffix with.
+				suffix := en.suffix
 				out = append(out, Detection{
 					Start: loc[0], End: loc[1],
 					Lookups: []lookup{{Real: en.registrable, Type: tokenstore.EntityDomain}},
@@ -141,7 +143,7 @@ func (d domainBackstop) backstopDetections(text string) []Detection {
 	return out
 }
 
-// isLabelByte reports whether c can be part of a DNS label.
-func isLabelByte(c byte) bool {
-	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_'
+// isAlnumByte reports whether c is an ASCII letter or digit.
+func isAlnumByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
 }

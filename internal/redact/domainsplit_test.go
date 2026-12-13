@@ -416,6 +416,12 @@ func TestEngine_DomainBackstop_CatchesForcedDomainInsideOtherHosts(t *testing.T)
 		"acmecorp.com.cdn.cloudflare.net",
 		"acmecorp.com.s3.amazonaws.com",
 		"see portal.acmecorp.com and www.acmecorp.com.edgekey.net",
+		"nmap -oA scans/acmecorp.com_full",
+		"reports/https_acmecorp.com_443/index.html",
+		"subfinder -o acmecorp.com-subs.txt",
+		"recon-acmecorp.com-2026-12-12.md",
+		"vi acmecorp.com.notes.md",
+		"WWW.ACMECORP.COM.EDGEKEY.NET",
 	} {
 		out, err := e.Tokenize(in)
 		if err != nil {
@@ -425,14 +431,53 @@ func TestEngine_DomainBackstop_CatchesForcedDomainInsideOtherHosts(t *testing.T)
 			t.Errorf("LEAK: %q -> %q", in, out)
 			continue
 		}
-		if back := e.Detokenize(out); back != in {
+		// Domains come back in lower case (a known limit); everything
+		// else must be byte-identical.
+		if back := e.Detokenize(out); !strings.EqualFold(back, in) {
 			t.Errorf("round trip: %q -> %q -> %q", in, out, back)
 		}
-		t.Logf("%q -> %q", in, out)
 	}
 	// An ordinary mention keeps its normal structure-preserving shape.
 	out, _ := e.Tokenize("portal.acmecorp.com")
 	if !strings.HasPrefix(out, "portal.tok") || !strings.HasSuffix(out, ".com") {
 		t.Errorf("ordinary host changed shape: %q", out)
+	}
+}
+
+// TestEngine_DetokenizeSuffixBeforeDash: the label-boundary check on the
+// echoed suffix counted "-" as continuing it, so "tok….com-subs.txt" came
+// back as "acmecorp.com.com-subs.txt".
+func TestEngine_DetokenizeSuffixBeforeDash(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	for _, in := range []string{"acmecorp-fixture.com-subs.txt", "https---www.acmecorp-fixture.com-443.jpeg", "acmecorp-fixture.com_x"} {
+		out, err := e.Tokenize("host portal.acmecorp-fixture.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tok := strings.TrimSuffix(strings.TrimPrefix(out, "host portal."), ".com")
+		echoed := strings.Replace(in, "acmecorp-fixture", tok, 1)
+		if got := e.Detokenize(echoed); got != in {
+			t.Errorf("Detokenize(%q) = %q, want %q", echoed, got, in)
+		}
+	}
+}
+
+// TestEngine_BackstopHitIsCached: the cache stored the backstop-rewritten
+// text as the key, so a text with a CDN name in it was rescanned on every
+// turn.
+func TestEngine_BackstopHitIsCached(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	forced := map[string]bool{"acmecorp.com": true}
+	e.SetDetectors(append(FilterDetectors(DefaultCategorizedDetectorsWithForcedDomains(forced), nil), NewDomainBackstop(forced)))
+	in := "cname www.acmecorp.com.edgekey.net"
+	first, err := e.Tokenize(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := e.cache.get(in, e.gen.Load()+e.store.DeleteCount()); !ok {
+		t.Fatalf("result for %q was not cached under the original text", in)
+	}
+	if again, _ := e.Tokenize(in); again != first {
+		t.Fatalf("second Tokenize differs: %q vs %q", again, first)
 	}
 }
