@@ -129,9 +129,9 @@ func checkBody(raw []byte) error {
 	if !utf8.Valid(raw) {
 		return shapeErrorf("request body contains invalid UTF-8")
 	}
-	if dup, err := findDuplicateKey(raw); err != nil {
+	if dup, found, err := findDuplicateKey(raw); err != nil {
 		return fmt.Errorf("checking for duplicate JSON keys: %w", err)
-	} else if dup != "" {
+	} else if found {
 		return shapeErrorf("request body contains a duplicate JSON key %q; blocking rather than risking the redactor and the real API server resolving it to two different values", dup)
 	}
 	return nil
