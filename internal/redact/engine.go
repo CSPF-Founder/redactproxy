@@ -203,12 +203,12 @@ func (e *Engine) Tokenize(text string) (string, error) {
 	// contains that secret; otherwise the cached output is still exact.
 	gen := e.gen.Load() + e.store.DeleteCount()
 	labelVer := e.store.LabelOnlyVersion()
-	if cached, ver, ok := e.cache.get(text, gen); ok {
+	if cached, ver, kept, ok := e.cache.get(text, gen); ok && !e.anyKnownNow(kept) {
 		if ver == labelVer {
 			return cached, nil
 		}
 		if !e.knownAddedSinceIn(text, ver) {
-			e.cache.put(text, cached, gen, labelVer)
+			e.cache.put(text, cached, kept, gen, labelVer)
 			return cached, nil
 		}
 	}
@@ -232,7 +232,7 @@ func (e *Engine) Tokenize(text string) (string, error) {
 	}
 
 	key := text // the cache key: the text as given, before the backstop rewrites it
-	text, preCacheable, err := e.domainBackstopPass(text)
+	text, keptPre, err := e.domainBackstopPass(text)
 	if err != nil {
 		return "", err
 	}
@@ -246,11 +246,11 @@ func (e *Engine) Tokenize(text string) (string, error) {
 	dets = e.filterAlreadyTokenized(dets, text)
 	dets = resolveOverlaps(dets)
 
-	result, cacheable, err := e.applyDetections(text, dets)
+	result, kept, err := e.applyDetections(text, dets)
 	if err != nil {
 		return "", err
 	}
-	cacheable = cacheable && preCacheable
+	kept = append(kept, keptPre...)
 
 	// Unconditional final pass: re-scan the block patterns against the
 	// already-substituted output; see blockListSafetyPass's doc comment
@@ -268,22 +268,35 @@ func (e *Engine) Tokenize(text string) (string, error) {
 		return "", err
 	}
 
-	if cacheable {
-		e.cache.put(key, result, gen, labelVer)
-	}
+	e.cache.put(key, result, kept, gen, labelVer)
 	return result, nil
+}
+
+// anyKnownNow reports whether any of kept, the path-segment domains a
+// cached result left as plain text (see PreserveIfUnknown), has a token
+// now. Such a result is exact only while none of them does: the first
+// one minted anywhere turns that text's copy of it into a token too.
+// The store only gains values between two equal generations (a removal
+// bumps the generation), so checking these few values is all a hit needs.
+func (e *Engine) anyKnownNow(kept []string) bool {
+	for _, real := range kept {
+		if _, ok := e.store.LookupToken(real); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // applyDetections substitutes every detection in dets (already
 // allow-filtered and overlap-resolved by the caller) into text, minting
-// whatever tokens are new. Returns the substituted text and whether the
-// result is safe to cache; see Tokenize's doc comment on
-// PreserveIfUnknown for why that's sometimes false. Factored out of
+// whatever tokens are new. Returns the substituted text and the real
+// values of the PreserveIfUnknown detections it left as plain text: the
+// result stays exact only while none of those has a token (see
+// Engine.anyKnownNow). Factored out of
 // Tokenize so blockListSafetyPass's final pass can reuse the exact same
 // mint/format/debug-log path rather than a second, subtly-divergent copy
 // of it.
-func (e *Engine) applyDetections(text string, dets []Detection) (result string, cacheable bool, err error) {
-	cacheable = true
+func (e *Engine) applyDetections(text string, dets []Detection) (result string, kept []string, err error) {
 
 	// PreserveIfUnknown's own contract is "established ... in this call
 	// or a prior one" (see its doc comment), but dets is processed
@@ -323,7 +336,6 @@ func (e *Engine) applyDetections(text string, dets []Detection) (result string, 
 	last := 0
 	for _, d := range dets {
 		if d.PreserveIfUnknown {
-			cacheable = false
 			_, inStore := e.store.LookupToken(d.Lookups[0].Real)
 			if !inStore && !establishedThisCall[d.Lookups[0].Real] {
 				// Not already an established real value elsewhere (this
@@ -331,6 +343,7 @@ func (e *Engine) applyDetections(text string, dets []Detection) (result string, 
 				// domain-shaped path segment, not a real second domain.
 				// Leave it as literal text: don't write a replacement,
 				// don't advance last, don't mint a token for it.
+				kept = append(kept, d.Lookups[0].Real)
 				continue
 			}
 		}
@@ -371,7 +384,7 @@ func (e *Engine) applyDetections(text string, dets []Detection) (result string, 
 		// coverage, not something to paper over.
 		tokens, mintErr := e.store.MintAndRegisterSpan(reals, types, buildSpan)
 		if mintErr != nil {
-			return "", false, fmt.Errorf("tokenize %q: %w", text[d.Start:d.End], mintErr)
+			return "", nil, fmt.Errorf("tokenize %q: %w", text[d.Start:d.End], mintErr)
 		}
 		replacement := buildSpan(tokens)
 		// NewValue is logged AFTER Format runs (not inside the mint loop
@@ -400,7 +413,7 @@ func (e *Engine) applyDetections(text string, dets []Detection) (result string, 
 		last = d.End
 	}
 	sb.WriteString(text[last:])
-	return sb.String(), cacheable, nil
+	return sb.String(), kept, nil
 }
 
 // blockListSafetyPass is an unconditional final backstop: after every
@@ -476,7 +489,7 @@ func (e *Engine) blockListSafetyPass(text string) (string, error) {
 // main pass. Done first because the main pass would otherwise take the
 // whole host as one domain under its own registrable part (edgekey.net,
 // cloudflare.net) and keep, or mangle, the client's labels in it.
-func (e *Engine) domainBackstopPass(text string) (string, bool, error) {
+func (e *Engine) domainBackstopPass(text string) (string, []string, error) {
 	var dets []Detection
 	for _, d := range *e.detectors.Load() {
 		if b, ok := d.(domainBackstop); ok {
@@ -484,12 +497,12 @@ func (e *Engine) domainBackstopPass(text string) (string, bool, error) {
 		}
 	}
 	if len(dets) == 0 {
-		return text, true, nil
+		return text, nil, nil
 	}
 	dets = e.filterAllowed(dets, text)
 	dets = e.filterAlreadyTokenized(dets, text)
 	if len(dets) == 0 {
-		return text, true, nil
+		return text, nil, nil
 	}
 	return e.applyDetections(text, resolveOverlaps(dets))
 }

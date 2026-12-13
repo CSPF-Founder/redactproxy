@@ -67,7 +67,10 @@ type tokenizeCache struct {
 type tokenizeCacheEntry struct {
 	key   tokenizeCacheKey
 	value string
-	gen   uint64
+	// kept lists the path-segment domains value left as plain text; see
+	// Engine.anyKnownNow.
+	kept []string
+	gen  uint64
 	// labelVer is the store's label-only version the value was computed
 	// under; see Engine.Tokenize for how a newer one is handled.
 	labelVer uint64
@@ -85,33 +88,33 @@ func newTokenizeCache() *tokenizeCache {
 // without this check has a real race with a live SetDetectors/
 // SetAllowPatterns reload, and why comparing generations (not just
 // calling clear() at reload time) is what actually closes it.
-func (c *tokenizeCache) get(text string, gen uint64) (value string, labelVer uint64, ok bool) {
+func (c *tokenizeCache) get(text string, gen uint64) (value string, labelVer uint64, kept []string, ok bool) {
 	key := sha256.Sum256([]byte(text))
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	el, found := c.items[key]
 	if !found {
-		return "", 0, false
+		return "", 0, nil, false
 	}
 	entry := el.Value.(*tokenizeCacheEntry)
 	if entry.gen != gen {
-		return "", 0, false // stale generation -- treat as a miss, not an error
+		return "", 0, nil, false // stale generation -- treat as a miss, not an error
 	}
 	c.ll.MoveToFront(el)
-	return entry.value, entry.labelVer, true
+	return entry.value, entry.labelVer, entry.kept, true
 }
 
-func (c *tokenizeCache) put(text, value string, gen, labelVer uint64) {
+func (c *tokenizeCache) put(text, value string, kept []string, gen, labelVer uint64) {
 	key := sha256.Sum256([]byte(text))
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if el, ok := c.items[key]; ok {
 		entry := el.Value.(*tokenizeCacheEntry)
-		entry.value, entry.gen, entry.labelVer = value, gen, labelVer
+		entry.value, entry.kept, entry.gen, entry.labelVer = value, kept, gen, labelVer
 		c.ll.MoveToFront(el)
 		return
 	}
-	el := c.ll.PushFront(&tokenizeCacheEntry{key: key, value: value, gen: gen, labelVer: labelVer})
+	el := c.ll.PushFront(&tokenizeCacheEntry{key: key, value: value, kept: kept, gen: gen, labelVer: labelVer})
 	c.items[key] = el
 	if c.ll.Len() > tokenizeCacheCapacity {
 		oldest := c.ll.Back()

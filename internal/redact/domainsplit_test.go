@@ -474,7 +474,7 @@ func TestEngine_BackstopHitIsCached(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, ok := e.cache.get(in, e.gen.Load()+e.store.DeleteCount()); !ok {
+	if _, _, _, ok := e.cache.get(in, e.gen.Load()+e.store.DeleteCount()); !ok {
 		t.Fatalf("result for %q was not cached under the original text", in)
 	}
 	if again, _ := e.Tokenize(in); again != first {

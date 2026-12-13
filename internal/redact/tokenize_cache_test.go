@@ -78,7 +78,7 @@ func TestTokenizeCache_EvictsOldestPastCapacity(t *testing.T) {
 	c := newTokenizeCache()
 	const overshoot = 50
 	for i := range tokenizeCacheCapacity + overshoot {
-		c.put(fmt.Sprintf("distinct text %d", i), "out", 0, 0)
+		c.put(fmt.Sprintf("distinct text %d", i), "out", nil, 0, 0)
 	}
 	if got := c.len(); got != tokenizeCacheCapacity {
 		t.Fatalf("cache grew to %d entries; it must stay capped at %d", got, tokenizeCacheCapacity)
@@ -88,11 +88,11 @@ func TestTokenizeCache_EvictsOldestPastCapacity(t *testing.T) {
 	// eviction has to be least-recently-used, not arbitrary, or the
 	// entries that actually repeat (the system prompt and CLAUDE.md note,
 	// resent on literally every request) would be the ones thrown away.
-	if _, _, ok := c.get("distinct text 0", 0); ok {
+	if _, _, _, ok := c.get("distinct text 0", 0); ok {
 		t.Error("expected the oldest entry to have been evicted")
 	}
 	newest := fmt.Sprintf("distinct text %d", tokenizeCacheCapacity+overshoot-1)
-	if _, _, ok := c.get(newest, 0); !ok {
+	if _, _, _, ok := c.get(newest, 0); !ok {
 		t.Error("expected the most recently added entry to still be resident")
 	}
 }
@@ -105,18 +105,18 @@ func TestTokenizeCache_EvictsOldestPastCapacity(t *testing.T) {
 func TestTokenizeCache_RecentUseDefersEviction(t *testing.T) {
 	c := newTokenizeCache()
 	const keepMe = "the system prompt, resent every turn"
-	c.put(keepMe, "out", 0, 0)
+	c.put(keepMe, "out", nil, 0, 0)
 
 	for i := range tokenizeCacheCapacity - 1 {
-		c.put(fmt.Sprintf("churn %d", i), "out", 0, 0)
-		if _, _, ok := c.get(keepMe, 0); !ok {
+		c.put(fmt.Sprintf("churn %d", i), "out", nil, 0, 0)
+		if _, _, _, ok := c.get(keepMe, 0); !ok {
 			t.Fatalf("the repeatedly-read entry was evicted after %d insertions", i+1)
 		}
 	}
 	// One more insertion overflows capacity; the entry read on every
 	// iteration above must not be the one that goes.
-	c.put("churn final", "out", 0, 0)
-	if _, _, ok := c.get(keepMe, 0); !ok {
+	c.put("churn final", "out", nil, 0, 0)
+	if _, _, _, ok := c.get(keepMe, 0); !ok {
 		t.Fatal("a repeatedly-read entry was evicted ahead of colder ones; eviction is not LRU")
 	}
 }
@@ -266,18 +266,18 @@ func TestTokenizeCache_PreserveIfUnknownNeverCached(t *testing.T) {
 // generation correctly treats it as a miss rather than serving it.
 func TestTokenizeCache_StaleGenerationEntryTreatedAsMiss(t *testing.T) {
 	c := newTokenizeCache()
-	c.put("some text", "old-answer-computed-under-gen-1", 1, 0)
+	c.put("some text", "old-answer-computed-under-gen-1", nil, 1, 0)
 
-	if _, _, ok := c.get("some text", 1); !ok {
+	if _, _, _, ok := c.get("some text", 1); !ok {
 		t.Fatal("expected a hit when looking up under the SAME generation it was stored with")
 	}
-	if _, _, ok := c.get("some text", 2); ok {
+	if _, _, _, ok := c.get("some text", 2); ok {
 		t.Fatal("expected a miss when looking up under a NEWER generation than the entry was stored with; this is the exact stale-cache-survives-a-reload scenario the generation tag exists to prevent")
 	}
 
 	// A fresh put() under the new generation must then be servable.
-	c.put("some text", "new-answer-computed-under-gen-2", 2, 0)
-	if got, _, ok := c.get("some text", 2); !ok || got != "new-answer-computed-under-gen-2" {
+	c.put("some text", "new-answer-computed-under-gen-2", nil, 2, 0)
+	if got, _, _, ok := c.get("some text", 2); !ok || got != "new-answer-computed-under-gen-2" {
 		t.Fatalf("expected the gen-2 entry to be a hit under gen 2, got value=%q ok=%v", got, ok)
 	}
 }
@@ -311,7 +311,7 @@ func TestEngine_ConcurrentReloadNeverServesStaleGenerationAnswer(t *testing.T) {
 	// for this text, tagged with the CURRENT (about to be stale)
 	// generation, holding the pre-reload (unredacted) answer.
 	genBeforeReload := e.gen.Load()
-	e.cache.put(text, text, genBeforeReload, 0)
+	e.cache.put(text, text, nil, genBeforeReload, 0)
 
 	// Now the operator enables email detection.
 	e.SetDetectors(DefaultDetectors())

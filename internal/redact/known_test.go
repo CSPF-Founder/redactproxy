@@ -146,7 +146,7 @@ func TestKnownValues_CacheAfterNewSecret(t *testing.T) {
 		t.Fatalf("unrelated text changed: %q", out2)
 	}
 	gen := e.gen.Load() + store.DeleteCount()
-	if _, ver, ok := e.cache.get(other, gen); !ok || ver != store.LabelOnlyVersion() {
+	if _, ver, _, ok := e.cache.get(other, gen); !ok || ver != store.LabelOnlyVersion() {
 		t.Fatalf("unrelated text should stay cached and move to the new version: ok %v ver %d want %d", ok, ver, store.LabelOnlyVersion())
 	}
 }
