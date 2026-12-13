@@ -92,7 +92,9 @@ silently do the wrong thing:
       substring), so "XyzExampleCorp" also catches "XyzExampleCorporation".
     redactproxy rules allow  [--engagement NAME] [--data-dir DIR] [--regex] [--note "..."] <value>
       never redact this: matches ONLY this EXACT value (case-insensitive),
-      deliberately narrower than block since this reduces protection.
+      deliberately narrower than block since this reduces protection. A
+      domain also covers the hosts under it ("mylab.internal" covers
+      "box.mylab.internal"); a host covers only that host.
     redactproxy rules remove [--engagement NAME] [--data-dir DIR] <value>
       removes the value from block and/or allow, whichever it's in.
 

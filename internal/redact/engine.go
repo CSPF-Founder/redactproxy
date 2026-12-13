@@ -188,7 +188,7 @@ func (e *Engine) Tokenize(text string) (string, error) {
 		return "", err
 	}
 	dets = append(dets, e.knownValueDetections(text)...)
-	dets = e.filterAllowed(dets)
+	dets = e.filterAllowed(dets, text)
 	dets = e.filterAlreadyTokenized(dets, text)
 	dets = resolveOverlaps(dets)
 
@@ -406,7 +406,7 @@ func (e *Engine) blockListSafetyPass(text string) (string, error) {
 	// detections were -- see filterAlreadyTokenized's doc comment. That
 	// precedence/protection can't be allowed to quietly differ between
 	// the two passes.
-	dets = e.filterAllowed(dets)
+	dets = e.filterAllowed(dets, text)
 	dets = e.filterAlreadyTokenized(dets, text)
 	if len(dets) == 0 {
 		return text, nil
@@ -457,7 +457,7 @@ func (e *Engine) cutEmailLocalPass(text string) (string, error) {
 		}
 		dets = append(dets, simpleDetection(start, end, local+"@"+strings.ToLower(real), tokenstore.EntityEmailLocal))
 	}
-	dets = e.filterAllowed(dets)
+	dets = e.filterAllowed(dets, text)
 	dets = e.filterAlreadyTokenized(dets, text)
 	if len(dets) == 0 {
 		return text, nil
@@ -518,24 +518,44 @@ func (e *Engine) collectDetections(text string) ([]Detection, error) {
 
 // filterAllowed drops every Detection with at least one Lookup whose
 // Real value matches an allow-list pattern (see SetAllowPatterns).
-func (e *Engine) filterAllowed(dets []Detection) []Detection {
+//
+// A domain Lookup holds only the registrable domain, so on its own an
+// allow entry for "mylab.internal" covers every host under it while one
+// for a single host, "box.mylab.internal", matched nothing at all. For
+// a detection that carries a domain, the host it matched (the part after
+// any "@") is therefore checked too, so a host entry covers that host.
+func (e *Engine) filterAllowed(dets []Detection, text string) []Detection {
 	patterns := *e.allowPatterns.Load()
 	if len(patterns) == 0 {
 		return dets
 	}
+	matches := func(v string) bool {
+		for _, re := range patterns {
+			if re.MatchString(v) {
+				return true
+			}
+		}
+		return false
+	}
 	out := dets[:0]
 	for _, d := range dets {
 		allowed := false
+		hasDomain := false
 		for _, lk := range d.Lookups {
-			for _, re := range patterns {
-				if re.MatchString(lk.Real) {
-					allowed = true
-					break
-				}
+			if lk.Type == tokenstore.EntityDomain {
+				hasDomain = true
 			}
-			if allowed {
+			if matches(lk.Real) {
+				allowed = true
 				break
 			}
+		}
+		if !allowed && hasDomain && d.Start >= 0 && d.End <= len(text) && d.Start < d.End {
+			host := text[d.Start:d.End]
+			if at := strings.LastIndexByte(host, '@'); at >= 0 {
+				host = host[at+1:]
+			}
+			allowed = matches(strings.ToLower(host))
 		}
 		if !allowed {
 			out = append(out, d)
