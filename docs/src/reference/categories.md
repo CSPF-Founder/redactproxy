@@ -173,13 +173,18 @@ such as `Oracle 11.2.0.4` or `plugin before 3.5.2.5` has the shape of an
 IPv4 address, and vulnerability work depends on reading versions. Such a
 number stays readable when the words around it mark it as a version:
 
-- `version`, `ver`, `fixed in` or `prior to` before it, or a comparison
-  (`<=`, `>=`, `~>`);
+- `version`, `ver`, `fixed in` or `prior to` before it;
 - a report label: `**Version:**`, `<version>`, `{"version": ...}`;
 - `and earlier`, `or below`, `and later` after it;
-- `before`, `through`, `up to`, `including` or `until`, but only after a
-  software word (`plugin`, `versions`, or CVE wording such as `affects`)
-  and with no host word (`hosts`, `servers`, `subnet`) in between.
+- a comparison (`<`, `<=`, `>=`, `~>`) right after a product name, as in
+  `WebLogic <= 12.2.1.3`;
+- `before`, `through`, `up to`, `including`, `until` or a comparison, but
+  only after a software word (`plugin`, `versions`, or CVE wording such
+  as `affects`) and with no host word (`hosts`, `servers`, `subnet`,
+  `via`, `pivot`) in between.
+
+An `==` and a table cell next to a `Version` column are not cues: an
+address there stays redacted.
 
 In a range, the end is treated like the start: `versions 2.3.15.1
 through 2.3.32.1` stays readable, `10.20.30.1 through 10.20.31.254` is
