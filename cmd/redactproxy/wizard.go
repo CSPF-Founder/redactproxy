@@ -117,7 +117,9 @@ func runWizard(args []string) error {
 	// upgrade.
 	total += promptLines(reader, "Domains (one per line, blank line to finish):", "wizard "+dateStr+", domain", true, &newEntries)
 
-	attachments, images := offerMediaSettings(reader, path)
+	fmt.Println()
+	client := offerClientChoice(reader)
+	media := offerMediaSettings(reader, path, client)
 
 	if err := rules.WithLock(path, func() error {
 		cfg, err := rules.Load(path)
@@ -131,15 +133,7 @@ func runWizard(args []string) error {
 		categoriesChanged, dropped := cfg.EnsureAllCategories(redact.AllCategoryInfo())
 		warnDroppedCategories(dropped)
 		cfg.Block = append(cfg.Block, newEntries...)
-		attachmentsChanged := false
-		if attachments != "" && attachments != cfg.Attachments {
-			cfg.Attachments = attachments
-			attachmentsChanged = true
-		}
-		if images != "" && images != cfg.Images {
-			cfg.Images = images
-			attachmentsChanged = true
-		}
+		attachmentsChanged := media.apply(cfg)
 
 		if total == 0 && !categoriesChanged && !attachmentsChanged {
 			fmt.Println("no entries added, nothing to save")
@@ -154,7 +148,7 @@ func runWizard(args []string) error {
 		if total > 0 {
 			fmt.Printf("\nsaved %d new entr%s to %s\n", total, plural(total), path)
 		} else if attachmentsChanged {
-			fmt.Printf("\nsaved the attachments and images settings to %s\n", path)
+			fmt.Printf("\nsaved the media settings to %s\n", path)
 		} else {
 			fmt.Printf("\nsaved %s (categories initialized, no block entries added)\n", path)
 		}
@@ -166,12 +160,6 @@ func runWizard(args []string) error {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return fmt.Errorf("get working directory: %w", err)
-	}
-
-	fmt.Println()
-	client := offerClientChoice(reader)
-	if client != clientClaudeCode {
-		offerVideoAudioSettings(reader, path)
 	}
 
 	if client.claudeCode() {
@@ -251,8 +239,12 @@ func runWizard(args []string) error {
 		}
 	}
 	if client == clientOther {
+		// Which file another agent reads its instructions from is not
+		// known here, so the note is printed for the user to place.
 		fmt.Println()
-		wroteAgents = offerMemoryNote(reader, cwd, "AGENTS.md")
+		fmt.Println("To explain the redaction placeholders to your agent, add the note to the")
+		fmt.Println("instructions file it reads (AGENTS.md for many agents):")
+		fmt.Println("  redactproxy memory --write <file>")
 	}
 	if !zai && openCodeZAIThroughProxy(cwd, *listen) {
 		// Set up for z.ai on an earlier run: its provider would now reach
@@ -294,7 +286,7 @@ func runWizard(args []string) error {
 			fmt.Println("Then run `opencode` in this folder; it'll pick up the proxy automatically.")
 		}
 	}
-	if (client.openCode() || client == clientOther) && !wroteAgents {
+	if client.openCode() && !wroteAgents {
 		fmt.Println("(run `redactproxy memory --write ./AGENTS.md` any time to add the placeholder-value explanation)")
 	}
 	if client == clientOther || openCodeManual {
@@ -303,17 +295,39 @@ func runWizard(args []string) error {
 	return nil
 }
 
+// mediaSettings holds the wizard's answers for media that can't be
+// redacted; "" leaves a setting as it is.
+type mediaSettings struct{ attachments, images, video, audio string }
+
+// apply copies the answers into cfg and reports whether any changed.
+func (m mediaSettings) apply(cfg *rules.Config) bool {
+	changed := false
+	for _, f := range []struct {
+		dst *string
+		v   string
+	}{
+		{&cfg.Attachments, m.attachments}, {&cfg.Images, m.images},
+		{&cfg.Video, m.video}, {&cfg.Audio, m.audio},
+	} {
+		if f.v != "" && f.v != *f.dst {
+			*f.dst, changed = f.v, true
+		}
+	}
+	return changed
+}
+
 // offerMediaSettings asks whether requests carrying a file attachment
-// (such as a PDF) or an image should be blocked, each defaulting to the
-// engagement's current setting (block for a new one). It returns the
-// settings to save, or "" for both if the current ones could not be read,
-// in which case nothing is changed. Both can be changed later with
-// `redactproxy rules attachments|images allow|block`.
-func offerMediaSettings(r *bufio.Reader, path string) (attachments, images string) {
+// (such as a PDF) or an image should be blocked, and, for an agent other
+// than Claude Code (which cannot send them), a video or an audio. Each
+// defaults to the engagement's current setting (block for a new one).
+// If the current settings could not be read, nothing is asked or
+// changed. All can be changed later with
+// `redactproxy rules attachments|images|video|audio allow|block`.
+func offerMediaSettings(r *bufio.Reader, path string, client clientChoice) (m mediaSettings) {
 	cfg, err := rules.Load(path)
 	if err != nil {
-		fmt.Printf("(couldn't read the current attachments and images settings, leaving them as they are: %v)\n", err)
-		return "", ""
+		fmt.Printf("(couldn't read the current media settings, leaving them as they are: %v)\n", err)
+		return m
 	}
 	pick := func(block bool) string {
 		if block {
@@ -326,9 +340,15 @@ func offerMediaSettings(r *bufio.Reader, path string) (attachments, images strin
 	fmt.Println("proxy can't read inside them, so a client name in a PDF or a screenshot")
 	fmt.Println("reaches the provider. Titles, file names and plain-text documents are")
 	fmt.Println("redacted either way. Blocking one refuses any request that carries it.")
-	attachments = pick(promptYesNo(r, "Block file attachments?", rules.MediaBlocked(cfg.Attachments)))
-	images = pick(promptYesNo(r, "Block images (this also stops screenshots and pasted pictures)?", rules.MediaBlocked(cfg.Images)))
-	return attachments, images
+	m.attachments = pick(promptYesNo(r, "Block file attachments?", rules.MediaBlocked(cfg.Attachments)))
+	m.images = pick(promptYesNo(r, "Block images (this also stops screenshots and pasted pictures)?", rules.MediaBlocked(cfg.Images)))
+	if client != clientClaudeCode {
+		fmt.Println("Video and audio can't be redacted either. Claude Code can't send them; OpenCode")
+		fmt.Println("and other agents on the Chat Completions API can.")
+		m.video = pick(promptYesNo(r, "Block video?", rules.MediaBlocked(cfg.Video)))
+		m.audio = pick(promptYesNo(r, "Block audio (recordings and voice clips)?", rules.MediaBlocked(cfg.Audio)))
+	}
+	return m
 }
 
 // warnWizardCWDLeak warns if the folder's path matches a block rule and
@@ -349,44 +369,6 @@ func warnWizardCWDLeak(cwd, rulesPath, agent string) {
 		}
 		fmt.Printf("\nWARNING: this folder's path (%q) currently matches your own block-list pattern %q:\nit WILL be sent unredacted on every request from here. %s\nConsider a different folder name.\n", matched, pattern, cwdLeakReason(agent))
 	})
-}
-
-// offerVideoAudioSettings asks whether requests carrying a video or audio
-// should be blocked, each defaulting to the current setting (block for a
-// new engagement), and saves the answers. Only OpenCode and other agents
-// on the Chat Completions API can send these; Claude Code cannot, so it is
-// not asked for a Claude Code-only folder.
-func offerVideoAudioSettings(r *bufio.Reader, path string) {
-	cfg, err := rules.Load(path)
-	if err != nil {
-		fmt.Printf("(couldn't read the current video and audio settings, leaving them as they are: %v)\n", err)
-		return
-	}
-	pick := func(block bool) string {
-		if block {
-			return rules.MediaBlock
-		}
-		return rules.MediaAllow
-	}
-	fmt.Println()
-	fmt.Println("OpenCode can also send video and audio, which can't be redacted either.")
-	video := pick(promptYesNo(r, "Block video?", rules.MediaBlocked(cfg.Video)))
-	audio := pick(promptYesNo(r, "Block audio (recordings and voice clips)?", rules.MediaBlocked(cfg.Audio)))
-	if video == cfg.Video && audio == cfg.Audio {
-		return
-	}
-	if err := rules.WithLock(path, func() error {
-		cfg, err := rules.Load(path)
-		if err != nil {
-			return err
-		}
-		cfg.Video, cfg.Audio = video, audio
-		return cfg.Save(path)
-	}); err != nil {
-		fmt.Printf("could not save the video and audio settings: %v\n", err)
-		return
-	}
-	fmt.Printf("saved the video and audio settings to %s\n", path)
 }
 
 // offerClaudeMemory asks whether to append the placeholder-value
@@ -589,7 +571,11 @@ func offerProviderSettings(r *bufio.Reader, currentUpstream string) (upstream st
 // Claude Code is set up, and "manual" asks only for the upstream URL.
 func offerProviderSettingsFor(r *bufio.Reader, currentUpstream string, client clientChoice) (upstream string, envSet map[string]string, envRemove []string, plan *zaiPlan) {
 	fmt.Println("Which API is this engagement talking to?")
-	fmt.Println("  1) Claude (Anthropic): uses whatever Claude Code is already signed in with")
+	if client.claudeCode() {
+		fmt.Println("  1) Claude (Anthropic): uses whatever Claude Code is already signed in with")
+	} else {
+		fmt.Println("  1) Claude (Anthropic): uses the Anthropic key set in the agent")
+	}
 	fmt.Println("  2) z.ai")
 	fmt.Println("  3) Manual / another provider: writes a placeholder skeleton to edit by hand")
 	switch currentUpstream {

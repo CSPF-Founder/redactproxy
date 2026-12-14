@@ -919,17 +919,30 @@ func TestOfferPromptReminder(t *testing.T) {
 
 func TestOfferMediaSettings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rules.json")
-	if a, i := offerMediaSettings(bufio.NewReader(strings.NewReader("\n\n")), path); a != rules.MediaBlock || i != rules.MediaBlock {
-		t.Errorf("bare Enter on a new engagement = %q, %q, want block, block", a, i)
+	ask := func(in string, c clientChoice) mediaSettings {
+		return offerMediaSettings(bufio.NewReader(strings.NewReader(in)), path, c)
 	}
-	if a, i := offerMediaSettings(bufio.NewReader(strings.NewReader("y\nn\n")), path); a != rules.MediaBlock || i != rules.MediaAllow {
-		t.Errorf("yes, no = %q, %q, want block, allow", a, i)
+	b, a := rules.MediaBlock, rules.MediaAllow
+	if got := ask("\n\n", clientClaudeCode); got != (mediaSettings{b, b, "", ""}) {
+		t.Errorf("Claude Code, bare Enter = %+v, want attachments and images blocked, video and audio not asked", got)
+	}
+	if got := ask("y\nn\n", clientClaudeCode); got != (mediaSettings{b, a, "", ""}) {
+		t.Errorf("Claude Code, yes, no = %+v", got)
+	}
+	for _, c := range []clientChoice{clientOpenCode, clientBoth, clientOther} {
+		if got := ask("n\ny\nn\n\n", c); got != (mediaSettings{a, b, a, b}) {
+			t.Errorf("client %v, no, yes, no, Enter = %+v, want all four asked in order", c, got)
+		}
 	}
 	// Re-running the wizard keeps the current settings on a bare Enter.
-	if err := (&rules.Config{Attachments: rules.MediaBlock, Images: rules.MediaBlock}).Save(path); err != nil {
+	if err := (&rules.Config{Attachments: a, Images: b, Video: a, Audio: a}).Save(path); err != nil {
 		t.Fatal(err)
 	}
-	if a, i := offerMediaSettings(bufio.NewReader(strings.NewReader("\n\n")), path); a != rules.MediaBlock || i != rules.MediaBlock {
-		t.Errorf("bare Enter with both blocked = %q, %q, want block, block", a, i)
+	if got := ask("\n\n\n\n", clientOther); got != (mediaSettings{a, b, a, a}) {
+		t.Errorf("bare Enter keeps current = %+v", got)
+	}
+	var cfg rules.Config
+	if !(mediaSettings{video: b}).apply(&cfg) || cfg.Video != b || cfg.Attachments != "" {
+		t.Errorf("apply: %+v", cfg)
 	}
 }
