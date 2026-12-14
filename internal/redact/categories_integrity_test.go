@@ -79,6 +79,7 @@ func TestCategories_AllCategoryInfoMatchesDetectors(t *testing.T) {
 		CategoryAllowlist + "." + SubcategorySecurityTestingServices,
 		CategoryAllowlist + "." + SubcategoryWebInfrastructure,
 		CategoryAllowlist + "." + SubcategoryThirdPartySaaS,
+		CategoryAllowlist + "." + SubcategoryVersionNumbers,
 	}
 	for _, name := range wantAllowlistNames {
 		if !infoNames[name] {

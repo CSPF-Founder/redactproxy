@@ -103,12 +103,17 @@ func DefaultCategorizedDetectorsWithForcedDomains(forceAsDomain map[string]bool)
 // Category or "Category.Subcategory" is NOT in disabled: disabling a
 // bare category (e.g. "cloud") drops every subcategory under it;
 // disabling "cloud.aws" drops only that one. Order is preserved from
-// all.
+// all. Disabling allowlist.version_numbers (or the bare allowlist) makes
+// the IPv4 detector redact address-shaped versions too.
 func FilterDetectors(all []CategorizedDetector, disabled map[string]bool) []Detector {
+	redactVersions := disabled[CategoryAllowlist] || disabled[CategoryAllowlist+"."+SubcategoryVersionNumbers]
 	out := make([]Detector, 0, len(all))
 	for _, c := range all {
 		if disabled[c.Category] || disabled[c.Name()] {
 			continue
+		}
+		if _, ok := c.Detector.(ipv4Detector); ok && redactVersions {
+			c.Detector = ipv4Detector{redactVersions: true}
 		}
 		out = append(out, c.Detector)
 	}
@@ -181,6 +186,12 @@ func AllCategoryInfo() []CategoryInfo {
 			Subcategory: SubcategoryThirdPartySaaS,
 			Description: "Exempts specific third-party vendor products a client's own site actively integrates with (razorpay.com, zoho.in, engati.ai, etc.) from redaction; see wellknown.go's thirdPartySaaSDomains for the full list. This is a weaker judgment call than the other allowlist categories, since seeing one of these DOES reveal something about the client's tech stack, just not the client's identity. It's kept as its own toggleable category for exactly that reason.",
 			Warning:     "Disabling this makes MORE get redacted, not less: Claude will see tokens instead of recognizing these vendor domains natively. Consider disabling this specific category (rather than the whole allowlist) for an engagement where even tech-stack fingerprinting should stay hidden.",
+		},
+		CategoryInfo{
+			Category:    CategoryAllowlist,
+			Subcategory: SubcategoryVersionNumbers,
+			Description: "Keeps a version number shaped like an IPv4 address readable (Oracle 11.2.0.4, WebLogic 10.3.6.0) when the words around it mark it as a version (\"version\", \"<=\", \"fixed in\", \"and earlier\"; \"before\"/\"through\"/\"up to\" only on a line about versions or vulnerabilities), so CVE matching still works. Still redacted once the same /24 shows up as a real address in the session.",
+			Warning:     "Disabling this makes MORE get redacted, not less: address-shaped versions turn into placeholders and the model can no longer match them to CVEs.",
 		},
 	)
 	return out

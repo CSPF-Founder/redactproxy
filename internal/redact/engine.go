@@ -276,8 +276,9 @@ func (e *Engine) Tokenize(text string) (string, error) {
 	return result, nil
 }
 
-// anyKnownNow reports whether any of kept, the path-segment domains a
-// cached result left as plain text (see PreserveIfUnknown), has a token
+// anyKnownNow reports whether any of kept, the path-segment domains and
+// version-shaped networks a cached result left as plain text (see
+// PreserveIfUnknown), has a token
 // now. Such a result is exact only while none of them does: the first
 // one minted anywhere turns that text's copy of it into a token too.
 // The store only gains values between two equal generations (a removal

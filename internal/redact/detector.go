@@ -53,15 +53,18 @@ type Detection struct {
 	// domain with no subdomain structure to reconstruct.
 	Format func(tokens []string) string
 	// PreserveIfUnknown marks a detection whose match is more likely a
-	// coincidentally domain-shaped word than a real second domain
-	// reference: e.g. "login.com" as a bare URL PATH segment
-	// ("/xyz/login.com"), as opposed to a host ("https://login.com") or a
+	// coincidentally domain- or address-shaped word than a real value:
+	// a version written like an address ("version 11.2.0.4"; see
+	// isVersionNumber), or a domain-shaped word, e.g. "login.com" as a
+	// bare URL PATH segment ("/xyz/login.com"), as opposed to a host
+	// ("https://login.com") or a
 	// query-parameter value ("?to=login.com/phish", a plausible redirect
 	// target). Tokenizing it unconditionally would destroy a semantic cue
 	// Claude may need (this is a login page) for no privacy benefit in
 	// the common case where it isn't really a second domain at all. When
-	// true, the engine only tokenizes this match if its registrable
-	// domain is ALREADY a known real value in the store (established via
+	// true, the engine only tokenizes this match if its first lookup's
+	// real value (the registrable domain, or the address's network) is
+	// ALREADY a known real value in the store (established via
 	// some other, non-path-segment mention, in this call or a prior one);
 	// otherwise it's left as literal text. See domainDetector.Detect
 	// for how the position is classified.
@@ -851,7 +854,14 @@ var codeObjectNames = map[string]bool{
 // "<codeObjectName>.<one label>".
 func isCodeObjectAccess(candidate string) bool {
 	name, rest, ok := strings.Cut(candidate, ".")
-	return ok && codeObjectNames[name] && !strings.Contains(rest, ".")
+	return ok && codeObjectNames[name] && !strings.Contains(rest, ".") && !commonDomainTLDs[rest]
+}
+
+// commonDomainTLDs are suffixes where "<codeObjectName>.<suffix>" is far
+// more likely a real site ("performance.com", "location.io") than code.
+var commonDomainTLDs = map[string]bool{
+	"com": true, "net": true, "org": true, "io": true, "co": true, "ai": true,
+	"app": true, "dev": true, "info": true, "biz": true, "edu": true, "gov": true,
 }
 
 // startsWithIPv4Re matches text that opens with a dotted-quad address,
@@ -873,9 +883,13 @@ var methodNameTLDs = map[string]bool{
 
 var ipv4Re = regexp.MustCompile(`\b(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}\b`)
 
-type ipv4Detector struct{}
+// ipv4Detector's redactVersions turns off the version exception (see
+// isVersionNumber): set when allowlist.version_numbers is disabled.
+type ipv4Detector struct {
+	redactVersions bool
+}
 
-func (ipv4Detector) Detect(text string) ([]Detection, error) {
+func (d ipv4Detector) Detect(text string) ([]Detection, error) {
 	var out []Detection
 	for _, loc := range ipv4Re.FindAllStringIndex(text, -1) {
 		val := text[loc[0]:loc[1]]
@@ -889,7 +903,7 @@ func (ipv4Detector) Detect(text string) ([]Detection, error) {
 		if isReservedIP(addr) {
 			continue // loopback, 0.0.0.0/8, or an RFC 5737 documentation range
 		}
-		if dottedRunParts(text, loc[0], loc[1]) >= 6 {
+		if isOIDRun(text, loc[0], loc[1]) {
 			continue // part of an SNMP OID ("1.3.6.1.4.1.311"), not an address
 		}
 
@@ -907,9 +921,22 @@ func (ipv4Detector) Detect(text string) ([]Detection, error) {
 			Start: loc[0], End: loc[1],
 			Lookups: []lookup{{Real: networkKey, Type: tokenstore.EntityIPNetwork}},
 			Format:  func(tokens []string) string { return tokens[0] + "." + hostOctet },
+			// "version 10.3.6.0", "<= 11.2.0.4", "2.3.15.1-RELEASE": kept
+			// readable unless its network is already a real one.
+			PreserveIfUnknown: !d.redactVersions && isVersionNumber(text, loc[0], loc[1]),
 		})
 	}
 	return out, nil
+}
+
+// isOIDRun reports whether text[start:end] sits in an SNMP OID under the
+// ISO root ("1.3.6.1.4.1.311", ".1.3.6.1.2.1.1.1.0"): a run of 6+
+// numbers that starts with "1.3.". Not any long run: a table index such
+// as net-snmp's "tcpConnState.10.20.30.40.22.10.20.30.5.5555" carries
+// real addresses.
+func isOIDRun(text string, start, end int) bool {
+	parts, run := dottedRunParts(text, start, end)
+	return parts >= 6 && strings.HasPrefix(strings.TrimPrefix(run, "."), "1.3.")
 }
 
 // dottedRunParts counts the numbers in the run of digits and dots around
@@ -917,7 +944,7 @@ func (ipv4Detector) Detect(text string) ([]Detection, error) {
 // ("10.0.0.5.443 > 10.0.0.6.80"); an SNMP OID is 6 or more
 // ("1.3.6.1.4.1.311", ".1.3.6.1.2.1.1.1.0"), and only its first four
 // happen to fit an address.
-func dottedRunParts(text string, start, end int) int {
+func dottedRunParts(text string, start, end int) (int, string) {
 	isRun := func(c byte) bool { return c == '.' || c >= '0' && c <= '9' }
 	for start > 0 && isRun(text[start-1]) {
 		start--
@@ -931,7 +958,106 @@ func dottedRunParts(text string, start, end int) int {
 			n++
 		}
 	}
-	return n
+	return n, text[start:end]
+}
+
+// Many vulnerable versions are shaped like an address: Oracle Database
+// 11.2.0.4, WebLogic 10.3.6.0, Struts 2.3.15.1. A pentest leans on them
+// to match CVEs, so a dotted quad is kept readable when the words right
+// before it, or right after it, are the ones advisories use for
+// versions. It is marked PreserveIfUnknown, not skipped: if the same /24
+// is a real network in this session ("version 10.0.0.5" next to "host
+// 10.0.0.5"), it is still redacted, so a mistaken reading cannot send a
+// known address in clear. The same net covers a range: in "10.0.0.1
+// through 10.0.0.255" the first address has no cue, is redacted, and
+// takes the second with it.
+//
+// versionBeforeRe is the text before, a strong cue: "version",
+// "versions", "ver", "fixed in", "prior to", or a comparison ("<",
+// "<=", ">=", "==", "~>", "≤") that starts a word, then a short gap of
+// spaces (advisories often use a no-break space) and markup a report
+// puts around a value (":", "=", quotes, "`", "*", "|", ">"): "Version:
+// 10.3.6.0", "**Version:** 10.3.6.0", "<version>10.3.6.0",
+// {"version": "10.3.6.0"}. Never a line break or tab: in an inventory or
+// table those separate an address from a "Version" label or column. It
+// must end exactly at the number, so "version 2c on 10.0.0.5" still
+// redacts the address. Words that also lead to addresses ("from", "to",
+// "and", "patched", "release") and a bare ">" (tcpdump prints it between
+// two addresses) are not cues. A "v" written right against the number
+// ("v10.3.6.0") never reaches this check: there is no word boundary
+// before the digit, so ipv4Re does not match it.
+//
+// versionWeakBeforeRe holds the cues advisories use most ("before
+// 3.5.2.5", "through 2.0.9.9", "up to, and including, 1.8.5.3") but that
+// also lead to addresses ("hosts up to 10.0.0.50", "hosts including
+// 10.0.0.5"). One counts only after a software word (versionSubjectRe)
+// earlier on the same line within the look-back: "plugin before",
+// "versions up to", or the CVE wording "This issue affects X: from n/a
+// through" and "found in X up to", which host lists do not use. A host
+// word (hostWordRe) between that word and the cue undoes it. A line merely mentioning a CVE is not enough: scan
+// findings always do.
+//
+// In a range the second number is what the first is (rangeStartRe):
+// "versions 2.3.15.1 through 2.3.32.1" keeps both, "10.20.30.1 through
+// 10.20.31.254" or "10.20.30.0/24 through ..." redacts both. A range
+// from a number no address is written as ("Liferay Portal 7.4.3 through
+// 7.4.3.112", "4.8.x before 4.8.5.1") is a version range (versionStartRe).
+//
+// Measured on 73,292 CVE descriptions and 60,163 OSV advisories
+// (testlab/vdata); a bare list item ("3.5.2.4 and 3.5.2.5") or a product
+// name alone ("NxFilter 4.3.2.5") is still redacted.
+var (
+	versionBeforeRe     = regexp.MustCompile(`(?i)(?:\b(?:versions?|ver\.?|fixed in|prior to)|(?:^|[ \x{00A0}])(?:<=?|>=|==|~>|≤))[ \x{00A0}:="'` + "`" + `*|>]*$`)
+	versionWeakBeforeRe = regexp.MustCompile(`(?i)\b(?:before|through|up to|including|until)[ \x{00A0}]*,?[ \x{00A0}]*$`)
+	versionSubjectRe    = regexp.MustCompile(`(?i)\b(?:versions?|plugin|theme|extension|module|package|library|firmware|affects|found in)\b|\bn/a\b`)
+	hostWordRe          = regexp.MustCompile(`(?i)\b(?:hosts?|servers?|machines?|devices?|nodes?|systems?|targets?|ips?|address(?:es)?|subnets?|networks?|seen)\b`)
+	versionStartRe      = regexp.MustCompile(`(?:^|[^\d.])(?:\d+(?:\.\d+){2}|\d+(?:\.\d+)*\.[xX*])[ \x{00A0}]*,?[ \x{00A0}]*$`)
+	rangeStartRe        = regexp.MustCompile(`(\d{1,3}(?:\.\d{1,3}){3})(?:/\d{1,2})?[ \x{00A0}]*,?[ \x{00A0}]*$`)
+)
+
+// versionAfterRe is the text after: a release suffix ("2.3.15.1-RELEASE",
+// "4.1.0.0.Final", "10.0.0.1-rc2"), "versions", or "and earlier", "or
+// below", "and prior", "or later". Not a bare "version" or "and older"
+// / "and above": an inventory writes "10.20.30.40 version 2.1" and
+// "10.20.30.40 and older hosts".
+var versionAfterRe = regexp.MustCompile(`(?i)^(?:[-.](?:RELEASE|SNAPSHOT|Final|GA|RC\d*|beta\d*|alpha\d*|M\d+)\b|[ \x{00A0}]+(?:versions\b|(?:and|or)[ \x{00A0}]+(?:earlier|below|prior|later)\b))`)
+
+// isVersionNumber reports whether the dotted quad text[start:end] is
+// written as a version; see versionBeforeRe.
+func isVersionNumber(text string, start, end int) bool {
+	return isVersionAt(text, start, end, 3)
+}
+
+// isVersionAt is isVersionNumber, following a range back at most depth
+// numbers; the bound only keeps a pathological run cheap.
+func isVersionAt(text string, start, end, depth int) bool {
+	lineStart := strings.LastIndexByte(text[:start], '\n') + 1
+	before := text[max(lineStart, start-64):start]
+	cue := versionBeforeRe.FindStringIndex(before)
+	weak := false
+	if cue == nil {
+		if cue = versionWeakBeforeRe.FindStringIndex(before); cue != nil {
+			weak = true
+		}
+	}
+	if cue != nil {
+		if m := rangeStartRe.FindStringSubmatchIndex(before[:cue[0]]); m != nil {
+			// A range: the end is what the start is.
+			off := start - len(before)
+			return depth > 0 && isVersionAt(text, off+m[2], off+m[3], depth-1)
+		}
+		if !weak || versionStartRe.MatchString(before[:cue[0]]) {
+			return true // a strong cue, or a range from "7.4.3" or "4.8.x", which no address is
+		}
+		// A weak cue needs a software word before it, and no host word
+		// between the two ("affects hosts up to 10.0.0.50").
+		if subj := versionSubjectRe.FindAllStringIndex(before[:cue[0]], -1); subj != nil {
+			if !hostWordRe.MatchString(before[subj[len(subj)-1][1]:cue[0]]) {
+				return true
+			}
+		}
+	}
+	return versionAfterRe.MatchString(text[end:])
 }
 
 // --- IPv6 ------------------------------------------------------------------
@@ -1899,7 +2025,7 @@ func (macDetector) Detect(text string) ([]Detection, error) {
 // carved out of a longer digit run (there's no word/non-word transition
 // between two digits for \b to anchor on there); see the doc comment on
 // verhoeffValid for why the checksum gate matters beyond this shape check.
-var aadhaarRe = regexp.MustCompile(`\b\d{4} \d{4} \d{4}\b|\b\d{12}\b`)
+var aadhaarRe = regexp.MustCompile(`\b\d{4} \d{4} \d{4}\b|\b\d{4}-\d{4}-\d{4}\b|\b\d{12}\b`)
 
 type aadhaarDetector struct{}
 
@@ -1907,7 +2033,7 @@ func (aadhaarDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
 	for _, loc := range aadhaarRe.FindAllStringIndex(text, -1) {
 		val := text[loc[0]:loc[1]]
-		digits := strings.ReplaceAll(val, " ", "")
+		digits := strings.NewReplacer(" ", "", "-", "").Replace(val)
 		if digits[0] == '0' || digits[0] == '1' {
 			continue // real Aadhaar numbers never start 0 or 1 (UIDAI); "0000" is also this tool's own token range
 		}

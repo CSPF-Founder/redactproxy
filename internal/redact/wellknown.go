@@ -23,6 +23,10 @@ const (
 	SubcategorySecurityTestingServices = "security_testing_services"
 	SubcategoryWebInfrastructure       = "web_infrastructure"
 	SubcategoryThirdPartySaaS          = "third_party_saas"
+	// SubcategoryVersionNumbers is not a domain list: it keeps an
+	// address-shaped version ("version 11.2.0.4") readable; see
+	// isVersionNumber in detector.go and FilterDetectors.
+	SubcategoryVersionNumbers = "version_numbers"
 )
 
 // wellKnownPlatformDomains are public developer/infrastructure platforms

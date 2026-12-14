@@ -1,6 +1,6 @@
 # Detector categories
 
-There are 48 detector categories. Each can be enabled or disabled per
+There are 49 detector categories. Each can be enabled or disabled per
 engagement:
 
 ```bash
@@ -33,6 +33,7 @@ the same source. This page is that list, grouped.
 |---|---|
 | `allowlist.security_testing_services` | Out-of-band/security-testing callback services (burpcollaborator.net, interact.sh, webhook.site, etc.); these are the tester's OWN tooling, never the client's. |
 | `allowlist.third_party_saas` | Specific third-party vendor products a client's own site actively integrates with (razorpay.com, zoho.in, engati.ai, etc.); see `wellknown.go`'s `thirdPartySaaSDomains` for the full list. This is a weaker judgment call than the other allowlist categories, since seeing one of these does reveal something about the client's tech stack, just not the client's identity. It is its own toggleable category for exactly that reason. |
+| `allowlist.version_numbers` | Version numbers shaped like an IPv4 address (Oracle 11.2.0.4, WebLogic 10.3.6.0), kept readable when the words around them mark a version ("version", "<=", "fixed in", "and earlier"; "before"/"through"/"up to" only on a line about versions or vulnerabilities), so CVE matching still works. Still redacted once the same /24 shows up as a real address in the session. |
 | `allowlist.web_infrastructure` | Common third-party CDN/font/analytics/widget hosts (jsdelivr.net, googletagmanager.com, clarity.ms, recaptcha.net, etc.); these are embedded on almost any scanned website, client's or not, and carry no client-identifying information in the hostname itself. See `wellknown.go`'s `webInfrastructureDomains` for the full list and what is deliberately excluded (customer-subdomain SaaS platforms like Zendesk and Okta, where the hostname itself is often the finding). |
 | `allowlist.wellknown_platforms` | Well-known public dev platforms (github.com, npmjs.com, pastebin.com, stackoverflow.com, etc.); see `wellknown.go`'s `wellKnownPlatformDomains` for the full list. |
 
