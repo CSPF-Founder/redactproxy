@@ -1866,3 +1866,38 @@ func TestSessionCookie_SettingsLeftAlone(t *testing.T) {
 		}
 	}
 }
+
+// Found by review: a cookie jar's tab columns and a HAR export carry the
+// session ID without "=", .env files label signing secrets
+// SESSION_SECRET/SESSION_KEY, and client secrets can be short.
+func TestReview_SessionAndShortSecretsRedacted(t *testing.T) {
+	for in, secret := range map[string]string{
+		"portal.example.org\tFALSE\t/\tFALSE\t0\tJSESSIONID\t8F2A1B9C3D4E5F60718293A4B5C6D7E8": "8F2A1B9C",
+		`{"name": "JSESSIONID", "value": "8F2A1B9C3D4E5F60718293A4B5C6D7E8", "path": "/"}`:     "8F2A1B9C",
+		"SESSION_SECRET=kj3Lm9Qz2Xv7Rt4Yb8Nw1Hc5":                                              "kj3Lm9Qz",
+		"SESSION_KEY=0123456789abcdef0123":                                                     "0123456789abcdef",
+		"secret_key = 'Ab/Cd+Ef1234567'":                                                       "Ab/Cd",
+	} {
+		e := newTypesEngine(t)
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, secret) {
+			t.Errorf("leaked: %q -> %q", in, out)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip: %q -> %q -> %q", in, out, back)
+		}
+	}
+	for _, in := range []string{
+		"run: session=/home/u/engagements/acme-2024/run01",
+		`{"session": "wpscan-2024-12-13-scan01"}`,
+		"ga_session=pentest_2024_run_0001_final",
+	} {
+		e := newTypesEngine(t)
+		if out, _ := e.Tokenize(in); out != in {
+			t.Errorf("a session label, not an ID, redacted: %q -> %q", in, out)
+		}
+	}
+}

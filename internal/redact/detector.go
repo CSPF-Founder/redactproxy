@@ -1314,13 +1314,16 @@ var bearerRe = regexp.MustCompile(`(?i)\bBearer[ \t]+([A-Za-z0-9_\-.~+/]{20,}={0
 //
 // client_id and consumer_key/consumer_secret are OAuth client
 // credentials (an id/secret pair, e.g. WSO2's), labeled exactly like the
-// API keys above.
-var bareCredentialKeywordRe = regexp.MustCompile(`(?i:(?:^|[^a-z0-9])(?:api[ _-]?key|access[ _-]?token|auth[ _-]?token|secret[ _-]?key|client[ _-]?secret|client[ _-]?id|consumer[ _-]?(?:key|secret)|auth[ _-]?key|access[ _-]?key|api[ _-]?secret)(?:$|[^a-z0-9]))(?:.|[\n\r]){0,200}?\b([A-Za-z0-9_-]{20,})\b`)
+// API keys above. session_secret/session_key/cookie_secret are the
+// signing secret of Flask/Express/Rails sessions, and app_key Laravel's
+// encryption key, as written in .env files.
+var bareCredentialKeywordRe = regexp.MustCompile(`(?i:(?:^|[^a-z0-9])(?:api[ _-]?key|access[ _-]?token|auth[ _-]?token|secret[ _-]?key|client[ _-]?secret|client[ _-]?id|consumer[ _-]?(?:key|secret)|auth[ _-]?key|access[ _-]?key|api[ _-]?secret|session[ _-]?(?:secret|key)|cookie[ _-]?secret|app[ _-]?key)(?:$|[^a-z0-9]))(?:.|[\n\r]){0,200}?\b([A-Za-z0-9_-]{20,})\b`)
 
 // bareCredentialAdjacentRe is bareCredentialKeywordRe's keyword list
 // with the value straight after the label ("secret_key: X",
 // "SECRET_KEY = 'X'", "\"client_secret\": \"X\""), where "/", "+" and
-// "=" padding are allowed. bareCredentialKeywordRe leaves them out
+// "=" padding are allowed, from 12 characters (short client secrets
+// exist; the shape checks below keep paths out). bareCredentialKeywordRe leaves them out
 // because of its 200-character window (see there), but that left a
 // base64 secret half hidden: the old class claimed only the run after
 // its last "/", and everything before went out in clear. Right after
@@ -1331,7 +1334,7 @@ var bareCredentialKeywordRe = regexp.MustCompile(`(?i:(?:^|[^a-z0-9])(?:api[ _-]
 // claims whole) and that does not look like a path: no leading "/" or
 // "./", nothing like ".ext", ":" or "@" right after it, and either a "+"
 // or "=" or letters in both cases.
-var bareCredentialAdjacentRe = regexp.MustCompile(`(?i:(?:^|[^a-z0-9])(?:api[ _-]?key|access[ _-]?token|auth[ _-]?token|secret[ _-]?key|client[ _-]?secret|client[ _-]?id|consumer[ _-]?(?:key|secret)|auth[ _-]?key|access[ _-]?key|api[ _-]?secret)["']?[ \t]*[:=][ \t]*["']?)([A-Za-z0-9_+/-]{20,}={0,2})`)
+var bareCredentialAdjacentRe = regexp.MustCompile(`(?i:(?:^|[^a-z0-9])(?:api[ _-]?key|access[ _-]?token|auth[ _-]?token|secret[ _-]?key|client[ _-]?secret|client[ _-]?id|consumer[ _-]?(?:key|secret)|auth[ _-]?key|access[ _-]?key|api[ _-]?secret|session[ _-]?(?:secret|key)|cookie[ _-]?secret|app[ _-]?key)["']?[ \t]*[:=][ \t]*["']?)([A-Za-z0-9_+/-]{12,}={0,2})`)
 
 // isAdjacentSecret reports whether a bareCredentialAdjacentRe value at
 // text[start:end] is one to claim; see that regex's doc comment.
@@ -1479,7 +1482,22 @@ func (bearerDetector) Detect(text string) ([]Detection, error) {
 // ("_myapp_session"). Flask's "session" cookie holds a signed token that
 // jwtDetector or itsdangerousDetector already claim; such values are
 // left to them, as bearerDetector does with JWTs.
-var sessionCookieRe = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_.])(?:jsessionid(?:sso)?|phpsessid|s?sess[0-9a-f]{32}|asp\.net_sessionid|aspsessionid[a-z]{8}|connect\.sid|[a-z0-9_]*_session|session(?:[_-]?id)?|sessid)(?:=|["'][ \t]*:[ \t]*["'])([A-Za-z0-9%._~+/=-]{16,})`)
+var sessionCookieRe = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_.])(?:jsessionid(?:sso)?|phpsessid|s?sess[0-9a-f]{32}|asp\.net_sessionid|aspsessionid[a-z]{8}|connect\.sid|[a-z0-9_]*_session(?:[_-]?id)?|_?session(?:[_-]?(?:id|token))?|sessid|\.aspnetcore\.(?:session|cookies)|wordpress_(?:logged_in|sec)_[0-9a-f]+)(?:=|\t|["'][ \t]*:[ \t]*["'])([A-Za-z0-9%._~+/=!-]{16,})`)
+
+// sessionCookieHARRe is the same names in a HAR export or a browser's
+// cookie JSON, where the name is a value: {"name": "JSESSIONID",
+// "value": "..."}, or a Postman environment's {"key": ..., "value": ...}.
+// sessionCookieRe also takes a tab after the name, the column layout of
+// a curl -c / Netscape cookie jar. Names also cover Rails' _session_id,
+// ASP.NET Core's .AspNetCore.Session/.Cookies, WordPress's
+// wordpress_logged_in_<hash>, and session_token; a value may hold "!"
+// (WebLogic appends "!<server id>" to its JSESSIONID).
+var sessionCookieHARRe = regexp.MustCompile(`(?i)"(?:name|key)"[ \t]*:[ \t]*"(?:jsessionid(?:sso)?|phpsessid|s?sess[0-9a-f]{32}|asp\.net_sessionid|aspsessionid[a-z]{8}|connect\.sid|[a-z0-9_]*_session(?:[_-]?id)?|_?session(?:[_-]?(?:id|token))?|sessid|\.aspnetcore\.(?:session|cookies)|wordpress_(?:logged_in|sec)_[0-9a-f]+)"[ \t]*,[ \t\r\n]*"value"[ \t]*:[ \t]*"([A-Za-z0-9%._~+/=!-]{16,})"`)
+
+// slugRe matches a lower-case name of words joined by "-" or "_"
+// ("wpscan-2024-12-13-scan01", "pentest_2024_run_0001"): a label a tool
+// gave a session, not an ID.
+var slugRe = regexp.MustCompile(`^[a-z0-9]+(?:[-_][a-z0-9]+){2,}$`)
 
 // itsdangerousValueRe is the value shape itsdangerousRe claims.
 var itsdangerousValueRe = regexp.MustCompile(`^[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{4,10}\.[A-Za-z0-9_-]{15,}$`)
@@ -1488,7 +1506,9 @@ type sessionCookieDetector struct{}
 
 func (sessionCookieDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
-	for _, m := range sessionCookieRe.FindAllStringSubmatchIndex(text, -1) {
+	matches := sessionCookieRe.FindAllStringSubmatchIndex(text, -1)
+	matches = append(matches, sessionCookieHARRe.FindAllStringSubmatchIndex(text, -1)...)
+	for _, m := range matches {
 		start, end := m[2], m[3]
 		for end > start && text[end-1] == '.' {
 			end-- // a sentence's full stop, not part of the value
@@ -1499,6 +1519,9 @@ func (sessionCookieDetector) Detect(text string) ([]Detection, error) {
 		}
 		if strings.HasPrefix(val, tokenstore.TokenBearerPrefix) || strings.HasPrefix(val, tokenstore.TokenJWTPrefix) || strings.HasPrefix(val, tokenstore.TokenItsdangerousPrefix) {
 			continue // already a token
+		}
+		if val[0] == '/' || val[0] == '~' || val[0] == '.' || slugRe.MatchString(val) {
+			continue // a path or a tool's session label, not an ID
 		}
 		if jwtRe.MatchString(val) || itsdangerousValueRe.MatchString(val) {
 			continue // a signed token; its own detector claims it
