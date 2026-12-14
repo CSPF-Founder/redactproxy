@@ -59,7 +59,9 @@ redactproxy rules show                       # and for subcommands
 Passing a different name overwrites the marker, and the folder's
 commands use the new engagement's token store from then on. Nothing
 asks first, so check the name before you pass it in a folder that
-already has one. (The wizard asks only when you type an existing
+already has one. The proxy writes the marker only once it is
+listening, so a start that fails (a refused `--listen`, a port in use)
+leaves the folder on its old engagement. (The wizard asks only when you type an existing
 engagement's name at its prompt.) There is no default
 engagement name and no fallback: a command run in a folder with no
 marker and no `--engagement` fails rather than guessing, because a
