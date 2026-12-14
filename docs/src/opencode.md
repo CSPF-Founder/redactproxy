@@ -22,8 +22,14 @@ Which coding agent will you run in this folder?
   3) Both
   4) Other: the wizard prints the values to set by hand at the end
 > 2
+```
 
-OpenCode can also send video and audio, which can't be redacted either.
+The attachments and images questions follow, then two more for video and
+audio, which OpenCode can send and Claude Code can't:
+
+```text
+Video and audio can't be redacted either. Claude Code can't send them; OpenCode
+and other agents on the Chat Completions API can.
 Block video? [Y/n]
 Block audio (recordings and voice clips)? [Y/n]
 ```

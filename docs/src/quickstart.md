@@ -67,7 +67,20 @@ structure-preserving domain treatment described in
 [Rules](./rules.md#blocking-a-domain), the same as
 `rules block --domain`.
 
-### 3. Attachments and images
+### 3. Which agent
+
+```text
+Which coding agent will you run in this folder?
+  1) Claude Code
+  2) OpenCode
+  3) Both
+  4) Other: the wizard prints the values to set by hand at the end
+```
+
+For Claude Code it reminds you about the folder name, the same warning
+as at the top of this page.
+
+### 4. Attachments, images, video and audio
 
 ```text
 File attachments (PDFs and other files) and images can't be redacted: the
@@ -78,27 +91,13 @@ Block file attachments? [Y/n]
 Block images (this also stops screenshots and pasted pictures)? [Y/n]
 ```
 
-Both default to block. Keep that unless you need the agent to read
-PDFs or screenshots, and then prefer extracting the text locally. You
-can change either later; see
-[Attachments, images, video and audio](./rules.md#attachments-images-video-and-audio).
-
-### 4. Which agent
-
-```text
-Which coding agent will you run in this folder?
-  1) Claude Code
-  2) OpenCode
-  3) Both
-  4) Other: the wizard prints the values to set by hand at the end
-```
-
 For OpenCode (or Both, or Other) the wizard also asks whether to block
 video and audio, which only agents on the Chat Completions API can send.
-Both default to block.
 
-For Claude Code it reminds you about the folder name, the same warning
-as at the top of this page.
+All default to block. Keep that unless you need the agent to read
+PDFs or screenshots, and then prefer extracting the text locally. You
+can change any of them later; see
+[Attachments, images, video and audio](./rules.md#attachments-images-video-and-audio).
 
 ### 5. Which API this engagement talks to
 

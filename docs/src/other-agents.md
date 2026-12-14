@@ -30,9 +30,10 @@ That example is for z.ai with a Coding Plan key. For Claude it shows the
 Messages base URL alone; for a provider entered by hand, see
 [Providers and API formats](./providers.md#3-manual--another-provider).
 
-The wizard also offers the placeholder note in `AGENTS.md`, which most
-agents read as project instructions. If yours reads another file, put
-the note there with `redactproxy memory --write <file>`.
+The wizard doesn't know which file your agent reads as project
+instructions, so it doesn't write the placeholder note for you. Put it
+there with `redactproxy memory --write <file>`: `AGENTS.md` for most
+agents.
 
 ## What to check in the agent
 
