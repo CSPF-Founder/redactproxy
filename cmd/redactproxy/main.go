@@ -245,7 +245,10 @@ func runProxy(args []string) error {
 		return fmt.Errorf("--max-concurrent must not be negative, got %d; 0 uses the default of %d", *maxConcurrent, proxyserver.DefaultMaxConcurrent)
 	}
 
-	engagement, err := resolveEngagement(*engagementFlag)
+	// The folder's marker is written only once the proxy is listening
+	// (see below): a start that fails (a refused --listen, the engagement
+	// already running) must not switch the folder to another engagement.
+	engagement, err := resolveEngagementFor(*engagementFlag, false)
 	if err != nil {
 		return err
 	}
@@ -255,6 +258,16 @@ func runProxy(args []string) error {
 		logWriter = coloredWarnWriter{w: os.Stderr}
 	}
 	logger := slog.New(slog.NewTextHandler(logWriter, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	// Checked before anything is created on disk, so a refused address
+	// leaves no new engagement behind.
+	exposed, err := checkListenAddr(*listen, *allowNonLoop)
+	if err != nil {
+		return err
+	}
+	if exposed {
+		logger.Warn(nonLoopbackWarning, "listen", *listen)
+	}
 
 	debugLevel, err := debuglog.ParseLevel(*debugLevelStr)
 	if err != nil {
@@ -360,14 +373,6 @@ func runProxy(args []string) error {
 		return err
 	}
 
-	exposed, err := checkListenAddr(*listen, *allowNonLoop)
-	if err != nil {
-		return err
-	}
-	if exposed {
-		logger.Warn(nonLoopbackWarning, "listen", *listen)
-	}
-
 	// CLI --disable entries are a one-off addition on top of whatever
 	// rules.json already has, not a replacement for it, so a quick
 	// "--disable cloud.aws" for this one run doesn't require editing (or
@@ -454,6 +459,9 @@ func runProxy(args []string) error {
 	ln, err := net.Listen("tcp", *listen)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", *listen, err)
+	}
+	if *engagementFlag != "" {
+		_ = rememberEngagement(engagement)
 	}
 
 	// Watch rules.json for changes (edits, `rules block`/`allow`,
@@ -712,6 +720,13 @@ func rememberEngagement(name string) error {
 // when neither of these has an answer; see promptForEngagement in
 // wizard.go, rather than just erroring like this does.)
 func resolveEngagement(explicit string) (string, error) {
+	return resolveEngagementFor(explicit, true)
+}
+
+// resolveEngagementFor is resolveEngagement; remember false leaves an
+// explicit name out of the folder's marker, for a caller that writes it
+// itself once it has succeeded.
+func resolveEngagementFor(explicit string, remember bool) (string, error) {
 	if explicit != "" {
 		// Validate before remembering, not after: engagementDir would
 		// catch an invalid name too, but only once something actually
@@ -723,7 +738,9 @@ func resolveEngagement(explicit string) (string, error) {
 		if !validEngagementNameRe.MatchString(explicit) {
 			return "", fmt.Errorf("invalid engagement name %q; must be 1-64 characters, letters/digits/underscore/hyphen only (no \".\", \"/\", or \"\\\")", explicit)
 		}
-		_ = rememberEngagement(explicit)
+		if remember {
+			_ = rememberEngagement(explicit)
+		}
 		return explicit, nil
 	}
 	name, ok, err := engagementFromMarker()
