@@ -1207,6 +1207,12 @@ func (e *Engine) detokenizeDomainTokens(text string, dbg *debuglog.Logger) strin
 				// onto the wire, without needing to have stored it
 				// separately.
 				suffix = parts.suffix
+			} else if _, rest, ok := strings.Cut(real, "."); ok {
+				// A block-listed name on a suffix the public list does
+				// not know ("acmecorp.test"): the block rules split it
+				// at its first dot (NewDomainBackstop), so the placeholder
+				// carries everything after that dot.
+				suffix = rest
 			}
 			if suffix != "" {
 				echoed := "." + suffix

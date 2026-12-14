@@ -973,13 +973,13 @@ func dottedRunParts(text string, start, end int) (int, string) {
 // takes the second with it.
 //
 // versionBeforeRe is the text before, a strong cue: "version",
-// "versions", "ver", "fixed in", "prior to", or a comparison ("<",
-// "<=", ">=", "==", "~>", "≤") that starts a word, then a short gap of
+// "versions", "ver", "fixed in" or "prior to", then a short gap of
 // spaces (advisories often use a no-break space) and markup a report
-// puts around a value (":", "=", quotes, "`", "*", "|", ">"): "Version:
+// puts around a value (":", "=", quotes, "`", "*", ">"): "Version:
 // 10.3.6.0", "**Version:** 10.3.6.0", "<version>10.3.6.0",
-// {"version": "10.3.6.0"}. Never a line break or tab: in an inventory or
-// table those separate an address from a "Version" label or column. It
+// {"version": "10.3.6.0"}. Never a line break, tab or "|": in an
+// inventory or table those separate an address from a "Version" label
+// or column. It
 // must end exactly at the number, so "version 2c on 10.0.0.5" still
 // redacts the address. Words that also lead to addresses ("from", "to",
 // "and", "patched", "release") and a bare ">" (tcpdump prints it between
@@ -988,14 +988,18 @@ func dottedRunParts(text string, start, end int) (int, string) {
 // before the digit, so ipv4Re does not match it.
 //
 // versionWeakBeforeRe holds the cues advisories use most ("before
-// 3.5.2.5", "through 2.0.9.9", "up to, and including, 1.8.5.3") but that
-// also lead to addresses ("hosts up to 10.0.0.50", "hosts including
-// 10.0.0.5"). One counts only after a software word (versionSubjectRe)
+// 3.5.2.5", "through 2.0.9.9", "up to, and including, 1.8.5.3", "plugin
+// <= 1.7.0.13") but that also lead to addresses ("hosts up to
+// 10.0.0.50", "hosts including 10.0.0.5", a diff's "< 10.0.0.5", code's
+// "if ip <= ..."); a comparison also counts right after a product's
+// capitalised name ("WebLogic <= 12.2.1.3"). "==" is no cue at all: code and capture filters
+// compare addresses with it. One counts only after a software word (versionSubjectRe)
 // earlier on the same line within the look-back: "plugin before",
 // "versions up to", or the CVE wording "This issue affects X: from n/a
 // through" and "found in X up to", which host lists do not use. A host
-// word (hostWordRe) between that word and the cue undoes it. A line merely mentioning a CVE is not enough: scan
-// findings always do.
+// word (hostWordRe: "hosts", "via", "pivot", "tunnel" ...) between that
+// word and the cue undoes it. A line merely mentioning a CVE is not
+// enough: scan findings always do.
 //
 // In a range the second number is what the first is (rangeStartRe):
 // "versions 2.3.15.1 through 2.3.32.1" keeps both, "10.20.30.1 through
@@ -1007,11 +1011,12 @@ func dottedRunParts(text string, start, end int) (int, string) {
 // (testlab/vdata); a bare list item ("3.5.2.4 and 3.5.2.5") or a product
 // name alone ("NxFilter 4.3.2.5") is still redacted.
 var (
-	versionBeforeRe     = regexp.MustCompile(`(?i)(?:\b(?:versions?|ver\.?|fixed in|prior to)|(?:^|[ \x{00A0}])(?:<=?|>=|==|~>|≤))[ \x{00A0}:="'` + "`" + `*|>]*$`)
-	versionWeakBeforeRe = regexp.MustCompile(`(?i)\b(?:before|through|up to|including|until)[ \x{00A0}]*,?[ \x{00A0}]*$`)
+	versionBeforeRe     = regexp.MustCompile(`(?i)\b(?:versions?|ver\.?|fixed in|prior to)[ \x{00A0}:="'` + "`" + `*>]*$`)
+	versionWeakBeforeRe = regexp.MustCompile(`(?i)(?:\b(?:before|through|up to|including|until)|(?:^|[ \x{00A0}(])(?:<=?|>=|~>|≤))[ \x{00A0}]*,?[ \x{00A0}]*$`)
 	versionSubjectRe    = regexp.MustCompile(`(?i)\b(?:versions?|plugin|theme|extension|module|package|library|firmware|affects|found in)\b|\bn/a\b`)
-	hostWordRe          = regexp.MustCompile(`(?i)\b(?:hosts?|servers?|machines?|devices?|nodes?|systems?|targets?|ips?|address(?:es)?|subnets?|networks?|seen)\b`)
+	hostWordRe          = regexp.MustCompile(`(?i)\b(?:hosts?|servers?|machines?|devices?|nodes?|systems?|targets?|ips?|address(?:es)?|subnets?|networks?|seen|via|pivot\w*|route[sd]?|routing|reach\w*|tunnel\w*|prox(?:y|ied))\b`)
 	versionStartRe      = regexp.MustCompile(`(?:^|[^\d.])(?:\d+(?:\.\d+){2}|\d+(?:\.\d+)*\.[xX*])[ \x{00A0}]*,?[ \x{00A0}]*$`)
+	productCompareRe    = regexp.MustCompile(`\b([A-Z][A-Za-z0-9+_-]*)[ \x{00A0}]*(?:<=?|>=|~>|≤)[ \x{00A0}]*$`)
 	rangeStartRe        = regexp.MustCompile(`(\d{1,3}(?:\.\d{1,3}){3})(?:/\d{1,2})?[ \x{00A0}]*,?[ \x{00A0}]*$`)
 )
 
@@ -1048,6 +1053,11 @@ func isVersionAt(text string, start, end, depth int) bool {
 		}
 		if !weak || versionStartRe.MatchString(before[:cue[0]]) {
 			return true // a strong cue, or a range from "7.4.3" or "4.8.x", which no address is
+		}
+		// A comparison right after a product's name ("WebLogic <=
+		// 12.2.1.3"); not a host word ("IP <=").
+		if m := productCompareRe.FindStringSubmatch(before); m != nil && !hostWordRe.MatchString(m[1]) {
+			return true
 		}
 		// A weak cue needs a software word before it, and no host word
 		// between the two ("affects hosts up to 10.0.0.50").
@@ -1612,8 +1622,26 @@ func (bearerDetector) Detect(text string) ([]Detection, error) {
 			claim(m[2], m[3])
 		}
 	}
+	for _, m := range djangoSecretKeyRe.FindAllStringSubmatchIndex(text, -1) {
+		start, end := m[2], m[3]
+		if start < 0 {
+			start, end = m[4], m[5]
+		}
+		if v := text[start:end]; strings.ContainsAny(v, "0123456789") && v[0] != '$' && v[0] != '{' {
+			claim(start, end)
+		}
+	}
 	return out, nil
 }
+
+// djangoSecretKeyRe is Django's SECRET_KEY, whose generated value
+// (django-admin startproject) draws on "!@#$%^&*(-_=+)" as well as
+// letters and digits: the keyword rules above stop at the first such
+// character and leave most of it in clear. The whole value is taken,
+// quoted or not, from 30 characters of exactly that set (so a path
+// with "/" or ":" is not one); a reference ("${SECRET_KEY}",
+// "os.environ.get(...)") is short or starts with "$"/"{".
+var djangoSecretKeyRe = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_])(?:django_)?secret_key["']?[ \t]*[:=][ \t]*(?:["']([A-Za-z0-9!@#$%^&*()_=+-]{30,})["']|([A-Za-z0-9!@#$%^&*()_=+-]{30,}))`)
 
 // --- Session cookies ----------------------------------------------------
 //
@@ -1635,22 +1663,25 @@ func (bearerDetector) Detect(text string) ([]Detection, error) {
 // ("_myapp_session"). Flask's "session" cookie holds a signed token that
 // jwtDetector or itsdangerousDetector already claim; such values are
 // left to them, as bearerDetector does with JWTs.
-var sessionCookieRe = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_.])(?:jsessionid(?:sso)?|phpsessid|s?sess[0-9a-f]{32}|asp\.net_sessionid|aspsessionid[a-z]{8}|connect\.sid|[a-z0-9_]*_session(?:[_-]?id)?|_?session(?:[_-]?(?:id|token))?|sessid|\.aspnetcore\.(?:session|cookies)|wordpress_(?:logged_in|sec)_[0-9a-f]+)(?:=|\t|["'][ \t]*:[ \t]*["'])([A-Za-z0-9%._~+/=!-]{16,})`)
+var sessionCookieRe = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_.])(?:jsessionid(?:sso)?|phpsessid|s?sess[0-9a-f]{32}|asp\.net_sessionid|aspsessionid[a-z]{8}|connect\.sid|sails\.sid|[a-z0-9_]*_session(?:[_-]?id)?|_?session(?:[_-]?(?:id|token))?|sessid|\.aspnetcore\.(?:session|cookies)|wordpress_(?:logged_in|sec)_[0-9a-f]+)(?:=|\t|["'][ \t]*:[ \t]*["'])([A-Za-z0-9%._~+/=!-]{16,})`)
 
 // sessionCookieHARRe is the same names in a HAR export or a browser's
 // cookie JSON, where the name is a value: {"name": "JSESSIONID",
-// "value": "..."}, or a Postman environment's {"key": ..., "value": ...}.
+// "value": "..."}, or a Postman environment's {"key": ..., "value": ...},
+// with other members of the same object between them (cookie-export
+// extensions sort the keys: "name", "path", ..., "value").
 // sessionCookieRe also takes a tab after the name, the column layout of
 // a curl -c / Netscape cookie jar. Names also cover Rails' _session_id,
 // ASP.NET Core's .AspNetCore.Session/.Cookies, WordPress's
 // wordpress_logged_in_<hash>, and session_token; a value may hold "!"
 // (WebLogic appends "!<server id>" to its JSESSIONID).
-var sessionCookieHARRe = regexp.MustCompile(`(?i)"(?:name|key)"[ \t]*:[ \t]*"(?:jsessionid(?:sso)?|phpsessid|s?sess[0-9a-f]{32}|asp\.net_sessionid|aspsessionid[a-z]{8}|connect\.sid|[a-z0-9_]*_session(?:[_-]?id)?|_?session(?:[_-]?(?:id|token))?|sessid|\.aspnetcore\.(?:session|cookies)|wordpress_(?:logged_in|sec)_[0-9a-f]+)"[ \t]*,[ \t\r\n]*"value"[ \t]*:[ \t]*"([A-Za-z0-9%._~+/=!-]{16,})"`)
+var sessionCookieHARRe = regexp.MustCompile(`(?i)"(?:name|key)"[ \t]*:[ \t]*"(?:jsessionid(?:sso)?|phpsessid|s?sess[0-9a-f]{32}|asp\.net_sessionid|aspsessionid[a-z]{8}|connect\.sid|sails\.sid|[a-z0-9_]*_session(?:[_-]?id)?|_?session(?:[_-]?(?:id|token))?|sessid|\.aspnetcore\.(?:session|cookies)|wordpress_(?:logged_in|sec)_[0-9a-f]+)"[^{}]{0,400}?"value"[ \t]*:[ \t]*"([A-Za-z0-9%._~+/=!-]{16,})"`)
 
 // slugRe matches a lower-case name of words joined by "-" or "_"
 // ("wpscan-2024-12-13-scan01", "pentest_2024_run_0001"): a label a tool
-// gave a session, not an ID.
-var slugRe = regexp.MustCompile(`^[a-z0-9]+(?:[-_][a-z0-9]+){2,}$`)
+// gave a session, not an ID. It must hold a letter: Amazon's
+// "142-1234567-1234567" is an ID.
+var slugRe = regexp.MustCompile(`^[a-z0-9]*[a-z][a-z0-9]*(?:[-_][a-z0-9]+){2,}$|^[a-z0-9]+(?:[-_][a-z0-9]+)*[-_][a-z0-9]*[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*$`)
 
 // itsdangerousValueRe is the value shape itsdangerousRe claims.
 var itsdangerousValueRe = regexp.MustCompile(`^[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{4,10}\.[A-Za-z0-9_-]{15,}$`)
@@ -1989,7 +2020,7 @@ func isPasswordPlaceholder(val string) bool {
 // be required to match each other exactly; over-matching a block whose
 // labels happen to differ is safe (still redacts real key material); it
 // just can't be expressed as a single precise regex.
-var pemKeyRe = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`)
+var pemKeyRe = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----`)
 
 // pemKeyBodyRe finds key material: a run of 40+ base64 characters. A
 // real key's body is base64 in lines of 64, so every real block has one,
@@ -2052,7 +2083,7 @@ func (macDetector) Detect(text string) ([]Detection, error) {
 // carved out of a longer digit run (there's no word/non-word transition
 // between two digits for \b to anchor on there); see the doc comment on
 // verhoeffValid for why the checksum gate matters beyond this shape check.
-var aadhaarRe = regexp.MustCompile(`\b\d{4} \d{4} \d{4}\b|\b\d{4}-\d{4}-\d{4}\b|\b\d{12}\b`)
+var aadhaarRe = regexp.MustCompile(`\b\d{4}[ \x{00A0}]\d{4}[ \x{00A0}]\d{4}\b|\b\d{4}-\d{4}-\d{4}\b|\b\d{12}\b`)
 
 type aadhaarDetector struct{}
 
@@ -2060,7 +2091,7 @@ func (aadhaarDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
 	for _, loc := range aadhaarRe.FindAllStringIndex(text, -1) {
 		val := text[loc[0]:loc[1]]
-		digits := strings.NewReplacer(" ", "", "-", "").Replace(val)
+		digits := strings.NewReplacer(" ", "", "\u00a0", "", "-", "").Replace(val)
 		if digits[0] == '0' || digits[0] == '1' {
 			continue // real Aadhaar numbers never start 0 or 1 (UIDAI); "0000" is also this tool's own token range
 		}

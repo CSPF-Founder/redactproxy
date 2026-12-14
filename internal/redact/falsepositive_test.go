@@ -201,3 +201,17 @@ func TestReview_DashedAadhaarAndCodeNameSites(t *testing.T) {
 		"see performance.com":        "performance.com",
 	})
 }
+
+// Found by review (round 3): code and diffs compare addresses with
+// "==" and "<", a table's "|" separates a Version column from an
+// address, and "via"/"pivot" lead to hosts.
+func TestIPv4_ComparisonsAndPivotsStillRedact(t *testing.T) {
+	checkRedacted(t, map[string]string{
+		"< 10.20.31.40\n< 10.20.31.41:443 open":          "10.20.31",
+		"ip.addr == 10.20.32.47":                         "10.20.32",
+		"if [ $IP == 10.20.30.50 ]":                      "10.20.30",
+		"if ip <= 10.20.33.5:":                           "10.20.33",
+		"Apache|Version|10.20.33.53":                     "10.20.33",
+		"Plugin exploited via pivot through 10.20.30.43": "10.20.30",
+	})
+}

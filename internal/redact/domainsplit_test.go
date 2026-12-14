@@ -481,3 +481,24 @@ func TestEngine_BackstopHitIsCached(t *testing.T) {
 		t.Fatalf("second Tokenize differs: %q vs %q", again, first)
 	}
 }
+
+// Found by review: a block-listed name on a suffix the public list does
+// not know ("acmecorp.test") came back with its suffix doubled when
+// more of a name followed ("web01.acmecorp.test.test.bak").
+func TestEngine_DomainBackstop_UnlistedSuffixRestoredOnce(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	forced := map[string]bool{"acmecorp.test": true}
+	e.SetDetectors(append(FilterDetectors(DefaultCategorizedDetectorsWithForcedDomains(forced), nil), NewDomainBackstop(forced)))
+	for _, in := range []string{"see web01.acmecorp.test.bak and x", "acmecorp.test_x", "dash-x acmecorp.test-y", "web01.acmecorp.test and more"} {
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "acmecorp") {
+			t.Errorf("leaked: %q -> %q", in, out)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip: %q -> %q -> %q", in, out, back)
+		}
+	}
+}

@@ -1918,3 +1918,37 @@ func TestIPv6_FollowedByColonRedactedAndRestored(t *testing.T) {
 		t.Errorf("round trip: %q -> %q", out, back)
 	}
 }
+
+// Found by review (round 3): cookie-export extensions sort an object's
+// keys, so "value" is not next to "name"; a Django SECRET_KEY holds
+// "!@#$%^&*(-_=+)"; sails.sid; an all-digit session ID.
+func TestReview_CookieExportsAndDjangoKeyRedacted(t *testing.T) {
+	for in, secret := range map[string]string{
+		`{"domain": ".acme.example", "httpOnly": true, "name": "JSESSIONID", "path": "/portal", "secure": true, "value": "0F1E2D3C4B5A69788796A5B4C3D2E1F0"}`: "0F1E2D3C",
+		`SECRET_KEY = 'django-insecure-n7$k+4@wq2!zx(8r&mv5^pt1b9c%hj0e#lg_sdf3uy6aoi'`:                                                                       "wq2!zx",
+		`SECRET_KEY=django-insecure-q1w2e3r4t5y6u7i8o9p0a!s@d#f$g%h^j&k*l(z)x-c_v=b+n`:                                                                        "k*l(z)",
+		"Cookie: sails.sid=s%3AAbCdEf123456GHIJKLmnop7890QRSTUVwx.sig9":                                                                                       "AbCdEf123456",
+		"Cookie: session-id=142-1234567-1234567":                                                                                                              "1234567",
+	} {
+		e := newTypesEngine(t)
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, secret) {
+			t.Errorf("leaked: %q -> %q", in, out)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip: %q -> %q -> %q", in, out, back)
+		}
+	}
+	for _, in := range []string{
+		`SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY")`,
+		`[{"name": "theme", "value": "dark"}, {"name": "lang", "value": "en-US-1234567890abcdef"}]`,
+	} {
+		e := newTypesEngine(t)
+		if out, _ := e.Tokenize(in); out != in {
+			t.Errorf("redacted, but holds no secret: %q -> %q", in, out)
+		}
+	}
+}
