@@ -203,7 +203,7 @@ Some values keep being redacted after a disable:
 
 ### The allowlist categories are inverted
 
-Four categories work backwards from the rest:
+Five categories work backwards from the rest:
 
 | Category | Exempts |
 |---|---|
@@ -211,6 +211,7 @@ Four categories work backwards from the rest:
 | `allowlist.web_infrastructure` | CDN, font, analytics and widget hosts |
 | `allowlist.security_testing_services` | Burp Collaborator, interact.sh, webhook.site and similar |
 | `allowlist.third_party_saas` | specific vendor products a client integrates with |
+| `allowlist.version_numbers` | four-part version numbers that look like addresses (`Oracle 11.2.0.4`) |
 
 These exist so the model can recognize infrastructure that carries no
 client identity. It is useful for the model to know that a domain is
@@ -219,9 +220,9 @@ own tooling rather than the client's.
 
 **Disabling one of these makes more get redacted, not less.** `rules
 show` flags them with a warning for exactly that reason. Most
-engagements should leave all four enabled.
+engagements should leave all five enabled.
 
-`allowlist.third_party_saas` is the weakest judgment call of the four,
+`allowlist.third_party_saas` is the weakest judgment call of the five,
 since seeing a vendor domain does reveal something about the client's
 tech stack, just not the client's identity. It is a separate category so
 you can disable that one alone on an engagement where even tech-stack

@@ -286,7 +286,7 @@ Run `redactproxy rules show` for the exact current names.
 
 ## Disabling an `allowlist.*` category made things worse
 
-Working as intended, and the reason those four carry a warning.
+Working as intended, and the reason those five carry a warning.
 Disabling an allowlist category makes **more** get redacted, not less,
 so the model starts seeing tokens where it used to recognize GitHub or a
 CDN host. Re-enable it:

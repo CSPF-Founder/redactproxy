@@ -14,7 +14,7 @@ The authoritative list for the build you are running is
 the same source. This page is that list, grouped.
 
 > [!WARNING]
-> The four `allowlist.*` categories work backwards from the rest.
+> The five `allowlist.*` categories work backwards from the rest.
 > Disabling one makes **more** get redacted, not less. See
 > [The allowlist categories](#the-allowlist-categories) below.
 
@@ -141,7 +141,7 @@ the same source. This page is that list, grouped.
 
 ## The allowlist categories
 
-These four are exceptions, not detectors. They stop values from being
+These five are exceptions, not detectors. They stop values from being
 redacted, so **disabling one means more gets redacted, not less.**
 
 They exist because it is genuinely useful for the model to recognize
@@ -152,7 +152,7 @@ Burp Collaborator and therefore your own tooling, likely an SSRF or RCE
 test. Tokenize those and the model loses context it would otherwise have
 for free.
 
-Most engagements should leave all four enabled. The one worth
+Most engagements should leave all five enabled. The one worth
 considering individually is `allowlist.third_party_saas`, since a vendor
 domain does fingerprint the client's tech stack even though it does not
 name the client. Disable that one alone on an engagement where even
@@ -162,9 +162,39 @@ that should stay hidden:
 redactproxy rules disable allowlist.third_party_saas
 ```
 
-`rules show` flags all four with a warning, and the proxy logs a
+`rules show` flags all five with a warning, and the proxy logs a
 distinct message when one is disabled, so the inverted meaning is never
 silent.
+
+### Version numbers
+
+`allowlist.version_numbers` covers a narrower case. A four-part version
+such as `Oracle 11.2.0.4` or `plugin before 3.5.2.5` has the shape of an
+IPv4 address, and vulnerability work depends on reading versions. Such a
+number stays readable when the words around it mark it as a version:
+
+- `version`, `ver`, `fixed in` or `prior to` before it, or a comparison
+  (`<=`, `>=`, `~>`);
+- a report label: `**Version:**`, `<version>`, `{"version": ...}`;
+- `and earlier`, `or below`, `and later` after it;
+- `before`, `through`, `up to`, `including` or `until`, but only after a
+  software word (`plugin`, `versions`, or CVE wording such as `affects`)
+  and with no host word (`hosts`, `servers`, `subnet`) in between.
+
+In a range, the end is treated like the start: `versions 2.3.15.1
+through 2.3.32.1` stays readable, `10.20.30.1 through 10.20.31.254` is
+redacted. The words must sit on the same line as the number, so an
+inventory or log that puts an address next to a "Version" label is
+still redacted.
+
+A kept number stays protected: once its /24 network has been seen as a
+real address, the same number is redacted. Three-part versions
+(`2.4.49`) never look like an address and are never redacted. Disable
+this category to redact every address-shaped number regardless:
+
+```bash
+redactproxy rules disable allowlist.version_numbers
+```
 
 ## What is deliberately not detected
 
