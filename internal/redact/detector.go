@@ -870,13 +870,15 @@ var startsWithIPv4Re = regexp.MustCompile(`^\s*\d{1,3}(?:\.\d{1,3}){3}\b`)
 
 // methodNameTLDs are real TLDs that are also everyday method names in
 // Python/JS/Go ("datetime.now()", "date.today()", "subprocess.run()",
-// "m.group(1)", "el.click()", "model.fit()"). Deliberately short: words
+// "m.group(1)", "el.click()", "model.fit()", Playwright's
+// "page.keyboard.press()"). Deliberately short: words
 // a company plausibly registers its domain under (.app, .dev, .store,
 // .page, .link, .live, .email, ...) stay out, since missing one of those
 // would leak a client domain, while a stray token in code is recoverable.
 var methodNameTLDs = map[string]bool{
 	"now": true, "today": true, "run": true, "build": true, "group": true,
 	"show": true, "watch": true, "fit": true, "click": true, "help": true,
+	"press": true,
 }
 
 // --- IPv4 ----------------------------------------------------------------
