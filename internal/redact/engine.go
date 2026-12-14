@@ -742,9 +742,10 @@ func (e *Engine) filterAlreadyTokenized(dets []Detection, text string) []Detecti
 // zorblax.somevendor.com), so dropping every hit that overlaps a span
 // would let a block-listed name in such a label through. Here a hit is
 // dropped only if it touches a part of the span that is a token: a word
-// the store knows as a token, or an all-hex word (an address
-// placeholder's numbers or groups, a token's hex body). A PEM
-// placeholder is protected whole.
+// the store knows as a token, an address placeholder's numbers, or an
+// IPv6 or MAC placeholder's hex groups. A PEM placeholder is protected
+// whole. A hex-looking label such as "dc01" in "dc01.acme.local" is real
+// text, not a token, so its hit is kept.
 func (e *Engine) filterInsideTokens(dets []Detection, text string) []Detection {
 	spans := e.store.AlreadyTokenizedSpans(text)
 	if len(spans) == 0 {
@@ -783,7 +784,8 @@ func (e *Engine) touchesTokenPart(text string, s tokenstore.Span, d Detection) b
 		}
 		if d.Start < j && i < d.End {
 			word := text[i:j]
-			if _, ok := e.store.LookupReal(word); ok || isAllHex(word) {
+			if _, ok := e.store.LookupReal(word); ok || isAllDigits(word) ||
+				isAllHex(word) && strings.Contains(text[s.Start:s.End], ":") {
 				return true
 			}
 		}
@@ -794,6 +796,15 @@ func (e *Engine) touchesTokenPart(text string, s tokenstore.Span, d Detection) b
 
 func isTokenWordByte(c byte) bool {
 	return c == '-' || c == '_' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
+}
+
+func isAllDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return s != ""
 }
 
 func isAllHex(s string) bool {
@@ -995,6 +1006,38 @@ var ipv6TokenCandidateRe = regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenI
 // against a fake hostname, which is visibly wrong to the operator, not a
 // silent PII leak.
 func (e *Engine) Detokenize(text string) string {
+	if strings.Contains(text, `\.`) {
+		text = e.detokenizeEscapedDots(text)
+	}
+	return e.detokenizeText(text)
+}
+
+// escapedDotRunRe finds a domain or IPv4 placeholder written with its
+// dots escaped, as a model writes it in a regex or sed pattern
+// ("tok<hex>\.com", "198\.18\.0\.40"), or escaped twice inside a JSON
+// string. The plain passes would restore "tok<hex>" alone and leave the
+// echoed "\.com" after the real domain ("acme.com\.com").
+var escapedDotRunRe = regexp.MustCompile(`\b(?:` + regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}|198|240)((?:\\{1,2}\.[A-Za-z0-9-]+)+)`)
+
+// detokenizeEscapedDots restores each escapedDotRunRe run with its dots
+// unescaped, then escapes the restored value's dots the same way.
+func (e *Engine) detokenizeEscapedDots(text string) string {
+	return escapedDotRunRe.ReplaceAllStringFunc(text, func(m string) string {
+		esc := m[strings.IndexByte(m, '\\'):]
+		esc = esc[:strings.IndexByte(esc, '.')]
+		plain := strings.ReplaceAll(m, esc+".", ".")
+		if strings.Contains(plain, "\\") {
+			return m // mixed escaping; leave it
+		}
+		restored := e.detokenizeText(plain)
+		if restored == plain {
+			return m
+		}
+		return strings.ReplaceAll(restored, ".", esc+".")
+	})
+}
+
+func (e *Engine) detokenizeText(text string) string {
 	dbg := e.debug.Load()
 	text = e.detokenizeDomainTokens(text, dbg)
 	text = e.detokenizeEmailLocalTokens(text, dbg)

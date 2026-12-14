@@ -886,6 +886,9 @@ var methodNameTLDs = map[string]bool{
 
 // --- IPv4 ----------------------------------------------------------------
 
+// ansiIPv4Re is an address directly after a terminal color code.
+var ansiIPv4Re = regexp.MustCompile(`\x1b\[[0-9;]*m((?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3})\b`)
+
 var ipv4Re = regexp.MustCompile(`\b(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}\b`)
 
 // ipv4Detector's redactVersions turns off the version exception (see
@@ -896,7 +899,15 @@ type ipv4Detector struct {
 
 func (d ipv4Detector) Detect(text string) ([]Detection, error) {
 	var out []Detection
-	for _, loc := range ipv4Re.FindAllStringIndex(text, -1) {
+	locs := ipv4Re.FindAllStringIndex(text, -1)
+	if strings.Contains(text, "\x1b[") {
+		// "\x1b[31m10.0.0.5": the "m" ending a terminal color code is a
+		// word character, so ipv4Re's \b does not see the address.
+		for _, m := range ansiIPv4Re.FindAllStringSubmatchIndex(text, -1) {
+			locs = append(locs, []int{m[2], m[3]})
+		}
+	}
+	for _, loc := range locs {
 		val := text[loc[0]:loc[1]]
 		addr, err := netip.ParseAddr(val)
 		if err != nil {
@@ -931,8 +942,30 @@ func (d ipv4Detector) Detect(text string) ([]Detection, error) {
 			PreserveIfUnknown: !d.redactVersions && isVersionNumber(text, loc[0], loc[1]),
 		})
 	}
+	for _, m := range cloudHostIPRe.FindAllStringSubmatchIndex(text, -1) {
+		addr, err := netip.ParseAddr(strings.ReplaceAll(text[m[2]:m[3]], "-", "."))
+		if err != nil || !addr.Is4() || tokenstore.IsIPv4PlaceholderAddr(addr) || isReservedIP(addr) {
+			continue
+		}
+		b := addr.As4()
+		hostOctet := fmt.Sprintf("%d", b[3])
+		out = append(out, Detection{
+			Start: m[2], End: m[3],
+			Lookups: []lookup{{Real: fmt.Sprintf("%d.%d.%d", b[0], b[1], b[2]), Type: tokenstore.EntityIPNetwork}},
+			Format: func(tokens []string) string {
+				return strings.ReplaceAll(tokens[0], ".", "-") + "-" + hostOctet
+			},
+		})
+	}
 	return out, nil
 }
+
+// cloudHostIPRe finds the address in an EC2 host name
+// ("ec2-54-210-11-12.compute-1.amazonaws.com"). The name itself is on
+// the built-in allowlist, so the domain detector, which would otherwise
+// replace the address inside it, drops it; the address is the client's
+// and is replaced here on its own, in the dashed form the restore takes.
+var cloudHostIPRe = regexp.MustCompile(`\b(?:ec2|ip)-(\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3})\.(?:[a-z0-9-]+\.)*amazonaws\.com\b`)
 
 // isOIDRun reports whether text[start:end] sits in an SNMP OID under the
 // ISO root ("1.3.6.1.4.1.311", ".1.3.6.1.2.1.1.1.0"): a run of 6+
@@ -1836,6 +1869,19 @@ var hashKeywordRe = regexp.MustCompile(`(?i:\bntlm\b|\bnt hash\b|\blm hash\b|\bm
 // prefix+length.
 var secretsdumpPairRe = regexp.MustCompile(`\b([0-9a-fA-F]{32}):([0-9a-fA-F]{32}):::`)
 
+// lmNTPairRe is the LM:NT pair on its own, as pass-the-hash tools take
+// it ("aad3b435...:8846f7ea..."): two 32-hex halves joined by one colon
+// is a Windows hash pair, not a checksum.
+var lmNTPairRe = regexp.MustCompile(`\b([0-9a-fA-F]{32}):([0-9a-fA-F]{32})\b`)
+
+// hashFlagRe is an NT hash given to a pass-the-hash flag: netexec and
+// evil-winrm "-H <NT>", Impacket "-hashes [LM]:NT".
+var hashFlagRe = regexp.MustCompile(`(?:^|\s)(?:-H|-hashes|--hashes)[ =]+['"]?(?:[0-9a-fA-F]{32})?:?([0-9a-fA-F]{32})\b`)
+
+// domainUserHashRe is an NT hash after "DOMAIN\user:", as netexec prints
+// a hash login ("ACME\Administrator:8846f7ea... (Pwn3d!)").
+var domainUserHashRe = regexp.MustCompile(`\b[A-Za-z0-9._-]+\\[A-Za-z0-9._$-]+:([0-9a-fA-F]{32})\b`)
+
 type hashDetector struct{}
 
 func (hashDetector) Detect(text string) ([]Detection, error) {
@@ -1853,6 +1899,15 @@ func (hashDetector) Detect(text string) ([]Detection, error) {
 	for _, m := range secretsdumpPairRe.FindAllStringSubmatchIndex(text, -1) {
 		claim(m[2], m[3]) // LM hash
 		claim(m[4], m[5]) // NT hash
+	}
+	for _, m := range lmNTPairRe.FindAllStringSubmatchIndex(text, -1) {
+		claim(m[2], m[3])
+		claim(m[4], m[5])
+	}
+	for _, re := range []*regexp.Regexp{hashFlagRe, domainUserHashRe} {
+		for _, m := range re.FindAllStringSubmatchIndex(text, -1) {
+			claim(m[2], m[3])
+		}
 	}
 	return out, nil
 }

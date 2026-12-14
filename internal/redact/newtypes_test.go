@@ -1952,3 +1952,86 @@ func TestReview_CookieExportsAndDjangoKeyRedacted(t *testing.T) {
 		}
 	}
 }
+
+// TestNTHash_PassTheHashFormsRedacted: an NT hash outside a full
+// secretsdump line (pass-the-hash flags, an LM:NT pair, netexec's
+// DOMAIN\user:hash) used to go out in clear.
+func TestNTHash_PassTheHashFormsRedacted(t *testing.T) {
+	const nt, lm = "8846f7eaee8fb117ad06bdd830b7586c", "aad3b435b51404eeaad3b435b51404ee"
+	for _, in := range []string{
+		"nxc smb 10.0.0.5 -u Administrator -H " + nt,
+		"nxc smb 10.0.0.5 -u Administrator -H " + lm + ":" + nt,
+		"psexec.py -hashes :" + nt + " ACME/Administrator@10.0.0.5",
+		"wmiexec.py -hashes " + lm + ":" + nt + " admin@host",
+		"SMB 10.0.0.5 445 DC01 [+] ACME\\Administrator:" + nt + " (Pwn3d!)",
+		"evil-winrm -i 10.0.0.5 -u admin -H '" + nt + "'",
+	} {
+		e, _ := newCorpusEngine(t)
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, nt) {
+			t.Errorf("NT hash in clear: %q", out)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip:\n  in:   %q\n  back: %q", in, back)
+		}
+	}
+	for _, in := range []string{
+		"md5sum: " + nt + "  file.iso",
+		"commit " + nt + "abcdef01",
+		"ls -H " + "/tmp",
+	} {
+		e, _ := newCorpusEngine(t)
+		if out, _ := e.Tokenize(in); out != in {
+			t.Errorf("changed: %q -> %q", in, out)
+		}
+	}
+}
+
+// TestCloudHostName_AddressRedacted: an EC2 host name is on the built-in
+// allowlist, which used to let the client's address inside it through.
+func TestCloudHostName_AddressRedacted(t *testing.T) {
+	for _, in := range []string{
+		"ssh ubuntu@ec2-54-210-11-12.compute-1.amazonaws.com",
+		"host ec2-54-210-11-12.compute-1.amazonaws.com has address 54.210.11.12",
+	} {
+		e, _ := newCorpusEngine(t)
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "54-210-11") || strings.Contains(out, "54.210.11") {
+			t.Errorf("address in clear: %q", out)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip:\n  in:   %q\n  out:  %q\n  back: %q", in, out, back)
+		}
+	}
+}
+
+// TestColorCodes_ValueRedactedAndRestored: terminal color codes glued to
+// a value ("\x1b[31m10.0.0.5") hid an address from the IPv4 detector and
+// kept any token right after the code from being restored.
+func TestColorCodes_ValueRedactedAndRestored(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	e.SetDetectors(append(DefaultDetectors(), NewBlockDetector([]*regexp.Regexp{regexp.MustCompile(`(?i)zorblax`)})))
+	for _, in := range []string{
+		"\x1b[31m10.20.30.40\x1b[0m open",
+		"\x1b[1;32m10.20.30.41:445\x1b[0m",
+		"\x1b[31mZorblax\x1b[0m team",
+		"\x1b[33macmecorp-fixture.com\x1b[0m",
+	} {
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "10.20.3") || strings.Contains(strings.ToLower(out), "zorblax") || strings.Contains(out, "acmecorp") {
+			t.Errorf("in clear: %q", out)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip:\n  in:   %q\n  out:  %q\n  back: %q", in, out, back)
+		}
+	}
+}

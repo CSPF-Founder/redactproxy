@@ -513,8 +513,10 @@ func TestEngine_BlockedNameInSubdomainLabelRedactedAndRestored(t *testing.T) {
 	e.SetDetectors(append(DefaultDetectors(), NewBlockDetector([]*regexp.Regexp{
 		regexp.MustCompile(`(?i)zorblax`),
 		regexp.MustCompile(`(?i)secretproj-hq2`),
+		regexp.MustCompile(`(?i)dc01`),
 	})))
 	for _, in := range []string{
+		"dc01.acme-fixture.org and DC01.zorblax-fixture.local",
 		"see zorblax.somevendor-fixture.com now",
 		"tenant zorblax.sharepoint.com and Zorblax.onmicrosoft.com",
 		"host secretproj-hq2.widget-fixture.com is up",
@@ -524,7 +526,7 @@ func TestEngine_BlockedNameInSubdomainLabelRedactedAndRestored(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if l := strings.ToLower(out); strings.Contains(l, "zorblax") || strings.Contains(l, "secretproj") {
+		if l := strings.ToLower(out); strings.Contains(l, "zorblax") || strings.Contains(l, "secretproj") || strings.Contains(l, "dc01") {
 			t.Errorf("LEAK: blocked name survived in a subdomain label: %q", out)
 		}
 		if back := e.Detokenize(out); !strings.EqualFold(back, in) {
@@ -590,6 +592,29 @@ func TestEngine_EncodedAtEmailLocalRedacted(t *testing.T) {
 	for _, in := range []string{"a 50%40 discount", "v1%40tok"} {
 		if out, _ := e.Tokenize(in); out != in {
 			t.Errorf("%q changed to %q", in, out)
+		}
+	}
+}
+
+// TestDetokenize_EscapedDotsInRegex: a model writing a placeholder into
+// a regex or sed pattern escapes its dots; the restore must give the
+// real value escaped the same way, not "acme.com\.com".
+func TestDetokenize_EscapedDotsInRegex(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	out, err := e.Tokenize("host api.acmecorp-fixture.com at 10.20.30.40")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, esc := range []string{`\`, `\\`} {
+		model := "grep -E '" + strings.ReplaceAll(out, ".", esc+".") + "$' hosts"
+		want := "grep -E '" + strings.ReplaceAll("host api.acmecorp-fixture.com at 10.20.30.40", ".", esc+".") + "$' hosts"
+		if got := e.Detokenize(model); got != want {
+			t.Errorf("escape %q:\n  model: %q\n  got:   %q\n  want:  %q", esc, model, got, want)
+		}
+	}
+	for _, s := range []string{`a\.b 1\.2 tok\.com 198\.51\.100\.1`, `re.compile(r"\d+\.\d+")`} {
+		if got := e.Detokenize(s); got != s {
+			t.Errorf("ordinary text changed: %q -> %q", s, got)
 		}
 	}
 }

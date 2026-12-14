@@ -165,12 +165,12 @@ func (c boundaryCore) candidates(text string, idx int, out []tokenSpan) []tokenS
 			continue
 		}
 		from := start
-		if c.word && start > 0 && !afterPercentEscape(text, start) {
+		if c.word && start > 0 && !afterPercentEscape(text, start) && !afterColorCode(text, start) {
 			if b := text[start-1]; b == '_' || isAlnumByte(b) {
 				continue
 			}
 		}
-		if c.boundary && start > 0 && !afterPercentEscape(text, start) {
+		if c.boundary && start > 0 && !afterPercentEscape(text, start) && !afterColorCode(text, start) {
 			r, size := utf8.DecodeLastRuneInString(text[:start])
 			if r < utf8.RuneSelf && isAlnumByte(byte(r)) {
 				continue
@@ -246,4 +246,17 @@ func afterPercentEscape(text string, i int) bool {
 		return false
 	}
 	return text[i-3] == '%' || i >= 5 && text[i-5:i-2] == "%25"
+}
+
+// afterColorCode reports whether text[:i] ends in a terminal color code
+// ("\x1b[31m"), whose final "m" is not part of the token after it.
+func afterColorCode(text string, i int) bool {
+	if i < 3 || text[i-1] != 'm' {
+		return false
+	}
+	j := i - 2
+	for j >= 0 && (text[j] == ';' || '0' <= text[j] && text[j] <= '9') {
+		j--
+	}
+	return j >= 1 && text[j] == '[' && text[j-1] == '\x1b'
 }
