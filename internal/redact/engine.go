@@ -480,7 +480,7 @@ func (e *Engine) blockListSafetyPass(text string) (string, error) {
 	// precedence/protection can't be allowed to quietly differ between
 	// the two passes.
 	dets = e.filterAllowed(dets, text)
-	dets = e.filterAlreadyTokenized(dets, text)
+	dets = e.filterInsideTokens(dets, text)
 	if len(dets) == 0 {
 		return text, nil
 	}
@@ -734,6 +734,75 @@ func (e *Engine) filterAlreadyTokenized(dets []Detection, text string) []Detecti
 		}
 	}
 	return out
+}
+
+// filterInsideTokens is filterAlreadyTokenized for the safety pass. A
+// registered span can hold real text as well as tokens: a domain keeps
+// the labels left of the one it replaces ("zorblax.tok<hex>.com" for
+// zorblax.somevendor.com), so dropping every hit that overlaps a span
+// would let a block-listed name in such a label through. Here a hit is
+// dropped only if it touches a part of the span that is a token: a word
+// the store knows as a token, or an all-hex word (an address
+// placeholder's numbers or groups, a token's hex body). A PEM
+// placeholder is protected whole.
+func (e *Engine) filterInsideTokens(dets []Detection, text string) []Detection {
+	spans := e.store.AlreadyTokenizedSpans(text)
+	if len(spans) == 0 {
+		return dets
+	}
+	out := dets[:0]
+	for _, d := range dets {
+		keep := true
+		for _, s := range spans {
+			if d.Start < s.End && s.Start < d.End && e.touchesTokenPart(text, s, d) {
+				keep = false
+				break
+			}
+		}
+		if keep {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// touchesTokenPart reports whether d overlaps a token part of span s; see
+// filterInsideTokens.
+func (e *Engine) touchesTokenPart(text string, s tokenstore.Span, d Detection) bool {
+	if d.Start < s.Start || d.End > s.End || strings.Contains(text[s.Start:s.End], "REDACTED PRIVATE KEY") {
+		return true
+	}
+	for i := s.Start; i < s.End; {
+		if !isTokenWordByte(text[i]) {
+			i++
+			continue
+		}
+		j := i
+		for j < s.End && isTokenWordByte(text[j]) {
+			j++
+		}
+		if d.Start < j && i < d.End {
+			word := text[i:j]
+			if _, ok := e.store.LookupReal(word); ok || isAllHex(word) {
+				return true
+			}
+		}
+		i = j
+	}
+	return false
+}
+
+func isTokenWordByte(c byte) bool {
+	return c == '-' || c == '_' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
+}
+
+func isAllHex(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if !isHexDigit(s[i]) {
+			return false
+		}
+	}
+	return s != ""
 }
 
 // resolveOverlaps sorts detections by start position (longest match first

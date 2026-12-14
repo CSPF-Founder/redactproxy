@@ -343,7 +343,7 @@ func (c *Config) Validate() error {
 		}
 	}
 	for i, e := range c.Block {
-		if e.Value == "" {
+		if strings.TrimSpace(e.Value) == "" {
 			return fmt.Errorf("block[%d]: empty value -- as a non-regex entry this would match every possible input", i)
 		}
 		if e.Regex {
@@ -357,7 +357,7 @@ func (c *Config) Validate() error {
 		}
 	}
 	for i, e := range c.Allow {
-		if e.Value == "" {
+		if strings.TrimSpace(e.Value) == "" {
 			return fmt.Errorf("allow[%d]: empty value", i)
 		}
 		if e.Regex {
@@ -438,6 +438,12 @@ func (c *Config) Compile() (*Compiled, error) {
 		}
 	}
 	for _, e := range c.Block {
+		// A literal entry with stray whitespace around it ("Acme\n" from
+		// a paste, or a hand-edited rules.json) would match only with
+		// that whitespace, letting the plain name through.
+		if !e.Regex {
+			e.Value = strings.TrimSpace(e.Value)
+		}
 		if e.IsDomain && !e.Regex {
 			if registrable, _, ok := redact.DomainRegistrablePart(e.Value); ok {
 				out.ForcedDomains[registrable] = true
@@ -465,6 +471,9 @@ func (c *Config) Compile() (*Compiled, error) {
 		out.Block = append(out.Block, re)
 	}
 	for _, e := range c.Allow {
+		if !e.Regex {
+			e.Value = strings.TrimSpace(e.Value)
+		}
 		re, err := compileEntry(e, true)
 		if err != nil {
 			return nil, fmt.Errorf("allow entry %q: %w", e.Value, err)

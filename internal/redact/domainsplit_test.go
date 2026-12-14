@@ -503,6 +503,61 @@ func TestEngine_DomainBackstop_UnlistedSuffixRestoredOnce(t *testing.T) {
 	}
 }
 
+// TestEngine_BlockedNameInSubdomainLabelRedactedAndRestored: a blocked
+// name as the leftmost label of another company's domain (a tenant on a
+// SaaS host, a client host under a vendor) used to go out in clear,
+// because the safety pass dropped its hit for overlapping the domain's
+// registered span, which also covers the labels the domain keeps.
+func TestEngine_BlockedNameInSubdomainLabelRedactedAndRestored(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	e.SetDetectors(append(DefaultDetectors(), NewBlockDetector([]*regexp.Regexp{
+		regexp.MustCompile(`(?i)zorblax`),
+		regexp.MustCompile(`(?i)secretproj-hq2`),
+	})))
+	for _, in := range []string{
+		"see zorblax.somevendor-fixture.com now",
+		"tenant zorblax.sharepoint.com and Zorblax.onmicrosoft.com",
+		"host secretproj-hq2.widget-fixture.com is up",
+		"zorblax.somevendor-fixture.com again, and zorblax alone",
+	} {
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l := strings.ToLower(out); strings.Contains(l, "zorblax") || strings.Contains(l, "secretproj") {
+			t.Errorf("LEAK: blocked name survived in a subdomain label: %q", out)
+		}
+		if back := e.Detokenize(out); !strings.EqualFold(back, in) {
+			t.Errorf("round trip:\n  in:   %q\n  out:  %q\n  back: %q", in, out, back)
+		}
+	}
+}
+
+// TestEngine_SubdomainKeptBeforeBlockToken: a domain blocked as plain
+// text and first seen alone gets a block token; a later "mail.<domain>"
+// used to collapse to that token, restoring as the bare domain.
+func TestEngine_SubdomainKeptBeforeBlockToken(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	e.SetDetectors(append(DefaultDetectors(), NewBlockDetector([]*regexp.Regexp{
+		regexp.MustCompile(`(?i)acmecorp-fixture\.com`),
+	})))
+	for _, in := range []string{
+		"files in /files/acmecorp-fixture.com/x",
+		"open https://mail.acmecorp-fixture.com/owa now",
+	} {
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "acmecorp") {
+			t.Errorf("LEAK: %q", out)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip:\n  in:   %q\n  out:  %q\n  back: %q", in, out, back)
+		}
+	}
+}
+
 // TestEngine_EncodedAtEmailLocalRedacted: an address with its "@"
 // URL- or HTML-encoded is not seen as an address; the name before it
 // must still be replaced, with the same token as the plain address.

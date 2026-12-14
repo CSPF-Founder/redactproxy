@@ -761,3 +761,27 @@ func TestCompile_BlockLiteralMatchesAnyWhitespace(t *testing.T) {
 		t.Errorf("allow entries stay exact")
 	}
 }
+
+// TestCompile_TrimsLiteralValues: a literal entry saved with stray
+// whitespace ("Zorblax\n" from a paste, " Zorblax" hand-edited) must
+// still match the plain name; a whitespace-only one is refused.
+func TestCompile_TrimsLiteralValues(t *testing.T) {
+	c := &Config{Block: []Entry{{Value: "Zorblax\n"}, {Value: " Spaced Co "}}, Allow: []Entry{{Value: " okname "}}}
+	comp, err := c.Compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, in := range []string{"see Zorblax now", "the Spaced Co team"} {
+		if !comp.Block[i].MatchString(in) {
+			t.Errorf("block %q does not match %q", c.Block[i].Value, in)
+		}
+	}
+	if !comp.Allow[0].MatchString("okname") {
+		t.Errorf("allow %q does not match the plain value", c.Allow[0].Value)
+	}
+	for _, bad := range []*Config{{Block: []Entry{{Value: " \n"}}}, {Allow: []Entry{{Value: "\t"}}}} {
+		if err := bad.Validate(); err == nil {
+			t.Errorf("whitespace-only entry accepted: %+v", bad)
+		}
+	}
+}

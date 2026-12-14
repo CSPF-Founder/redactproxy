@@ -604,8 +604,11 @@ func domainReplacement(fqdn string) (domainReplacementPlan, domainParts, bool) {
 				// real-suffix template would corrupt it (e.g. gluing
 				// an extra ".do" onto a block-list token). Use it as
 				// the caller's caller already prepared it -- opaque,
-				// as-is -- rather than wrapping it.
-				return token
+				// as-is -- rather than wrapping it. The subdomain labels
+				// are kept in front, though: the token stands for the
+				// registrable domain alone, so dropping them would
+				// restore "mail.acme.com" as "acme.com", a different host.
+				return prefix + token
 			}
 			return prefix + token + "." + suffix
 		},
