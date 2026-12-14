@@ -132,7 +132,7 @@ func runWizard(args []string) error {
 		// description (see EnsureAllCategories's doc comment).
 		categoriesChanged, dropped := cfg.EnsureAllCategories(redact.AllCategoryInfo())
 		warnDroppedCategories(dropped)
-		cfg.Block = append(cfg.Block, newEntries...)
+		total = addNewBlockEntries(cfg, newEntries)
 		attachmentsChanged := media.apply(cfg)
 
 		if total == 0 && !categoriesChanged && !attachmentsChanged {
@@ -1366,6 +1366,22 @@ func promptLines(r *bufio.Reader, prompt, note string, isDomain bool, entries *[
 	}
 	fmt.Println()
 	return n
+}
+
+// addNewBlockEntries appends entries to cfg's block list, skipping a
+// value already there (from an earlier run of the wizard, or typed twice
+// now), and returns how many it added.
+func addNewBlockEntries(cfg *rules.Config, entries []rules.Entry) int {
+	added := 0
+	for _, e := range entries {
+		if _, found := rules.FindEntry(cfg.Block, e.Value); found {
+			fmt.Printf("%q is already in the block list, not added again\n", e.Value)
+			continue
+		}
+		cfg.Block = append(cfg.Block, e)
+		added++
+	}
+	return added
 }
 
 func plural(n int) string {
