@@ -502,3 +502,39 @@ func TestEngine_DomainBackstop_UnlistedSuffixRestoredOnce(t *testing.T) {
 		}
 	}
 }
+
+// TestEngine_EncodedAtEmailLocalRedacted: an address with its "@"
+// URL- or HTML-encoded is not seen as an address; the name before it
+// must still be replaced, with the same token as the plain address.
+func TestEngine_EncodedAtEmailLocalRedacted(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	plain, err := e.Tokenize("mail jdoe@acmecorp-fixture.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range []string{
+		"https://x/login?u=jdoe%40acmecorp-fixture.com&a=1",
+		"https://x/?u=jdoe%2540acmecorp-fixture.com",
+		"<a>jdoe&#64;acmecorp-fixture.com</a>",
+		"https%3A%2F%2Facmecorp-fixture.com%2Fx",
+	} {
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "jdoe") || strings.Contains(out, "acmecorp") {
+			t.Errorf("LEAK: %q -> %q", in, out)
+		}
+		if strings.Contains(in, "jdoe") && !strings.Contains(out, plain[len("mail "):strings.IndexByte(plain, '@')]) {
+			t.Errorf("%q -> %q: name token differs from the plain address's %q", in, out, plain)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip:\n  in:   %q\n  out:  %q\n  back: %q", in, out, back)
+		}
+	}
+	for _, in := range []string{"a 50%40 discount", "v1%40tok"} {
+		if out, _ := e.Tokenize(in); out != in {
+			t.Errorf("%q changed to %q", in, out)
+		}
+	}
+}

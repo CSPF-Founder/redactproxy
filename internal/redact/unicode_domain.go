@@ -2,6 +2,7 @@ package redact
 
 import (
 	"regexp"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -212,12 +213,32 @@ func findDomainCandidates(text string) []domainCandidate {
 		if groupStart < 0 {
 			continue // no capture (shouldn't happen -- domainLabelUnicodeRe always captures on match)
 		}
+		groupStart = skipPercentEscape(stripped, groupStart, groupEnd)
 		out = append(out, domainCandidate{
 			Clean:  stripped[groupStart:groupEnd],
 			ToOrig: func(cleanOffset int) int { return mapCleanOffset(offsets, groupStart, cleanOffset) },
 		})
 	}
 	return out
+}
+
+// skipPercentEscape moves start past the two hex digits of a URL escape
+// the candidate begins with: in "jdoe%40acme.com" or "https%3A%2F%2Facme.com"
+// the "%" ends the match before it, so the escape's digits would
+// otherwise be glued onto the domain ("40acme.com"), which a block rule
+// for acme.com does not match. "%2540" (encoded twice) is skipped whole.
+func skipPercentEscape(s string, start, end int) int {
+	for start > 0 && s[start-1] == '%' || start >= 3 && s[start-3:start] == "%25" {
+		if end-start < 4 || !isHexDigit(s[start]) || !isHexDigit(s[start+1]) || !strings.Contains(s[start+2:end], ".") {
+			break
+		}
+		start += 2
+	}
+	return start
+}
+
+func isHexDigit(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
 }
 
 // emailUnicodeRe is emailRe with only the DOMAIN portion widened to

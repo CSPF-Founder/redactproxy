@@ -165,12 +165,12 @@ func (c boundaryCore) candidates(text string, idx int, out []tokenSpan) []tokenS
 			continue
 		}
 		from := start
-		if c.word && start > 0 {
+		if c.word && start > 0 && !afterPercentEscape(text, start) {
 			if b := text[start-1]; b == '_' || isAlnumByte(b) {
 				continue
 			}
 		}
-		if c.boundary && start > 0 {
+		if c.boundary && start > 0 && !afterPercentEscape(text, start) {
 			r, size := utf8.DecodeLastRuneInString(text[:start])
 			if r < utf8.RuneSelf && isAlnumByte(byte(r)) {
 				continue
@@ -235,4 +235,15 @@ func replaceSpans(text string, spans []tokenSpan, repl func(string) string) stri
 	}
 	sb.WriteString(text[last:])
 	return sb.String()
+}
+
+// afterPercentEscape reports whether text[:i] ends in a URL escape
+// ("%40", "%2F", or "%2540" encoded twice), whose hex digits are not part
+// of the token after it; see skipPercentEscape, which keeps them out of a
+// domain on the way out.
+func afterPercentEscape(text string, i int) bool {
+	if i < 3 || !isHexDigit(text[i-2]) || !isHexDigit(text[i-1]) {
+		return false
+	}
+	return text[i-3] == '%' || i >= 5 && text[i-5:i-2] == "%25"
 }

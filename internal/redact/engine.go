@@ -527,8 +527,11 @@ func (e *Engine) domainBackstopPass(text string) (string, []string, error) {
 
 // cutEmailLocalRe finds "name@" directly followed by a domain token or a
 // block-list token, in text that has already been through every other
-// pass. Group 1 is the name, group 2 the token.
-var cutEmailLocalRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9._%+\-])([A-Za-z0-9._%+\-]*[A-Za-z0-9][A-Za-z0-9._%+\-]*)@(` +
+// pass. Group 1 is the name, group 2 the token. The "@" may also be
+// written encoded, as in a URL ("jdoe%40acme.com"; "%2540" when encoded
+// twice) or HTML ("jdoe&#64;acme.com"), where the email detector does
+// not see an address at all and only the domain gets replaced.
+var cutEmailLocalRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9._%+\-])([A-Za-z0-9._%+\-]*[A-Za-z0-9][A-Za-z0-9._%+\-]*?)(?:@|%(?:25)?40|&#0*64;|&#[xX]0*40;|&commat;)(` +
 	regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}|` +
 	regexp.QuoteMeta(tokenstore.TokenCustomBlockPrefix) + `[0-9a-f]{32})`)
 
@@ -548,7 +551,8 @@ var cutEmailLocalRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9._%+\-])([A-Za-z0-9._%
 func (e *Engine) cutEmailLocalPass(text string) (string, error) {
 	// Both token kinds cutEmailLocalRe takes start with "tok"; the regex
 	// itself can't skip ahead, so most text is ruled out here.
-	if !strings.Contains(text, "@"+tokenstore.TokenDomainPrefix) {
+	if !strings.Contains(text, "@"+tokenstore.TokenDomainPrefix) && !strings.Contains(text, "40"+tokenstore.TokenDomainPrefix) &&
+		!strings.Contains(text, ";"+tokenstore.TokenDomainPrefix) {
 		return text, nil
 	}
 	matches := cutEmailLocalRe.FindAllStringSubmatchIndex(text, -1)
