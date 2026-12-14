@@ -1060,6 +1060,24 @@ func isVersionAt(text string, start, end, depth int) bool {
 	return versionAfterRe.MatchString(text[end:])
 }
 
+// isPairGroups reports whether v is eight colon-separated groups of
+// exactly two hex digits, the way a fibre-channel WWN or an EUI-64 is
+// printed. An IPv6 address is not written that way: its groups drop
+// leading zeros but are rarely all two digits, and eight groups need no
+// "::".
+func isPairGroups(v string) bool {
+	groups := strings.Split(v, ":")
+	if len(groups) != 8 {
+		return false
+	}
+	for _, g := range groups {
+		if len(g) != 2 {
+			return false
+		}
+	}
+	return true
+}
+
 // --- IPv6 ------------------------------------------------------------------
 //
 // RE2 has no lookaround, so rather than trying to avoid matching inside
@@ -1126,6 +1144,12 @@ type ipv6Detector struct{}
 func (ipv6Detector) Detect(text string) ([]Detection, error) {
 	var out []Detection
 	for _, loc := range ipv6CandidateRe.FindAllStringIndex(text, -1) {
+		// "2001:db8::5: connection refused": a log's "address: message"
+		// colon is not part of the address. An address can end in "::",
+		// never in a single ":".
+		if v := text[loc[0]:loc[1]]; strings.HasSuffix(v, ":") && !strings.HasSuffix(v, "::") {
+			loc[1]--
+		}
 		// An IPv4 address written inside IPv6 notation ("::ffff:10.1.2.3",
 		// "64:ff9b::10.1.2.3"): the candidate stops at the first dot,
 		// taking the IPv4's first octet as an IPv6 group and leaving the
@@ -1142,6 +1166,9 @@ func (ipv6Detector) Detect(text string) ([]Detection, error) {
 		}
 		if countHexDigits(val) < minIPv6HexDigits {
 			continue // e.g. "::" or "d::": syntactically valid but far more likely a code/protocol separator than a real address
+		}
+		if isPairGroups(val) {
+			continue // "50:01:43:80:12:34:56:78": a fibre-channel WWN, not an address
 		}
 		if strings.HasPrefix(strings.ToLower(val), tokenstore.TokenIPv6NetworkPrefix) {
 			continue // already a token

@@ -1901,3 +1901,20 @@ func TestReview_SessionAndShortSecretsRedacted(t *testing.T) {
 		}
 	}
 }
+
+// Found by review: a log's "address: message" colon after an IPv6
+// address kept the address in clear, and its placeholder unrestored.
+func TestIPv6_FollowedByColonRedactedAndRestored(t *testing.T) {
+	const in = "connect 2001:470:1f0b:1234::5: refused"
+	e := newTypesEngine(t)
+	out, err := e.Tokenize(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "2001:470") {
+		t.Errorf("leaked: %q", out)
+	}
+	if back := e.Detokenize(out); back != in {
+		t.Errorf("round trip: %q -> %q", out, back)
+	}
+}

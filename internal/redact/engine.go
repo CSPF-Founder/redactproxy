@@ -1051,24 +1051,34 @@ func (e *Engine) detokenizeDashedIPv4Tokens(text string, dbg *debuglog.Logger) s
 // generator originally minted can be reconstructed byte-for-byte.
 func (e *Engine) detokenizeIPv6Tokens(text string, dbg *debuglog.Logger) string {
 	return ipv6TokenCandidateRe.ReplaceAllStringFunc(text, func(m string) string {
-		addr, err := netip.ParseAddr(m)
-		if err != nil {
-			return m // over-matched a trailing character or similar; not a fully valid address
+		// A log's "address: message" colon follows the placeholder; see
+		// ipv6Detector. Restore the address and keep the colon.
+		if strings.HasSuffix(m, ":") && !strings.HasSuffix(m, "::") {
+			return e.detokenizeIPv6Token(m[:len(m)-1], dbg) + ":"
 		}
-		b := addr.As16()
-		netToken := fmt.Sprintf("%s%02x%02x:%02x%02x", tokenstore.TokenIPv6NetworkPrefix, b[4], b[5], b[6], b[7])
-		realNetHex, ok := e.store.LookupReal(netToken)
-		if !ok {
-			return m
-		}
-		full := hexToIPv6Groups(realNetHex) + ":" + formatIPv6Groups(b[8:])
-		result := full
-		if realAddr, err := netip.ParseAddr(full); err == nil {
-			result = realAddr.String()
-		}
-		dbg.Replacement("detokenize", "ipv6_network", result, m)
-		return result
+		return e.detokenizeIPv6Token(m, dbg)
 	})
+}
+
+// detokenizeIPv6Token restores one IPv6 placeholder m, or returns m.
+func (e *Engine) detokenizeIPv6Token(m string, dbg *debuglog.Logger) string {
+	addr, err := netip.ParseAddr(m)
+	if err != nil {
+		return m // over-matched a trailing character or similar; not a fully valid address
+	}
+	b := addr.As16()
+	netToken := fmt.Sprintf("%s%02x%02x:%02x%02x", tokenstore.TokenIPv6NetworkPrefix, b[4], b[5], b[6], b[7])
+	realNetHex, ok := e.store.LookupReal(netToken)
+	if !ok {
+		return m
+	}
+	full := hexToIPv6Groups(realNetHex) + ":" + formatIPv6Groups(b[8:])
+	result := full
+	if realAddr, err := netip.ParseAddr(full); err == nil {
+		result = realAddr.String()
+	}
+	dbg.Replacement("detokenize", "ipv6_network", result, m)
+	return result
 }
 
 // detokenizeIntlPhoneTokens restores "+<cc>-555-<nnnn>" to the real E.164
