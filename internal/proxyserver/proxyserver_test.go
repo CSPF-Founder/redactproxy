@@ -2074,3 +2074,36 @@ func TestSSEFrame_MultiLineDataSurvivesPassThrough(t *testing.T) {
 		t.Errorf("data: got %q, want %q", gotData, wantData)
 	}
 }
+
+// Found by review: a PEM placeholder holds spaces, and its closing
+// "-----" is also how the next one begins, so the word-boundary cut
+// split it once it was complete ("...PRIVATE " | "KEY-----") and the
+// client saw the raw placeholder at some chunk sizes.
+func TestHandleBlockDelta_PEMPlaceholderRestoredAtEveryChunkSize(t *testing.T) {
+	store, err := tokenstore.Open(filepath.Join(t.TempDir(), "tokens.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	engine := redact.New(store, redact.DefaultDetectors()...)
+	body := strings.Repeat("MIIEpAIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gun", 2)
+	in := "key:\n-----BEGIN RSA PRIVATE KEY-----\n" + body[:64] + "\n" + body[64:] + "\n-----END RSA PRIVATE KEY-----\nthen more text"
+	wire, err := engine.Tokenize(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse("http://upstream.invalid")
+	srv := New(Config{Upstream: u, Engine: engine})
+	for size := 1; size <= 20; size++ {
+		rec := httptest.NewRecorder()
+		blocks := map[int]*blockState{}
+		srv.handleBlockStart(rec, rec, "content_block_start", `{}`, map[string]any{"index": float64(0), "content_block": map[string]any{"type": "text"}}, blocks)
+		for i := 0; i < len(wire); i += size {
+			srv.handleBlockDelta(rec, rec, "content_block_delta", `{}`, map[string]any{"index": float64(0), "delta": map[string]any{"type": "text_delta", "text": wire[i:min(i+size, len(wire))]}}, blocks, "/v1/messages")
+		}
+		srv.handleBlockStop(rec, rec, "content_block_stop", `{}`, map[string]any{"index": float64(0)}, blocks, "/v1/messages")
+		if got := reconstructTextDeltas(t, rec.Body.Bytes()); got != in {
+			t.Errorf("chunk size %d: got %q", size, got)
+		}
+	}
+}

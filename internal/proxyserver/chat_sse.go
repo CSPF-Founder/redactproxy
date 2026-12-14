@@ -385,7 +385,7 @@ func (cs *chatStream) writeMadeUp(choices []any) {
 func (cs *chatStream) flushLen(buf []byte) int {
 	n := cs.s.engine.SafeFlushPoint(buf)
 	if b := textFlushBoundary(buf); b < n {
-		n = b
+		n = cs.s.engine.KeepWholeSpans(buf, b)
 	}
 	return n
 }

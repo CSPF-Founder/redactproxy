@@ -957,6 +957,25 @@ func (e *Engine) SafeFlushPoint(buf []byte) int {
 	return e.store.SafeFlushPoint(buf)
 }
 
+// KeepWholeSpans moves a flush point n back to the start of any
+// complete known span in buf that it would cut. A caller that lowers
+// SafeFlushPoint's answer (to a word boundary, say) can land inside a
+// span SafeFlushPoint itself let through whole: a PEM placeholder
+// ("...REDACTED PRIVATE KEY-----") holds spaces, and its closing
+// "-----" is also how the next one would begin, so a word-boundary cut
+// split it into "...PRIVATE " and "KEY-----", neither restorable.
+func (e *Engine) KeepWholeSpans(buf []byte, n int) int {
+	if n <= 0 || n >= len(buf) {
+		return n
+	}
+	for _, sp := range e.store.AlreadyTokenizedSpans(string(buf)) {
+		if sp.Start < n && n < sp.End {
+			n = sp.Start
+		}
+	}
+	return n
+}
+
 // isASCIILetter reports whether c is an ASCII letter.
 func isASCIILetter(c byte) bool {
 	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'

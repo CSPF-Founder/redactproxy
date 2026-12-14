@@ -272,7 +272,7 @@ func (s *Server) handleBlockDelta(w http.ResponseWriter, flusher http.Flusher, e
 		// always accumulates in one buffer before it's ever checked,
 		// regardless of how finely upstream chunks its own output.
 		if boundary := textFlushBoundary(st.textBuf); boundary < flushLen {
-			flushLen = boundary
+			flushLen = s.engine.KeepWholeSpans(st.textBuf, boundary)
 		}
 		if flushLen > 0 {
 			toFlush := string(st.textBuf[:flushLen])
