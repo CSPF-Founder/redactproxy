@@ -42,13 +42,15 @@ redactproxy rules block "XYZCorp"
 
 A block entry matches **case-insensitively as a substring**, so
 `XYZCorp` also catches `XYZCorporation`. The space in a multi-word
-entry matches any spacing, so `Acme Corp` also catches `Acme  Corp` and
-a line wrapped between the two words. Zero-width characters and soft
-hyphens inside a name, which text copied from web pages can carry, don't
-stop a match either. A space does not match nothing or another
-character, though: add the joined forms a multi-word name takes in file
-names, bucket names and accounts as entries of their own, such as
-`AcmeCorp`, `Acme_Corp` and `Acme-Corp` next to `Acme Corp`. The
+entry matches any spacing, so `Acme Corp` also catches `Acme  Corp`, a
+line wrapped between the two words, `Acme_Corp` and `Acme-Corp`, and the
+forms a space takes in a URL (`Acme+Corp`, `Acme%20Corp`), in HTML
+(`Acme&nbsp;Corp`, `<b>Acme</b> <b>Corp</b>`) and in coloured terminal
+output. Zero-width characters and soft hyphens inside a name, which text
+copied from web pages can carry, don't stop a match either. A space does
+not match nothing, though: add the joined form a multi-word name takes
+in file names, bucket names and accounts as an entry of its own, such as
+`AcmeCorp` next to `Acme Corp`. The
 wizard's first question takes them one per line. This is what you
 use for everything with no detectable shape: client names, trading
 names, product names, internal codenames, project names.
