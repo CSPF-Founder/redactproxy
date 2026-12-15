@@ -427,14 +427,28 @@ func (e *Engine) applyDetectionsOpen(text string, dets []Detection) (result stri
 		// the logged text itself already carries the full picture.
 		dbg.Replacement("tokenize", string(d.Lookups[0].Type), text[d.Start:d.End], replacement)
 		sb.WriteString(text[last:d.Start])
-		if n := keptPrefixLen(text[d.Start:d.End], replacement); n > 0 {
-			open = append(open, tokenstore.Span{Start: sb.Len(), End: sb.Len() + n})
-		}
+		open = appendKeptPrefixes(open, sb.Len(), text[d.Start:d.End], replacement)
 		sb.WriteString(replacement)
 		last = d.End
 	}
 	sb.WriteString(text[last:])
 	return sb.String(), kept, open, nil
+}
+
+// appendKeptPrefixes adds to open, offset by at, the labels replacement
+// keeps unchanged from orig at its start and, for an email, at the
+// start of its host after the "@".
+func appendKeptPrefixes(open []tokenstore.Span, at int, orig, replacement string) []tokenstore.Span {
+	if n := keptPrefixLen(orig, replacement); n > 0 {
+		open = append(open, tokenstore.Span{Start: at, End: at + n})
+	}
+	i, j := strings.LastIndexByte(orig, '@'), strings.LastIndexByte(replacement, '@')
+	if i >= 0 && j >= 0 {
+		if n := keptPrefixLen(orig[i+1:], replacement[j+1:]); n > 0 {
+			open = append(open, tokenstore.Span{Start: at + j + 1, End: at + j + 1 + n})
+		}
+	}
+	return open
 }
 
 // keptPrefixLen is the length of the whole dot-separated labels that

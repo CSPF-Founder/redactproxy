@@ -702,3 +702,36 @@ func TestEngine_BlockWordInsideWordRestores(t *testing.T) {
 		}
 	}
 }
+
+// TestEngine_EmailHostRoundTripAndBlock: an email's host gets what a bare
+// host gets. A blocked name in a label kept after the "@" is replaced, an
+// address written in the host is replaced, a host whose labels repeat the
+// org's name comes back whole, and every case round-trips exactly.
+func TestEngine_EmailHostRoundTripAndBlock(t *testing.T) {
+	cases := []struct{ block, in, gone string }{
+		{"acme", "mail jane@acme.corp-fixture.com now", "acme"},
+		{"widgetcorp", "mail jane@widgetcorp.fixture.co.uk now", "widgetcorp"},
+		{"", "ssh ubuntu@ip-10-20-30-42.ec2.internal now", "10-20-30"},
+		{"", "ssh ubuntu@grafana.10.20.30.42.nip.io now", "10.20.30"},
+		{"", "host widgetcorp.widgetcorp-fixture.com now", "widgetcorp"},
+		{"", "host vpn.acme.acme-corp.com now", "acme"},
+		{"", "mail jane@target-admin.target-corp.com now", "target"},
+		{"", "host target-admin.target-corp.com and target-corp.com", "target"},
+	}
+	for _, c := range cases {
+		e, _ := newCorpusEngine(t)
+		if c.block != "" {
+			e.SetDetectors(append(DefaultDetectors(), NewBlockDetector([]*regexp.Regexp{regexp.MustCompile(`(?i)` + c.block)})))
+		}
+		out, err := e.Tokenize(c.in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.ToLower(out), c.gone) {
+			t.Errorf("LEAK %q: %q", c.gone, out)
+		}
+		if back := e.Detokenize(out); back != c.in {
+			t.Errorf("round trip:\n  in:   %q\n  out:  %q\n  back: %q", c.in, out, back)
+		}
+	}
+}

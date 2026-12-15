@@ -213,7 +213,7 @@ func (emailDetector) Detect(text string) ([]Detection, error) {
 			continue // e.g. user@example.com: reserved, never a real target
 		}
 
-		domainRepl, _, ok := domainReplacement(domainPart)
+		domainRepl, dparts, ok := domainReplacement(domainPart)
 		if !ok {
 			continue
 		}
@@ -244,7 +244,7 @@ func (emailDetector) Detect(text string) ([]Detection, error) {
 		regStart := len(cand.Clean) - len(registrableOrigCase)
 		origRegistrable := strings.ToLower(text[cand.ToOrig(regStart):cand.ToOrig(len(cand.Clean))])
 
-		out = append(out, Detection{
+		out = append(out, withHostIP(Detection{
 			Start: start, End: end,
 			Lookups: []lookup{
 				// Keyed by the full address, not just the local part, so
@@ -256,7 +256,7 @@ func (emailDetector) Detect(text string) ([]Detection, error) {
 			Format: func(tokens []string) string {
 				return tokens[0] + "@" + domainRepl.format(tokens[1])
 			},
-		})
+		}, dparts.subdomainPrefix))
 	}
 	return out, nil
 }
@@ -480,16 +480,19 @@ func withHostIP(det Detection, prefix string) Detection {
 	networkKey := fmt.Sprintf("%d.%d.%d", b[0], b[1], b[2])
 	hostOctet := fmt.Sprintf("%d", b[3])
 	format := det.Format
+	n := len(det.Lookups)
 	det.Lookups = append(det.Lookups, lookup{Real: networkKey, Type: tokenstore.EntityIPNetwork})
 	det.Format = func(tokens []string) string {
-		out := format(tokens[:1])
-		placeholder := tokens[1] + "." + hostOctet
+		out := format(tokens[:n])
+		placeholder := tokens[n] + "." + hostOctet
 		if dashed {
 			placeholder = strings.ReplaceAll(placeholder, ".", "-")
 		}
-		// The prefix is kept verbatim at the start of out; if it was
-		// dropped (see subdomainLeaksOrgName), there is nothing to do.
-		return strings.Replace(out, written, placeholder, 1)
+		// The prefix is kept verbatim at the start of the host, after
+		// an email's "@"; if it was dropped (see subdomainLeaksOrgName),
+		// there is nothing to do.
+		at := strings.LastIndexByte(out, '@') + 1
+		return out[:at] + strings.Replace(out[at:], written, placeholder, 1)
 	}
 	return det
 }
@@ -584,13 +587,21 @@ func domainReplacement(fqdn string) (domainReplacementPlan, domainParts, bool) {
 	}
 
 	prefix := parts.subdomainPrefix
+	registrable := parts.registrable
 	if subdomainLeaksOrgName(prefix, parts.orgLabel) {
+		// The whole host becomes the token's real value, not just the
+		// registrable domain: dropping the labels from the output while
+		// the token stood for the registrable domain alone restored
+		// "target-admin.target-corp.com" as "target-corp.com", a
+		// different host. The callers count labels from registrable, so
+		// they take the whole host from the text.
+		registrable = prefix + registrable
 		prefix = ""
 	}
 	suffix := parts.suffix
 
 	return domainReplacementPlan{
-		registrable: parts.registrable,
+		registrable: registrable,
 		format: func(token string) string {
 			if !ownDomainTokenLabelRe.MatchString(token) {
 				// The store already had a token for this registrable
