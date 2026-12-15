@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/CSPF-Founder/redactproxy/internal/redact"
+	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
 )
 
 func TestLoad_MissingFileReturnsEmptyConfig(t *testing.T) {
@@ -782,6 +783,40 @@ func TestCompile_TrimsLiteralValues(t *testing.T) {
 	for _, bad := range []*Config{{Block: []Entry{{Value: " \n"}}}, {Allow: []Entry{{Value: "\t"}}}} {
 		if err := bad.Validate(); err == nil {
 			t.Errorf("whitespace-only entry accepted: %+v", bad)
+		}
+	}
+}
+
+// TestCompile_BlockLiteralMatchesURLAndHTMLSeparators: the words of a
+// multi-word block entry may be separated as a URL, HTML or a terminal
+// writes a space.
+func TestCompile_BlockLiteralMatchesURLAndHTMLSeparators(t *testing.T) {
+	c, err := (&Config{Block: []Entry{{Value: "Zorblax Holdings"}}}).Compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"q=Zorblax+Holdings", "Zorblax%20Holdings", "Zorblax%2520Holdings", "Zorblax&nbsp;Holdings",
+		"Zorblax&#160;Holdings", "<b>Zorblax</b> <b>Holdings</b>", "\x1b[1mZorblax\x1b[0m Holdings", "zorblax_holdings", "Zorblax-Holdings"} {
+		if !c.Block[0].MatchString(s) {
+			t.Errorf("block %q should match %q", c.Block[0], s)
+		}
+	}
+	store, err := tokenstore.Open(filepath.Join(t.TempDir(), "tokens.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	e := redact.New(store, append(redact.DefaultDetectors(), redact.NewBlockDetector(c.Block))...)
+	for _, in := range []string{"GET /s?q=Zorblax+Holdings&x=1", "<b>Zorblax</b> <b>Holdings</b> Ltd", "see \x1b[1mZorblax\x1b[0m Holdings now"} {
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.ToLower(out), "zorblax") || strings.Contains(strings.ToLower(out), "holdings") {
+			t.Errorf("LEAK: %q", out)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip: %q -> %q -> %q", in, out, back)
 		}
 	}
 }

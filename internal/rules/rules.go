@@ -547,10 +547,14 @@ func compileEntry(e Entry, exactMatch bool) (*regexp.Regexp, error) {
 }
 
 // blockLiteralPattern quotes a literal block value, letting each run of
-// whitespace in it match any run of whitespace, Unicode spaces such as
-// the no-break space in PDF and HTML text included: "Acme Corp" also
-// matches "Acme  Corp" and a line wrapped as "Acme\nCorp". A single-word value
-// compiles exactly as before.
+// whitespace in it match any run of word separators: whitespace and
+// Unicode spaces such as the no-break space in PDF and HTML text, and
+// the forms a space takes in a URL ("+", "%20"), in HTML ("&nbsp;",
+// "&#32;", tags such as "</b> <b>") and in terminal output (color
+// codes). At least one is needed: "Acme Corp" also matches "Acme  Corp", a line
+// wrapped as "Acme\nCorp", "q=Acme+Corp", "Acme%20Corp",
+// "<b>Acme</b> <b>Corp</b>", but not "AcmeCorp". A single-word value compiles
+// exactly as before.
 func blockLiteralPattern(v string) string {
 	words := strings.Fields(v)
 	if len(words) <= 1 {
@@ -559,5 +563,9 @@ func blockLiteralPattern(v string) string {
 	for i, w := range words {
 		words[i] = regexp.QuoteMeta(w)
 	}
-	return strings.Join(words, `[\s\p{Zs}]+`)
+	return strings.Join(words, blockWordSeparator)
 }
+
+// blockWordSeparator is what blockLiteralPattern lets stand between two
+// words of a value; see there.
+const blockWordSeparator = `(?:[\s\p{Zs}+_-]|%(?:25)?20|&nbsp;|&#0*(?:32|160);|&#[xX]0*(?:20|[aA]0);|</?[A-Za-z][^<>]{0,64}>|\x1b\[[0-9;]*m)+`

@@ -232,6 +232,9 @@ func (e *Engine) Tokenize(text string) (string, error) {
 	}
 
 	key := text // the cache key: the text as given, before the backstop rewrites it
+	if strings.Contains(text, `\.`) {
+		text = e.tokenizeEscapedDots(text)
+	}
 	text, keptPre, err := e.domainBackstopPass(text)
 	if err != nil {
 		return "", err
@@ -1034,6 +1037,36 @@ func (e *Engine) Detokenize(text string) string {
 	return e.detokenizeText(text)
 }
 
+// escapedDotsRe finds a dotted name written with its dots escaped, as in
+// a regex or sed pattern ("portal\.acme\.com", "10\.20\.30\.40"), or
+// escaped twice inside a JSON string. The detectors need plain dots, so
+// such a name went out as written.
+var escapedDotsRe = regexp.MustCompile(`[A-Za-z0-9-]+(?:\\{1,2}\.[A-Za-z0-9-]+)+`)
+
+// tokenizeEscapedDots tokenizes each escapedDotsRe run with its dots
+// unescaped, then escapes the result's dots the same way, the mirror of
+// detokenizeEscapedDots. A run is changed only if the result restores to
+// it exactly.
+func (e *Engine) tokenizeEscapedDots(text string) string {
+	return escapedDotsRe.ReplaceAllStringFunc(text, func(m string) string {
+		esc := m[strings.IndexByte(m, '\\'):]
+		esc = esc[:strings.IndexByte(esc, '.')]
+		plain := strings.ReplaceAll(m, esc+".", ".")
+		if strings.Contains(plain, "\\") {
+			return m // mixed escaping; leave it
+		}
+		out, err := e.Tokenize(plain)
+		if err != nil || out == plain {
+			return m
+		}
+		escaped := strings.ReplaceAll(out, ".", esc+".")
+		if e.Detokenize(escaped) != m {
+			return m
+		}
+		return escaped
+	})
+}
+
 // escapedDotRunRe finds a domain or IPv4 placeholder written with its
 // dots escaped, as a model writes it in a regex or sed pattern
 // ("tok<hex>\.com", "198\.18\.0\.40"), or escaped twice inside a JSON
@@ -1063,6 +1096,7 @@ func (e *Engine) detokenizeText(text string) string {
 	dbg := e.debug.Load()
 	text = e.detokenizeDomainTokens(text, dbg)
 	text = e.detokenizeEmailLocalTokens(text, dbg)
+	text = e.detokenizeIPv4Wildcards(text, dbg)
 	text = e.detokenizeIPv4Tokens(text, dbg)
 	text = e.detokenizeDashedIPv4Tokens(text, dbg)
 	text = e.detokenizeIPv6Tokens(text, dbg)
@@ -1158,6 +1192,28 @@ func (e *Engine) detokenizeIPv4Tokens(text string, dbg *debuglog.Logger) string 
 			real := realNet + "." + sub[2]
 			dbg.Replacement("detokenize", "ip_network", real, m)
 			return real
+		}
+		return m
+	})
+}
+
+// ipNetworkWildcardCore is a network placeholder followed by ".*", the
+// form ipv4WildcardRe's detections take ("198.18.0.*").
+var ipNetworkWildcardCore = boundaryCore{re: regexp.MustCompile(`(?:` +
+	regexp.QuoteMeta(tokenstore.TokenIPNetworkPrefix) + `|` + regexp.QuoteMeta(tokenstore.TokenIPNetworkPrefix2) + `)\d{1,3}\.\*|` +
+	regexp.QuoteMeta(tokenstore.TokenIPNetworkOverflowPrefix) + `\d{1,3}\.\d{1,3}\.\*`), word: true}
+
+// detokenizeIPv4Wildcards restores a network placeholder written as a
+// wildcard range to the real network, keeping the ".*".
+func (e *Engine) detokenizeIPv4Wildcards(text string, dbg *debuglog.Logger) string {
+	if !strings.Contains(text, ".*") {
+		return text
+	}
+	return replaceSpans(text, coreMatches(ipNetworkWildcardCore, text), func(m string) string {
+		netToken := strings.TrimSuffix(m, ".*")
+		if realNet, ok := e.store.LookupReal(netToken); ok {
+			dbg.Replacement("detokenize", "ip_network", realNet+".*", m)
+			return realNet + ".*"
 		}
 		return m
 	})

@@ -953,6 +953,23 @@ func (d ipv4Detector) Detect(text string) ([]Detection, error) {
 			PreserveIfUnknown: !d.redactVersions && isVersionNumber(text, loc[0], loc[1]),
 		})
 	}
+	if strings.Contains(text, ".*") {
+		for _, m := range ipv4WildcardRe.FindAllStringSubmatchIndex(text, -1) {
+			if m[2] > 0 && strings.IndexByte("=~^@<>!", text[m[2]-1]) >= 0 {
+				continue // a version pin ("requests==2.31.0.*"), not a range
+			}
+			addr, err := netip.ParseAddr(text[m[2]:m[3]] + ".1")
+			if err != nil || tokenstore.IsIPv4PlaceholderAddr(addr) || isReservedIP(addr) {
+				continue
+			}
+			out = append(out, Detection{
+				Start: m[2], End: m[3],
+				Lookups: []lookup{{Real: text[m[2]:m[3]], Type: tokenstore.EntityIPNetwork}},
+				// Same exception as an address: "1.2.3.*" in a version pin.
+				PreserveIfUnknown: !d.redactVersions && isVersionNumber(text, m[2], m[1]),
+			})
+		}
+	}
 	for _, m := range cloudHostIPRe.FindAllStringSubmatchIndex(text, -1) {
 		addr, err := netip.ParseAddr(strings.ReplaceAll(text[m[2]:m[3]], "-", "."))
 		if err != nil || !addr.Is4() || tokenstore.IsIPv4PlaceholderAddr(addr) || isReservedIP(addr) {
@@ -970,6 +987,11 @@ func (d ipv4Detector) Detect(text string) ([]Detection, error) {
 	}
 	return out, nil
 }
+
+// ipv4WildcardRe is a /24 written as a wildcard ("nmap 10.20.30.*").
+// Group 1, the network, is replaced like an address's network; the ".*"
+// stays, and detokenizeIPv4Wildcards restores it.
+var ipv4WildcardRe = regexp.MustCompile(`\b((?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){2})\.\*`)
 
 // cloudHostIPRe finds the address in an EC2 host name
 // ("ec2-54-210-11-12.compute-1.amazonaws.com"). The name itself is on
@@ -1893,6 +1915,28 @@ var hashFlagRe = regexp.MustCompile(`(?:^|\s)(?:-H|-hashes|--hashes)[ =]+['"]?(?
 // a hash login ("ACME\Administrator:8846f7ea... (Pwn3d!)").
 var domainUserHashRe = regexp.MustCompile(`\b[A-Za-z0-9._-]+\\[A-Za-z0-9._$-]+:([0-9a-fA-F]{32})\b`)
 
+// netNTLMv2Re is a NetNTLMv2 response as Responder and hashcat write it
+// ("user::DOMAIN:<16 hex challenge>:<32 hex NTProofStr>:<hex blob>");
+// netNTLMv1Re is the v1 form ("user::DOMAIN:<48 hex>:<48 hex>:<16 hex>").
+// Both crack offline to the password. The proof and blob (v2) or the two
+// responses (v1) are replaced; the "::" between user and domain is what
+// sets the line apart. The user name stays, as it does for secretsdump
+// (see machineAccountSecretsdumpRe).
+var (
+	netNTLMv2Re = regexp.MustCompile(`[^\s:]::[^\s:]*:[0-9a-fA-F]{16}:([0-9a-fA-F]{32}):([0-9a-fA-F]{32,})\b`)
+	netNTLMv1Re = regexp.MustCompile(`[^\s:]::[^\s:]*:([0-9a-fA-F]{48}):([0-9a-fA-F]{48}):[0-9a-fA-F]{16}\b`)
+)
+
+// cryptHashRe is a salted crypt(3)-style password hash, as found in
+// /etc/shadow and application databases: bcrypt ("$2b$12$" + 53),
+// md5/sha256/sha512-crypt ("$1$", "$5$", "$6$", optionally with
+// "rounds=N$"), yescrypt ("$y$") and Argon2 ("$argon2id$v=19$m=...").
+// Each prefix is a fixed format marker, so no keyword is needed.
+var cryptHashRe = regexp.MustCompile(`\$2[abxy]?\$\d{2}\$[./A-Za-z0-9]{53}` +
+	`|\$[156]\$(?:rounds=\d+\$)?[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9]{22,86}` +
+	`|\$y\$[./A-Za-z0-9]+\$[./A-Za-z0-9]+\$[./A-Za-z0-9]{43}` +
+	`|\$argon2(?:id|i|d)\$v=\d+\$m=\d+,t=\d+,p=\d+\$[A-Za-z0-9+/]+\$[A-Za-z0-9+/]+`)
+
 type hashDetector struct{}
 
 func (hashDetector) Detect(text string) ([]Detection, error) {
@@ -1918,6 +1962,19 @@ func (hashDetector) Detect(text string) ([]Detection, error) {
 	for _, re := range []*regexp.Regexp{hashFlagRe, domainUserHashRe} {
 		for _, m := range re.FindAllStringSubmatchIndex(text, -1) {
 			claim(m[2], m[3])
+		}
+	}
+	if strings.Contains(text, "::") {
+		for _, re := range []*regexp.Regexp{netNTLMv2Re, netNTLMv1Re} {
+			for _, m := range re.FindAllStringSubmatchIndex(text, -1) {
+				claim(m[2], m[3])
+				claim(m[4], m[5])
+			}
+		}
+	}
+	if strings.Contains(text, "$") {
+		for _, loc := range cryptHashRe.FindAllStringIndex(text, -1) {
+			claim(loc[0], loc[1])
 		}
 	}
 	return out, nil
