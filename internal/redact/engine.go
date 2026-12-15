@@ -237,7 +237,7 @@ func (e *Engine) Tokenize(text string) (string, error) {
 		return "", err
 	}
 
-	result, kept, err := e.mainPass(text)
+	result, kept, open, err := e.mainPass(text)
 	if err != nil {
 		return "", err
 	}
@@ -250,7 +250,7 @@ func (e *Engine) Tokenize(text string) (string, error) {
 	// writes its replacements to the debug log twice; it is rare, and only
 	// the first pass logs the new values.
 	if e.store.LabelOnlyVersion() != labelVer {
-		if result, kept, err = e.mainPass(text); err != nil {
+		if result, kept, open, err = e.mainPass(text); err != nil {
 			return "", err
 		}
 	}
@@ -260,7 +260,7 @@ func (e *Engine) Tokenize(text string) (string, error) {
 	// already-substituted output; see blockListSafetyPass's doc comment
 	// for why this needs to exist as a SEPARATE pass rather than relying
 	// on resolveOverlaps above to have already handled it.
-	result, err = e.blockListSafetyPass(result)
+	result, err = e.blockListSafetyPass(result, open)
 	if err != nil {
 		return "", err
 	}
@@ -302,6 +302,19 @@ func (e *Engine) anyKnownNow(kept []string) bool {
 // mint/format/debug-log path rather than a second, subtly-divergent copy
 // of it.
 func (e *Engine) applyDetections(text string, dets []Detection) (result string, kept []string, err error) {
+	result, kept, _, err = e.applyDetectionsOpen(text, dets)
+	return result, kept, err
+}
+
+// applyDetectionsOpen is applyDetections that also returns, in result's
+// coordinates, the parts of each replacement that are the input's own
+// text passed through unchanged: the subdomain labels a domain keeps in
+// front of its token ("zorblax." in "zorblax.tok<hex>.com"). They sit
+// inside the replacement's registered span but no token covers them;
+// they are what blockListSafetyPass may still rewrite (see
+// filterInsideTokens). Everything else in a replacement is this tool's
+// own output, which the restore expects exactly as written.
+func (e *Engine) applyDetectionsOpen(text string, dets []Detection) (result string, kept []string, open []tokenstore.Span, err error) {
 
 	// PreserveIfUnknown's own contract is "established ... in this call
 	// or a prior one" (see its doc comment), but dets is processed
@@ -389,7 +402,7 @@ func (e *Engine) applyDetections(text string, dets []Detection) (result string, 
 		// coverage, not something to paper over.
 		tokens, mintErr := e.store.MintAndRegisterSpan(reals, types, buildSpan)
 		if mintErr != nil {
-			return "", nil, fmt.Errorf("tokenize %q: %w", text[d.Start:d.End], mintErr)
+			return "", nil, nil, fmt.Errorf("tokenize %q: %w", text[d.Start:d.End], mintErr)
 		}
 		replacement := buildSpan(tokens)
 		// NewValue is logged AFTER Format runs (not inside the mint loop
@@ -414,11 +427,38 @@ func (e *Engine) applyDetections(text string, dets []Detection) (result string, 
 		// the logged text itself already carries the full picture.
 		dbg.Replacement("tokenize", string(d.Lookups[0].Type), text[d.Start:d.End], replacement)
 		sb.WriteString(text[last:d.Start])
+		if n := keptPrefixLen(text[d.Start:d.End], replacement); n > 0 {
+			open = append(open, tokenstore.Span{Start: sb.Len(), End: sb.Len() + n})
+		}
 		sb.WriteString(replacement)
 		last = d.End
 	}
 	sb.WriteString(text[last:])
-	return sb.String(), kept, nil
+	return sb.String(), kept, open, nil
+}
+
+// keptPrefixLen is the length of the whole dot-separated labels that
+// replacement starts with unchanged from orig, the matched text it
+// replaces (ASCII case ignored: the domain detector writes kept labels
+// in lower case). It stops at the last "." before the first changed
+// byte, so a label the replacement altered, a token or an address
+// placeholder, is never part of it.
+func keptPrefixLen(orig, replacement string) int {
+	n := 0
+	for n < len(orig) && n < len(replacement) && asciiLower(orig[n]) == asciiLower(replacement[n]) {
+		n++
+	}
+	if n == len(replacement) {
+		return 0 // nothing replaced: not a kept prefix
+	}
+	return strings.LastIndexByte(replacement[:n], '.') + 1
+}
+
+func asciiLower(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+	return c
 }
 
 // blockListSafetyPass is an unconditional final backstop: after every
@@ -453,7 +493,10 @@ func (e *Engine) applyDetections(text string, dets []Detection) (result string, 
 // all (the literal text is already gone), so this is a no-op; it only
 // fires on genuine survivors. See
 // TestEngine_BlockListSafetyPass_CatchesOrgNameInPreservedSubdomainLabel.
-func (e *Engine) blockListSafetyPass(text string) (string, error) {
+//
+// open is the main pass's applyDetectionsOpen result for text: the only
+// parts of its replacements this pass may rewrite.
+func (e *Engine) blockListSafetyPass(text string, open []tokenstore.Span) (string, error) {
 	var patterns []*regexp.Regexp
 	for _, d := range *e.detectors.Load() {
 		if bd, ok := d.(blockDetector); ok {
@@ -480,7 +523,7 @@ func (e *Engine) blockListSafetyPass(text string) (string, error) {
 	// precedence/protection can't be allowed to quietly differ between
 	// the two passes.
 	dets = e.filterAllowed(dets, text)
-	dets = e.filterInsideTokens(dets, text)
+	dets = e.filterInsideTokens(dets, text, open)
 	if len(dets) == 0 {
 		return text, nil
 	}
@@ -490,16 +533,17 @@ func (e *Engine) blockListSafetyPass(text string) (string, error) {
 }
 
 // mainPass runs every detector and the known-value search over text and
-// substitutes the result; see applyDetections for kept.
-func (e *Engine) mainPass(text string) (string, []string, error) {
+// substitutes the result; see applyDetections for kept and
+// applyDetectionsOpen for open.
+func (e *Engine) mainPass(text string) (string, []string, []tokenstore.Span, error) {
 	dets, err := e.collectDetections(text)
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	dets = append(dets, e.knownValueDetections(text)...)
 	dets = e.filterAllowed(dets, text)
 	dets = e.filterAlreadyTokenized(dets, text)
-	return e.applyDetections(text, resolveOverlaps(dets))
+	return e.applyDetectionsOpen(text, resolveOverlaps(dets))
 }
 
 // domainBackstopPass replaces the operator's --domain values where they
@@ -740,13 +784,14 @@ func (e *Engine) filterAlreadyTokenized(dets []Detection, text string) []Detecti
 // registered span can hold real text as well as tokens: a domain keeps
 // the labels left of the one it replaces ("zorblax.tok<hex>.com" for
 // zorblax.somevendor.com), so dropping every hit that overlaps a span
-// would let a block-listed name in such a label through. Here a hit is
-// dropped only if it touches a part of the span that is a token: a word
-// the store knows as a token, an address placeholder's numbers, or an
-// IPv6 or MAC placeholder's hex groups. A PEM placeholder is protected
-// whole. A hex-looking label such as "dc01" in "dc01.acme.local" is real
-// text, not a token, so its hit is kept.
-func (e *Engine) filterInsideTokens(dets []Detection, text string) []Detection {
+// would let a block-listed name in such a label through. A hit inside a
+// span is therefore kept only when it lies wholly in open, the text the
+// main pass passed through unchanged (see applyDetectionsOpen). The rest
+// of a span, its tokens and the real text a token keeps after it (a
+// public suffix such as "bank.in", an address's host number), is this
+// tool's own output: rewriting any of it breaks the restore, so a hit
+// that touches it is dropped, exactly as filterAlreadyTokenized does.
+func (e *Engine) filterInsideTokens(dets []Detection, text string, open []tokenstore.Span) []Detection {
 	spans := e.store.AlreadyTokenizedSpans(text)
 	if len(spans) == 0 {
 		return dets
@@ -755,7 +800,7 @@ func (e *Engine) filterInsideTokens(dets []Detection, text string) []Detection {
 	for _, d := range dets {
 		keep := true
 		for _, s := range spans {
-			if d.Start < s.End && s.Start < d.End && e.touchesTokenPart(text, s, d) {
+			if d.Start < s.End && s.Start < d.End && !withinAny(d, open) {
 				keep = false
 				break
 			}
@@ -767,53 +812,13 @@ func (e *Engine) filterInsideTokens(dets []Detection, text string) []Detection {
 	return out
 }
 
-// touchesTokenPart reports whether d overlaps a token part of span s; see
-// filterInsideTokens.
-func (e *Engine) touchesTokenPart(text string, s tokenstore.Span, d Detection) bool {
-	if d.Start < s.Start || d.End > s.End || strings.Contains(text[s.Start:s.End], "REDACTED PRIVATE KEY") {
-		return true
-	}
-	for i := s.Start; i < s.End; {
-		if !isTokenWordByte(text[i]) {
-			i++
-			continue
+func withinAny(d Detection, spans []tokenstore.Span) bool {
+	for _, s := range spans {
+		if s.Start <= d.Start && d.End <= s.End {
+			return true
 		}
-		j := i
-		for j < s.End && isTokenWordByte(text[j]) {
-			j++
-		}
-		if d.Start < j && i < d.End {
-			word := text[i:j]
-			if _, ok := e.store.LookupReal(word); ok || isAllDigits(word) ||
-				isAllHex(word) && strings.Contains(text[s.Start:s.End], ":") {
-				return true
-			}
-		}
-		i = j
 	}
 	return false
-}
-
-func isTokenWordByte(c byte) bool {
-	return c == '-' || c == '_' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
-}
-
-func isAllDigits(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return s != ""
-}
-
-func isAllHex(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if !isHexDigit(s[i]) {
-			return false
-		}
-	}
-	return s != ""
 }
 
 // resolveOverlaps sorts detections by start position (longest match first
@@ -957,7 +962,10 @@ var tokenPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenAnthropicPrefix) + `[0-9a-f]{88}AA`),
 	regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(tokenstore.TokenRazorpayPrefix) + `[0-9a-f]{10}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenItsdangerousPrefix) + `[0-9a-f]{32}`),
-	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenCustomBlockPrefix) + `[0-9a-f]{32}`),
+	// No leading boundary: a block rule matches inside a word ("acme" in
+	// "myacme"), so this tool itself writes the token glued to letters
+	// ("mytok-blocked-<hex>"), and with a boundary it was never restored.
+	regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenCustomBlockPrefix) + `[0-9a-f]{32}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenPasswordHashPrefix) + `[0-9a-f]{48}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenADMachineAccountPrefix) + `[0-9a-f]{12}\$`),
 	regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenGPPCPasswordPrefix) + `[0-9a-f]{48}`),

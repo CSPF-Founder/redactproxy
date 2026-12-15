@@ -618,3 +618,87 @@ func TestDetokenize_EscapedDotsInRegex(t *testing.T) {
 		}
 	}
 }
+
+// TestEngine_BlockWordInPublicSuffixLeftAlone: a block word that is also
+// part of a public suffix ("bank" in ".bank.in") must not be replaced
+// inside the suffix a domain token keeps, or the domain cannot be restored.
+func TestEngine_BlockWordInPublicSuffixLeftAlone(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	e.SetDetectors(append(DefaultDetectors(), NewBlockDetector([]*regexp.Regexp{regexp.MustCompile(`(?i)bank`)})))
+	for _, in := range []string{"visit federal-fixture.bank.in today", "mail dmarc@federal-fixture.bank.in", "the bank is big"} {
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "federal") {
+			t.Errorf("LEAK: %q", out)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip:\n  in:   %q\n  out:  %q\n  back: %q", in, out, back)
+		}
+	}
+}
+
+// TestEngine_BlockWordInOwnOutputKeepsRoundTrip: a block word that also
+// appears in the text this tool keeps beside a token (a public suffix, an
+// address's host number, a host's "ip-"/"ec2" labels) or in the token
+// itself ("tok") must never be rewritten there, whatever the value, or the
+// value cannot be restored. A block word in a kept subdomain label in
+// front of the token is real text and must still be replaced.
+func TestEngine_BlockWordInOwnOutputKeepsRoundTrip(t *testing.T) {
+	values := []string{
+		"portal.federal-fixture.bank.in", "a.b.fixture.co.uk", "dmarc@fixture.gov.in",
+		"10.20.30.77", "grafana.10.20.30.40.nip.io", "ip-10-20-30-40.ec2.internal",
+		"ec2-10-20-30-40.compute-1.amazonaws.com", "fe80::1ff:fe23:4567:890a",
+		"aa:bb:cc:dd:ee:77", "zorblax.sharepoint.com",
+	}
+	words := []string{"bank", "co", "uk", "gov", "in", "77", "nip", "io", "ec2",
+		"internal", "amazonaws", "compute", "tok", "com", "fe80", "ee", "sharepoint"}
+	for _, w := range words {
+		e, _ := newCorpusEngine(t)
+		e.SetDetectors(append(DefaultDetectors(), NewBlockDetector([]*regexp.Regexp{regexp.MustCompile(`(?i)` + regexp.QuoteMeta(w))})))
+		for _, v := range values {
+			in := "see " + v + " now"
+			out, err := e.Tokenize(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if back := e.Detokenize(out); back != in {
+				t.Errorf("block %q: round trip:\n  in:   %q\n  out:  %q\n  back: %q", w, in, out, back)
+			}
+		}
+	}
+	e, _ := newCorpusEngine(t)
+	e.SetDetectors(append(DefaultDetectors(), NewBlockDetector([]*regexp.Regexp{regexp.MustCompile(`(?i)zorblax`)})))
+	in := "see zorblax.sharepoint.com now"
+	out, err := e.Tokenize(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.ToLower(out), "zorblax") {
+		t.Errorf("LEAK: %q", out)
+	}
+	if back := e.Detokenize(out); back != in {
+		t.Errorf("round trip: %q -> %q -> %q", in, out, back)
+	}
+}
+
+// TestEngine_BlockWordInsideWordRestores: a block rule matches inside a
+// word, so its token can follow letters ("mytok-blocked-<hex>"); it must
+// still be restored there.
+func TestEngine_BlockWordInsideWordRestores(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	e.SetDetectors(append(DefaultDetectors(), NewBlockDetector([]*regexp.Regexp{regexp.MustCompile(`(?i)acme`)})))
+	for _, in := range []string{"myacme corp", "see myacmecorp now", "x_acme_y", "AcmeAcme"} {
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.ToLower(out), "acme") {
+			t.Errorf("LEAK: %q", out)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip: %q -> %q -> %q", in, out, back)
+		}
+	}
+}
