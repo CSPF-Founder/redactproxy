@@ -1964,21 +1964,56 @@ func (hashDetector) Detect(text string) ([]Detection, error) {
 			claim(m[2], m[3])
 		}
 	}
+	// A cracked password, as hashcat --show and its potfile write it
+	// after the hash ("<hash>:<password>"): the rest of the line.
+	cracked := func(end int) {
+		if end < len(text) && text[end] == ':' {
+			i, j := end+1, end+1
+			for j < len(text) && text[j] != '\n' && text[j] != '\r' {
+				j++
+			}
+			if j > i {
+				out = append(out, simpleDetection(i, j, text[i:j], tokenstore.EntityPassword))
+			}
+		}
+	}
 	if strings.Contains(text, "::") {
 		for _, re := range []*regexp.Regexp{netNTLMv2Re, netNTLMv1Re} {
 			for _, m := range re.FindAllStringSubmatchIndex(text, -1) {
 				claim(m[2], m[3])
 				claim(m[4], m[5])
+				// Nothing follows a response but a cracked password.
+				cracked(m[1])
 			}
 		}
 	}
 	if strings.Contains(text, "$") {
 		for _, loc := range cryptHashRe.FindAllStringIndex(text, -1) {
 			claim(loc[0], loc[1])
+			// Only for a hash that starts its line: in /etc/shadow
+			// ("root:$6$...:19000:0:...") the fields after it are not one.
+			if loc[0] == 0 || text[loc[0]-1] == '\n' {
+				cracked(loc[1])
+			}
+		}
+	}
+	if strings.Contains(text, ":") {
+		for _, m := range crackedHexHashRe.FindAllStringSubmatchIndex(text, -1) {
+			if lmNTPairRe.MatchString(text[m[2]:min(len(text), m[2]+65)]) {
+				continue // an LM:NT pair, claimed above, not a cracked password
+			}
+			claim(m[2], m[3])
+			cracked(m[3])
 		}
 	}
 	return out, nil
 }
+
+// crackedHexHashRe is a line of hashcat --show output or of its potfile
+// for an NT or MD5 hash: the hash, a ":" and the cracked password. The
+// 32 hex digits alone could be anything; the line shape is what marks
+// them as a hash.
+var crackedHexHashRe = regexp.MustCompile(`(?m)^([0-9a-fA-F]{32}):[^\r\n]`)
 
 // --- AD machine account name (secretsdump.py/pwdump line shape) --------
 

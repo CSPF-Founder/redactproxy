@@ -181,6 +181,14 @@ func (e *Engine) SetAllowPatterns(patterns []*regexp.Regexp) {
 // would be noise, not signal, so a cache hit is deliberately silent;
 // the first call already logged the real detail.
 func (e *Engine) Tokenize(text string) (string, error) {
+	out, _, err := e.tokenizeKept(text)
+	return out, err
+}
+
+// tokenizeKept is Tokenize that also returns the result's kept values
+// (see anyKnownNow), for a caller that caches text containing this
+// text's result: tokenizeEscapedDots.
+func (e *Engine) tokenizeKept(text string) (string, []string, error) {
 	// Read once, use for both the lookup below and the store at the end;
 	// see Engine.gen's doc comment. Capturing it up front (rather than
 	// re-reading at put time) means a concurrent SetDetectors/
@@ -205,11 +213,11 @@ func (e *Engine) Tokenize(text string) (string, error) {
 	labelVer := e.store.LabelOnlyVersion()
 	if cached, ver, kept, ok := e.cache.get(text, gen); ok && !e.anyKnownNow(kept) {
 		if ver == labelVer {
-			return cached, nil
+			return cached, kept, nil
 		}
 		if !e.knownAddedSinceIn(text, ver) {
 			e.cache.put(text, cached, kept, gen, labelVer)
-			return cached, nil
+			return cached, kept, nil
 		}
 	}
 
@@ -228,21 +236,18 @@ func (e *Engine) Tokenize(text string) (string, error) {
 	// repeat of the same text (Claude Code resends full conversation
 	// history on every turn) would be pure waste.
 	if !utf8.ValidString(text) {
-		return "", fmt.Errorf("text contains invalid UTF-8")
+		return "", nil, fmt.Errorf("text contains invalid UTF-8")
 	}
 
 	key := text // the cache key: the text as given, before the backstop rewrites it
-	if strings.Contains(text, `\.`) {
-		text = e.tokenizeEscapedDots(text)
-	}
 	text, keptPre, err := e.domainBackstopPass(text)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 
 	result, kept, open, err := e.mainPass(text)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	// The pass looks for known label-only values (passwords and the like)
 	// before it mints anything, so one learnt from its label in this very
@@ -254,7 +259,7 @@ func (e *Engine) Tokenize(text string) (string, error) {
 	// the first pass logs the new values.
 	if e.store.LabelOnlyVersion() != labelVer {
 		if result, kept, open, err = e.mainPass(text); err != nil {
-			return "", err
+			return "", nil, err
 		}
 	}
 	kept = append(kept, keptPre...)
@@ -265,18 +270,28 @@ func (e *Engine) Tokenize(text string) (string, error) {
 	// on resolveOverlaps above to have already handled it.
 	result, err = e.blockListSafetyPass(result, open)
 	if err != nil {
-		return "", err
+		return "", nil, err
+	}
+
+	// Names written with escaped dots, after the passes above so that
+	// they see the text as given: a detector that matched a whole value
+	// containing such a name ("password=foo\.bar") has replaced it, and
+	// must not find a token in it instead (see tokenizeEscapedDots).
+	if strings.Contains(result, `\.`) {
+		var keptEsc []string
+		result, keptEsc = e.tokenizeEscapedDots(result)
+		kept = append(kept, keptEsc...)
 	}
 
 	// Last: the name in front of an "@" whose domain was cut off but
 	// still got replaced; see cutEmailLocalPass.
 	result, err = e.cutEmailLocalPass(result)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 
 	e.cache.put(key, result, kept, gen, labelVer)
-	return result, nil
+	return result, kept, nil
 }
 
 // anyKnownNow reports whether any of kept, the path-segment domains and
@@ -1045,26 +1060,32 @@ var escapedDotsRe = regexp.MustCompile(`[A-Za-z0-9-]+(?:\\{1,2}\.[A-Za-z0-9-]+)+
 
 // tokenizeEscapedDots tokenizes each escapedDotsRe run with its dots
 // unescaped, then escapes the result's dots the same way, the mirror of
-// detokenizeEscapedDots. A run is changed only if the result restores to
-// it exactly.
-func (e *Engine) tokenizeEscapedDots(text string) string {
-	return escapedDotsRe.ReplaceAllStringFunc(text, func(m string) string {
+// detokenizeEscapedDots. It runs on the main pass's output, so a run may
+// already hold placeholders; one is changed only if the result restores
+// to what the run itself restores to, ASCII case aside: a domain comes
+// back in lower case, as it does written with plain dots. It also
+// returns the kept values of the runs it tokenized (see anyKnownNow).
+func (e *Engine) tokenizeEscapedDots(text string) (string, []string) {
+	var kept []string
+	out := escapedDotsRe.ReplaceAllStringFunc(text, func(m string) string {
 		esc := m[strings.IndexByte(m, '\\'):]
 		esc = esc[:strings.IndexByte(esc, '.')]
 		plain := strings.ReplaceAll(m, esc+".", ".")
 		if strings.Contains(plain, "\\") {
 			return m // mixed escaping; leave it
 		}
-		out, err := e.Tokenize(plain)
+		out, k, err := e.tokenizeKept(plain)
 		if err != nil || out == plain {
 			return m
 		}
 		escaped := strings.ReplaceAll(out, ".", esc+".")
-		if e.Detokenize(escaped) != m {
+		if !strings.EqualFold(e.Detokenize(escaped), e.Detokenize(m)) {
 			return m
 		}
+		kept = append(kept, k...)
 		return escaped
 	})
+	return out, kept
 }
 
 // escapedDotRunRe finds a domain or IPv4 placeholder written with its
