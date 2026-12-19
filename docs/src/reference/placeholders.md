@@ -158,7 +158,9 @@ the life of the engagement.
 are restored as `acme.local` and `mail.acmecorp.com`. DNS doesn't care,
 but a few things do: a Kerberos realm is case-sensitive, so a `krb5.conf`
 or `kinit user@ACME.LOCAL` the model writes back can name `acme.local`
-and fail to find the realm. Check the case before running those.
+and fail to find the realm. Check the case before running those. The
+name part of an email address is lower-cased the same way:
+`Admin@AcmeCorp.com` comes back as `admin@acmecorp.com`.
 
 **Random, not derived.** Placeholders come from `crypto/rand`. There is
 nothing in one to reverse, and no information about the value it stands

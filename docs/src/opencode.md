@@ -148,7 +148,8 @@ OpenCode's web search tool runs on your machine. The model writes the
 query with placeholders, the proxy restores the real values in the tool
 call as it does for every tool, and OpenCode sends the real query to the
 search service. Leave it off unless you need it and know what you will
-search for.
+search for. If you allow it, the wizard leaves `websearch` out of
+`opencode.json`, so OpenCode's own default applies.
 
 ## The startup check
 

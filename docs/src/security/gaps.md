@@ -246,6 +246,12 @@ sent:
   authorization tokens. Claude Code's ordinary local MCP servers do not
   use this field.
 - **`stop_sequences`** and **`metadata`**.
+- **Claude Code's own settings and protocol values:** `thinking`,
+  `context_management`, `output_config`, `tool_choice` and the model
+  name.
+
+Any other top-level field, such as one from a newer API feature, has its
+text scanned.
 
 On Chat Completions:
 

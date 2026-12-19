@@ -179,7 +179,9 @@ Deliberately not scanned:
 A body is scanned whenever it is JSON, whatever its `Content-Type`
 header says; one that starts like JSON but is malformed is blocked, and
 a body that is not JSON at all, such as a form upload, is refused with
-a `415`. A gzip-compressed body is decompressed, scanned and forwarded
+a `415`. Valid JSON that is not an object (a bare string, number or
+array), which no API here accepts and no walker would read, is blocked
+like a malformed body. A gzip-compressed body is decompressed, scanned and forwarded
 uncompressed. Any other `Content-Encoding` is refused with a `415`,
 because a body the proxy cannot read is one it cannot redact.
 
