@@ -578,7 +578,12 @@ func runProxy(args []string) error {
 		if ids := openCodeMessagesProviders(ln.Addr().String()); len(ids) > 0 {
 			fmt.Fprintf(os.Stderr, "WARNING: this folder's OpenCode uses the Anthropic Messages API (%s). Its\n", strings.Join(ids, ", "))
 			fmt.Fprintln(os.Stderr, "system prompt, with the working directory and the whole AGENTS.md, goes to the")
-			fmt.Fprintln(os.Stderr, "provider unredacted. Run `redactproxy wizard` here and choose Chat Completions.")
+			if slices.Equal(ids, []string{openCodeAnthropicProvider}) {
+				// Claude has no Chat Completions API to switch to.
+				fmt.Fprintln(os.Stderr, "provider unredacted. Keep client names out of AGENTS.md and the folder path.")
+			} else {
+				fmt.Fprintln(os.Stderr, "provider unredacted. Run `redactproxy wizard` here and choose Chat Completions.")
+			}
 		}
 	}
 	fmt.Fprintln(os.Stderr)
@@ -608,6 +613,13 @@ func runProxy(args []string) error {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := httpServer.Shutdown(shutdownCtx); err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				// A request still open after the wait, such as one on a
+				// connection a network change left hanging, is cut off.
+				_ = httpServer.Close()
+				logger.Info("stopped; requests still open after 10s were cut off")
+				return nil
+			}
 			return fmt.Errorf("graceful shutdown: %w", err)
 		}
 		return nil

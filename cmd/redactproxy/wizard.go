@@ -234,6 +234,13 @@ func runWizard(args []string) error {
 				plan.claudeKey = existingClaudeKey(cwd)
 			}
 			wroteOpenCode, openCodeKeySaved = offerOpenCodeSettings(reader, cwd, *listen, *plan)
+		} else if newUpstream == "" {
+			fmt.Println()
+			key := offerAnthropicKey(reader)
+			wroteOpenCode, openCodeKeySaved = offerOpenCodeClaudeSettings(reader, cwd, *listen, key)
+			if wroteOpenCode {
+				printOpenCodeClaudeNotes()
+			}
 		} else {
 			openCodeManual = true
 		}
@@ -278,7 +285,10 @@ func runWizard(args []string) error {
 		}
 	}
 	if client.openCode() && wroteOpenCode {
-		if !openCodeKeySaved {
+		if !openCodeKeySaved && !zai {
+			fmt.Println("OpenCode has no Anthropic API key in opencode.json yet: rerun `redactproxy wizard`")
+			fmt.Println("and enter one before running `opencode` in this folder.")
+		} else if !openCodeKeySaved {
 			fmt.Println("For OpenCode, save your z.ai key once if you haven't (it stays in OpenCode's own store):")
 			fmt.Println("  opencode auth login")
 			fmt.Printf("and %s. Then run `opencode` in this folder.\n", plan.openCodeLoginStep())
@@ -571,10 +581,16 @@ func offerProviderSettings(r *bufio.Reader, currentUpstream string) (upstream st
 // Claude Code is set up, and "manual" asks only for the upstream URL.
 func offerProviderSettingsFor(r *bufio.Reader, currentUpstream string, client clientChoice) (upstream string, envSet map[string]string, envRemove []string, plan *zaiPlan) {
 	fmt.Println("Which API is this engagement talking to?")
-	if client.claudeCode() {
+	switch client {
+	case clientClaudeCode:
 		fmt.Println("  1) Claude (Anthropic): uses whatever Claude Code is already signed in with")
-	} else {
-		fmt.Println("  1) Claude (Anthropic): uses the Anthropic key set in the agent")
+	case clientOpenCode:
+		fmt.Println("  1) Claude (Anthropic): needs an Anthropic API key for OpenCode (asked next)")
+	case clientBoth:
+		fmt.Println("  1) Claude (Anthropic): Claude Code uses its own sign-in; OpenCode needs an")
+		fmt.Println("     Anthropic API key (asked next)")
+	default:
+		fmt.Println("  1) Claude (Anthropic): uses the Anthropic API key set in the agent")
 	}
 	fmt.Println("  2) z.ai")
 	fmt.Println("  3) Manual / another provider: writes a placeholder skeleton to edit by hand")

@@ -112,7 +112,9 @@ func printTokens(store *tokenstore.Store, engagement, path string) error {
 		group := byType[tokenstore.EntityType(t)]
 		fmt.Printf("%s (%d):\n", t, len(group))
 		for _, e := range group {
-			fmt.Printf("  %-40s -> %s  (first seen %s)\n", e.Real, e.Token, e.FirstSeen.Format("2006-01-02 15:04:05 MST"))
+			// Stored in UTC; shown in this machine's time zone, as the
+			// log lines are.
+			fmt.Printf("  %-40s -> %s  (first seen %s)\n", e.Real, e.Token, e.FirstSeen.Local().Format("2006-01-02 15:04:05 MST"))
 		}
 		total += len(group)
 	}

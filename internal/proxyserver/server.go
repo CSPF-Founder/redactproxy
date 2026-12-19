@@ -10,6 +10,7 @@ package proxyserver
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -124,6 +125,13 @@ type Config struct {
 	AllowedHosts []string
 }
 
+// h2SendPingTimeout and h2PingTimeout are the upstream transport's HTTP/2
+// health check; see New. Variables so a test can shorten them.
+var (
+	h2SendPingTimeout = 20 * time.Second
+	h2PingTimeout     = 10 * time.Second
+)
+
 func New(cfg Config) *Server {
 	maxBody := cfg.MaxBodyBytes
 	if maxBody <= 0 {
@@ -147,6 +155,14 @@ func New(cfg Config) *Server {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConnsPerHost = maxConcurrent
 	transport.IdleConnTimeout = 90 * time.Second
+	// Both providers serve HTTP/2. A connection a network change killed
+	// (a new address, Wi-Fi to cable, a VPN coming up) sends nothing back
+	// and gives no error, so a request on it waited until the operating
+	// system gave up, minutes later. With these the transport pings a
+	// connection that has been quiet for 20s and drops it if no answer
+	// comes in 10s. A provider answers pings while a slow model is still
+	// thinking, so a healthy slow request is not affected.
+	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: h2SendPingTimeout, PingTimeout: h2PingTimeout}
 
 	allowedHosts := make(map[string]bool, len(cfg.AllowedHosts))
 	for _, h := range cfg.AllowedHosts {
@@ -294,6 +310,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := s.client.Do(upstreamReq)
 	if err != nil {
+		if errors.Is(err, context.Canceled) && r.Context().Err() != nil {
+			// The agent gave up waiting (its own timeout or retry, or the
+			// user stopped it): its choice, not a fault, and nobody is
+			// left to answer.
+			s.logger.Info("agent cancelled the request before the provider answered", "path", r.URL.Path)
+			return
+		}
 		s.logger.Error("upstream request failed", "err", err, "path", r.URL.Path)
 		writeAPIError(w, http.StatusBadGateway, "api_error", "request to provider failed")
 		return

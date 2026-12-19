@@ -273,23 +273,140 @@ func zaiPrimaryModelID() string    { return strings.TrimSuffix(zaiPrimaryModel, 
 func zaiBackgroundModelID() string { return strings.TrimSuffix(zaiBackgroundModel, "[1m]") }
 
 // offerOpenCodeSettings writes opencode.json in cwd so OpenCode in this
-// folder talks to z.ai through the proxy: the provider's base URL points
-// at the proxy, both the main and the small model (OpenCode's titles and
-// summaries) are z.ai's, only that provider is enabled so no request can
-// go to another provider around the proxy, and session sharing (which
-// uploads a session to opencode.ai) is off. An existing opencode.json is
-// merged, keeping every other setting. A file that is not plain JSON
-// (opencode.jsonc, or comments) is left alone and the values printed.
+// folder talks to z.ai through the proxy; see writeOpenCodeConfig.
 func offerOpenCodeSettings(r *bufio.Reader, cwd, listen string, plan zaiPlan) (wrote, keySaved bool) {
-	path := filepath.Join(cwd, "opencode.json")
 	provider := plan.openCodeProvider()
-	baseURL := plan.openCodeBaseURL(listen)
+	return writeOpenCodeConfig(r, cwd, openCodeSpec{
+		listen:       listen,
+		provider:     provider,
+		baseURL:      plan.openCodeBaseURL(listen),
+		anthropicSDK: plan.messages,
+		model:        provider + "/" + zaiPrimaryModelID(),
+		smallModel:   provider + "/" + zaiBackgroundModelID(),
+		key:          plan.key,
+		fallbackKey:  plan.claudeKey,
+		keyName:      "z.ai",
+		// The other z.ai provider ids, and an Anthropic provider written
+		// for this proxy, would point at the wrong API once it forwards
+		// to z.ai.
+		drop:     []string{openCodeZAICodingProvider, openCodeZAIGeneralProvider, openCodeOldMessagesProvider, openCodeAnthropicProvider},
+		zaiKinds: true,
+		printValues: func() {
+			printOpenCodeValues(plan, provider, plan.openCodeBaseURL(listen))
+		},
+	})
+}
+
+// Anthropic in OpenCode: its catalog's provider id and the models the
+// wizard sets (models.dev, checked 2026-12-19). OpenCode cannot use a
+// Claude subscription sign-in through this proxy, so it needs an API key.
+const (
+	openCodeAnthropicProvider = "anthropic"
+	openCodeClaudeModel       = "claude-opus-5-5"
+	openCodeClaudeSmallModel  = "claude-haiku-5-5"
+	openCodeClaudeModelsOn    = "2026-12-19"
+)
+
+// offerOpenCodeClaudeSettings writes opencode.json in cwd so OpenCode in
+// this folder talks to Anthropic through the proxy with the API key
+// given; see writeOpenCodeConfig. A blank key keeps the one already there.
+func offerOpenCodeClaudeSettings(r *bufio.Reader, cwd, listen, key string) (wrote, keySaved bool) {
+	p := openCodeAnthropicProvider
+	baseURL := "http://" + listen + "/v1"
+	return writeOpenCodeConfig(r, cwd, openCodeSpec{
+		listen:     listen,
+		provider:   p,
+		baseURL:    baseURL,
+		model:      p + "/" + openCodeClaudeModel,
+		smallModel: p + "/" + openCodeClaudeSmallModel,
+		key:        key,
+		keyName:    "Anthropic",
+		// z.ai's providers would send z.ai's format to a proxy that now
+		// forwards to Anthropic.
+		drop: []string{openCodeZAICodingProvider, openCodeZAIGeneralProvider, openCodeOldMessagesProvider},
+		printValues: func() {
+			fmt.Printf("  \"provider\": {\"%s\": {\"options\": {\"baseURL\": \"%s\", \"apiKey\": \"<your Anthropic API key>\"}}},\n", p, baseURL)
+			fmt.Printf("  \"model\": \"%s/%s\",\n", p, openCodeClaudeModel)
+			fmt.Printf("  \"small_model\": \"%s/%s\",\n", p, openCodeClaudeSmallModel)
+			fmt.Printf("  \"enabled_providers\": [\"%s\"],\n", p)
+			fmt.Println("  \"share\": \"disabled\",")
+			fmt.Println("  \"websearch\": false")
+		},
+	})
+}
+
+// offerAnthropicKey asks for the Anthropic API key OpenCode uses. Blank,
+// or the end of input, keeps the one already in opencode.json.
+func offerAnthropicKey(r *bufio.Reader) string {
+	fmt.Println("OpenCode can't use a Claude subscription sign-in through this proxy: it needs an")
+	fmt.Println("Anthropic API key (sk-ant-..., from console.anthropic.com). Enter it, to save in")
+	fmt.Println("this folder's opencode.json (blank to keep the one already there):")
+	for {
+		fmt.Print("> ")
+		line, err := r.ReadString('\n')
+		key := strings.TrimSpace(line)
+		if key == "" || strings.HasPrefix(key, "sk-ant-") {
+			return key
+		}
+		fmt.Println("  that doesn't look like an Anthropic API key (they start with sk-ant-); try again")
+		if err != nil {
+			fmt.Println("  no more input; keeping the key already there, if any")
+			return ""
+		}
+	}
+}
+
+// printOpenCodeClaudeNotes tells the user what the Claude setup for
+// OpenCode leaves to them.
+func printOpenCodeClaudeNotes() {
+	fmt.Printf("OpenCode will use %s, and %s for titles and summaries.\n", openCodeClaudeModel, openCodeClaudeSmallModel)
+	fmt.Printf("NOTE: these model names were current on %s; edit model and small_model in\n", openCodeClaudeModelsOn)
+	fmt.Println("opencode.json to use others.")
+	fmt.Println("WARNING: with Claude, OpenCode uses the Messages API, so its system prompt goes to")
+	fmt.Println("Anthropic unredacted: this proxy never changes that part of a Messages request.")
+	fmt.Println("OpenCode puts the working directory and the whole AGENTS.md there, so keep client")
+	fmt.Println("names out of both.")
+}
+
+// openCodeSpec is what writeOpenCodeConfig writes for one provider.
+type openCodeSpec struct {
+	listen            string
+	provider, baseURL string
+	// anthropicSDK sets the provider's SDK to the Anthropic one (z.ai on
+	// the Messages API); otherwise an SDK this wizard set is removed.
+	anthropicSDK      bool
+	model, smallModel string
+	// key is written when set; fallbackKey only when opencode.json has
+	// none.
+	key, fallbackKey string
+	keyName          string
+	// drop lists the other provider ids this wizard writes; any of them
+	// whose base URL is this proxy is removed.
+	drop []string
+	// zaiKinds notes a key dropped with another z.ai provider: it was
+	// saved for the other kind of z.ai key.
+	zaiKinds    bool
+	printValues func()
+}
+
+// writeOpenCodeConfig writes opencode.json in cwd so OpenCode in this
+// folder talks to spec's provider through the proxy: the provider's base
+// URL points at the proxy, both the main and the small model (OpenCode's
+// titles and summaries) are that provider's, only that provider is
+// enabled so no request can go to another provider around the proxy, and
+// session sharing (which uploads a session to opencode.ai) is off. An
+// existing opencode.json is merged, keeping every other setting. A file
+// that is not plain JSON (opencode.jsonc, or comments) is left alone and
+// the values printed.
+func writeOpenCodeConfig(r *bufio.Reader, cwd string, spec openCodeSpec) (wrote, keySaved bool) {
+	path := filepath.Join(cwd, "opencode.json")
+	provider := spec.provider
 	if !promptYesNo(r, fmt.Sprintf("Configure OpenCode in this folder to use the proxy (writes %s)?", path), true) {
 		return false, false
 	}
 	if _, err := os.Stat(filepath.Join(cwd, "opencode.jsonc")); err == nil {
 		fmt.Println("this folder has an opencode.jsonc, left untouched; add these settings to it by hand:")
-		printOpenCodeValues(plan, provider, baseURL)
+		spec.printValues()
 		return false, false
 	}
 	cfg := map[string]any{}
@@ -298,7 +415,7 @@ func offerOpenCodeSettings(r *bufio.Reader, cwd, listen string, plan zaiPlan) (w
 		existed = true
 		if err := json.Unmarshal(data, &cfg); err != nil {
 			fmt.Printf("%s isn't plain JSON (%v); left untouched. Add these settings by hand:\n", path, err)
-			printOpenCodeValues(plan, provider, baseURL)
+			spec.printValues()
 			return false, false
 		}
 	} else if !os.IsNotExist(err) {
@@ -309,21 +426,30 @@ func offerOpenCodeSettings(r *bufio.Reader, cwd, listen string, plan zaiPlan) (w
 	if providers == nil {
 		providers = map[string]any{}
 	}
-	// The other z.ai provider ids are dropped so a switch leaves no
-	// second z.ai entry pointing at the wrong endpoint. A key saved under
-	// the other key kind is not reused: a Coding Plan key on the standard
-	// endpoint is billed to the account balance, not the plan.
+	// A key saved under another provider is not reused: for z.ai, a
+	// Coding Plan key on the standard endpoint is billed to the account
+	// balance, not the plan.
 	droppedKeyFrom := ""
-	for _, other := range []string{openCodeZAICodingProvider, openCodeZAIGeneralProvider, openCodeOldMessagesProvider} {
+	for _, other := range spec.drop {
 		if other == provider {
 			continue
 		}
-		if e, ok := providers[other].(map[string]any); ok {
-			if o, ok := e["options"].(map[string]any); ok {
-				if k, ok := o["apiKey"].(string); ok && k != "" {
-					droppedKeyFrom = other
-				}
+		v, ok := providers[other]
+		if !ok {
+			continue
+		}
+		e, _ := v.(map[string]any)
+		o, _ := e["options"].(map[string]any)
+		// The z.ai ids are this wizard's whatever their base URL or shape;
+		// an anthropic entry is only removed when it points at this proxy.
+		if other == openCodeAnthropicProvider {
+			if u, _ := o["baseURL"].(string); !strings.HasPrefix(u, "http://"+spec.listen+"/") {
+				continue
 			}
+		} else if k, ok := o["apiKey"].(string); ok && k != "" {
+			// Only a z.ai key is reported as dropped: the NOTE below is
+			// about the other kind of z.ai key.
+			droppedKeyFrom = other
 		}
 		delete(providers, other)
 	}
@@ -335,9 +461,9 @@ func offerOpenCodeSettings(r *bufio.Reader, cwd, listen string, plan zaiPlan) (w
 	if options == nil {
 		options = map[string]any{}
 	}
-	options["baseURL"] = baseURL
+	options["baseURL"] = spec.baseURL
 	// The Messages API keeps the catalog provider and swaps its SDK.
-	if plan.messages {
+	if spec.anthropicSDK {
 		entry["npm"] = openCodeAnthropicSDK
 	} else if entry["npm"] == openCodeAnthropicSDK {
 		delete(entry, "npm")
@@ -345,12 +471,12 @@ func offerOpenCodeSettings(r *bufio.Reader, cwd, listen string, plan zaiPlan) (w
 	// The key goes in the provider's options, as Claude Code's goes in
 	// its settings.local.json; the file is written readable by its owner
 	// only. A blank answer keeps the key already there.
-	if plan.key != "" {
-		options["apiKey"] = plan.key
+	if spec.key != "" {
+		options["apiKey"] = spec.key
 	} else if k, _ := options["apiKey"].(string); k == "" {
-		if plan.claudeKey != "" {
-			options["apiKey"] = plan.claudeKey
-		} else if droppedKeyFrom != "" {
+		if spec.fallbackKey != "" {
+			options["apiKey"] = spec.fallbackKey
+		} else if droppedKeyFrom != "" && spec.zaiKinds {
 			fmt.Printf("NOTE: the key saved under %q was not reused for %q: it was saved for the\n", droppedKeyFrom, provider)
 			fmt.Println("other kind of z.ai key, and each kind has its own endpoint and billing.")
 			fmt.Println("Rerun the wizard and enter the key, or save it with `opencode auth login`.")
@@ -359,8 +485,8 @@ func offerOpenCodeSettings(r *bufio.Reader, cwd, listen string, plan zaiPlan) (w
 	entry["options"] = options
 	providers[provider] = entry
 	cfg["provider"] = providers
-	cfg["model"] = provider + "/" + zaiPrimaryModelID()
-	cfg["small_model"] = provider + "/" + zaiBackgroundModelID()
+	cfg["model"] = spec.model
+	cfg["small_model"] = spec.smallModel
 	cfg["enabled_providers"] = []string{provider}
 	cfg["share"] = "disabled"
 	// OpenCode's websearch tool runs on this machine and sends the search
@@ -398,10 +524,10 @@ func offerOpenCodeSettings(r *bufio.Reader, cwd, listen string, plan zaiPlan) (w
 	if cfg["websearch"] != false {
 		search = "web search allowed"
 	}
-	fmt.Printf("wrote %s (provider %s through http://%s, sharing off, %s)\n", path, provider, listen, search)
+	fmt.Printf("wrote %s (provider %s through http://%s, sharing off, %s)\n", path, provider, spec.listen, search)
 	_, keySaved = options["apiKey"]
 	if keySaved {
-		fmt.Printf("%s holds your z.ai key: keep it out of version control.\n", path)
+		fmt.Printf("%s holds your %s key: keep it out of version control.\n", path, spec.keyName)
 	}
 	return true, keySaved
 }

@@ -443,6 +443,10 @@ func (s *Server) logSSEReadError(err error) {
 		s.logger.Debug("client closed the stream before it ended", "err", err)
 		return
 	}
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		s.logger.Error("the provider's stream broke off before it finished (connection lost?); the agent got a cut-off reply", "err", err)
+		return
+	}
 	s.logger.Error("sse read error", "err", err)
 }
 

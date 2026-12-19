@@ -717,3 +717,149 @@ func TestKnownCategoryName(t *testing.T) {
 		}
 	}
 }
+
+// OpenCode on Claude: the wizard asks for an Anthropic API key and writes
+// OpenCode's own anthropic provider pointed at the proxy, replacing a z.ai
+// setup, with the same lockdown the proxy checks at startup.
+func TestOfferOpenCodeClaudeSettings(t *testing.T) {
+	const addr = "127.0.0.1:8787"
+	dir := t.TempDir()
+	t.Chdir(dir)
+	path := filepath.Join(dir, "opencode.json")
+	existing := `{"theme":"dark","provider":{"zai-coding-plan":{"options":{"baseURL":"http://127.0.0.1:8787/api/coding/paas/v4","apiKey":"k-zai"}}},"model":"zai-coding-plan/glm-5.4"}`
+	if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var wrote, keySaved bool
+	out := captureStdout(t, func() {
+		wrote, keySaved = offerOpenCodeClaudeSettings(reader("\n\n\n"), dir, addr, "sk-ant-test")
+	})
+	if !wrote || !keySaved {
+		t.Fatalf("wrote %v keySaved %v", wrote, keySaved)
+	}
+	if !strings.Contains(out, "holds your Anthropic key") {
+		t.Errorf("output: %s", out)
+	}
+	cfg := readJSON(t, path)
+	providers := cfg["provider"].(map[string]any)
+	if _, ok := providers["zai-coding-plan"]; ok || len(providers) != 1 {
+		t.Fatalf("providers = %v", providers)
+	}
+	opts := providers["anthropic"].(map[string]any)["options"].(map[string]any)
+	if opts["baseURL"] != "http://127.0.0.1:8787/v1" || opts["apiKey"] != "sk-ant-test" {
+		t.Fatalf("options = %v", opts)
+	}
+	if cfg["model"] != "anthropic/claude-opus-5-5" || cfg["small_model"] != "anthropic/claude-haiku-5-5" || cfg["theme"] != "dark" || cfg["websearch"] != false {
+		t.Fatalf("cfg = %v", cfg)
+	}
+	if missing, search := openCodeLockdownGaps(addr); len(missing) != 0 || search {
+		t.Fatalf("lockdown gaps %v, web search %v", missing, search)
+	}
+	if ids := openCodeMessagesProviders(addr); !slices.Equal(ids, []string{"anthropic"}) {
+		t.Fatalf("Messages providers %v", ids)
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v %v", fi.Mode(), err)
+	}
+
+	// A blank key keeps the one already there.
+	if _, keySaved := offerOpenCodeClaudeSettings(reader("\n\n\n"), dir, addr, ""); !keySaved {
+		t.Fatal("expected the key kept")
+	}
+	if k := readJSON(t, path)["provider"].(map[string]any)["anthropic"].(map[string]any)["options"].(map[string]any)["apiKey"]; k != "sk-ant-test" {
+		t.Fatalf("apiKey = %v", k)
+	}
+
+	// Back to z.ai: the anthropic entry pointing at the proxy goes, and
+	// its key is not offered to z.ai.
+	if wrote, keySaved := offerOpenCodeSettings(reader("\n\n\n"), dir, addr, zaiPlan{coding: true}); !wrote || keySaved {
+		t.Fatalf("wrote %v keySaved %v", wrote, keySaved)
+	}
+	if _, ok := readJSON(t, path)["provider"].(map[string]any)["anthropic"]; ok {
+		t.Fatal("anthropic entry kept after switching to z.ai")
+	}
+
+	// An anthropic entry not pointing at this proxy is not this wizard's.
+	other := `{"provider":{"anthropic":{"options":{"baseURL":"https://example.com/v1"}}}}`
+	if err := os.WriteFile(path, []byte(other), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	offerOpenCodeSettings(reader("\n\n\n"), dir, addr, zaiPlan{coding: true})
+	if _, ok := readJSON(t, path)["provider"].(map[string]any)["anthropic"]; !ok {
+		t.Fatal("unrelated anthropic entry removed")
+	}
+}
+
+func TestOfferAnthropicKey(t *testing.T) {
+	var got string
+	out := captureStdout(t, func() { got = offerAnthropicKey(reader("abc\nsk-ant-api03-x\n")) })
+	if got != "sk-ant-api03-x" || !strings.Contains(out, "start with sk-ant-") {
+		t.Fatalf("got %q, output: %s", got, out)
+	}
+	captureStdout(t, func() { got = offerAnthropicKey(reader("abc")) })
+	if got != "" {
+		t.Fatalf("end of input after a bad key: got %q", got)
+	}
+	captureStdout(t, func() { got = offerAnthropicKey(reader("\n")) })
+	if got != "" {
+		t.Fatalf("blank: got %q", got)
+	}
+}
+
+// The API question says what each agent needs for Claude.
+func TestOfferProviderSettingsFor_ClaudeWording(t *testing.T) {
+	for c, want := range map[clientChoice]string{
+		clientClaudeCode: "already signed in with",
+		clientOpenCode:   "needs an Anthropic API key for OpenCode",
+		clientBoth:       "OpenCode needs an",
+	} {
+		out := captureStdout(t, func() { offerProviderSettingsFor(reader("1\n"), "", c) })
+		if !strings.Contains(out, want) || strings.Contains(out, "key set in the agent") {
+			t.Errorf("%v: output %s", c, out)
+		}
+	}
+}
+
+// Switching from Claude to z.ai with no z.ai key typed: the Anthropic key
+// is not reused, and the note about the other kind of z.ai key is not
+// shown for it. A malformed z.ai entry is still replaced, as before.
+func TestOfferOpenCodeSettings_FromClaudeNoKindNote(t *testing.T) {
+	const addr = "127.0.0.1:8787"
+	dir := t.TempDir()
+	path := filepath.Join(dir, "opencode.json")
+	existing := `{"provider":{"anthropic":{"options":{"baseURL":"http://127.0.0.1:8787/v1","apiKey":"sk-ant-x"}},"zai":null}}`
+	if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var keySaved bool
+	out := captureStdout(t, func() {
+		_, keySaved = offerOpenCodeSettings(reader("\n\n\n"), dir, addr, zaiPlan{coding: true})
+	})
+	if keySaved || strings.Contains(out, "was not reused") || strings.Contains(out, "sk-ant-x") {
+		t.Fatalf("keySaved %v, output: %s", keySaved, out)
+	}
+	providers := readJSON(t, path)["provider"].(map[string]any)
+	if _, ok := providers["anthropic"]; ok {
+		t.Fatal("anthropic entry kept")
+	}
+	if _, ok := providers["zai"]; ok {
+		t.Fatal("malformed zai entry kept")
+	}
+}
+
+// With an opencode.jsonc in the folder, the Claude setup leaves it alone
+// and prints the values, without the key.
+func TestOfferOpenCodeClaudeSettings_JSONCLeftAlone(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "opencode.jsonc"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var wrote bool
+	out := captureStdout(t, func() { wrote, _ = offerOpenCodeClaudeSettings(reader("\n"), dir, "127.0.0.1:8787", "sk-ant-secret") })
+	if wrote || strings.Contains(out, "sk-ant-secret") || !strings.Contains(out, "<your Anthropic API key>") || !strings.Contains(out, `"anthropic/claude-opus-5-5"`) {
+		t.Fatalf("wrote %v, output: %s", wrote, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "opencode.json")); err == nil {
+		t.Fatal("opencode.json written beside opencode.jsonc")
+	}
+}

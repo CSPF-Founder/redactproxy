@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
 )
@@ -178,5 +179,25 @@ func TestRunTokens_FlagImmediatelyAfterTokensExplainsMissingSubcommand(t *testin
 	}
 	if !strings.Contains(err.Error(), "no tokens subcommand given") {
 		t.Errorf("expected the error to say no subcommand was given, got: %v", err)
+	}
+}
+
+// "first seen" is stored in UTC and shown in the local time zone.
+func TestPrintTokens_FirstSeenInLocalTime(t *testing.T) {
+	loc := time.FixedZone("IST", 5*3600+1800)
+	old := time.Local
+	time.Local = loc
+	t.Cleanup(func() { time.Local = old })
+	store, err := tokenstore.Open(filepath.Join(t.TempDir(), "tokens.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := store.GetOrCreateToken("10.42.7", tokenstore.EntityIPNetwork); err != nil {
+		t.Fatal(err)
+	}
+	out := captureStdout(t, func() { _ = printTokens(store, "e", "db") })
+	if !strings.Contains(out, " IST)") || strings.Contains(out, " UTC)") {
+		t.Fatalf("output: %s", out)
 	}
 }
