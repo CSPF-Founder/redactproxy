@@ -116,6 +116,12 @@ func checkBody(raw []byte) error {
 	if !gjson.ValidBytes(raw) {
 		return shapeErrorf("request body is not valid JSON")
 	}
+	// Every API this proxy serves takes a JSON object. A body that is a
+	// bare string, number or array has no field the walkers read, so it
+	// would go upstream unscanned.
+	if !gjson.ParseBytes(raw).IsObject() {
+		return shapeErrorf("request body is not a JSON object")
+	}
 	// gjson.ValidBytes only checks JSON structure -- it does not reject
 	// invalid UTF-8 sitting inside a string value. A detector that
 	// slices a byte span straight out of raw (as most do) would then
@@ -577,10 +583,9 @@ func applyPerPath(raw []byte, paths []string, inputPaths []string, tf func(strin
 		if newVal == orig {
 			continue // skip a no-op write so byte layout stays maximally stable
 		}
-		var setErr error
-		out, setErr = sjson.SetBytes(out, p, newVal)
-		if setErr != nil {
-			return nil, fmt.Errorf("set %s: %w", p, setErr)
+		var err2 error
+		if out, err2 = setChecked(out, p, newVal); err2 != nil {
+			return nil, err2
 		}
 	}
 	for _, ip := range inputPaths {
@@ -596,14 +601,30 @@ func applyPerPath(raw []byte, paths []string, inputPaths []string, tf func(strin
 			if newVal == orig {
 				continue
 			}
-			var setErr error
-			out, setErr = sjson.SetBytes(out, p, newVal)
-			if setErr != nil {
-				return nil, fmt.Errorf("set %s: %w", p, setErr)
+			var err2 error
+			if out, err2 = setChecked(out, p, newVal); err2 != nil {
+				return nil, err2
 			}
 		}
 	}
 	return out, nil
+}
+
+// setChecked writes newVal at p and reads it back. sjson and gjson read
+// a few path characters differently (sjson takes a leading ":" as "the
+// next part is a key", gjson does not), so for a key such as ":" sjson
+// writes a new key beside the old one and leaves the original value in
+// place. Reading back through gjson, which found the value, catches that
+// and any other disagreement, and refuses the body instead of sending it.
+func setChecked(out []byte, p, newVal string) ([]byte, error) {
+	next, err := sjson.SetBytes(out, p, newVal)
+	if err != nil {
+		return nil, fmt.Errorf("set %s: %w", p, err)
+	}
+	if got := gjson.GetBytes(next, p); got.Type != gjson.String || got.String() != newVal {
+		return nil, shapeErrorf("request body has a key the proxy cannot rewrite safely; blocking rather than risking unredacted content")
+	}
+	return next, nil
 }
 
 // redactValue recursively redacts both object keys and string values
@@ -817,7 +838,61 @@ func collectMessagePaths(obj gjson.Result, prefix string, paths *[]string, input
 		note(collectBlockArrayPaths(content, prefix+"content", paths, inputPaths))
 	}
 
+	// A field this walker does not know (a newer API feature, or one a
+	// client adds) used to go upstream as sent. Refusing it, as the Chat
+	// Completions walker does, would break Claude Code the day Anthropic
+	// adds a field, so its text is scanned instead. The known fields keep
+	// their own handling above, or are left alone on purpose.
+	obj.ForEach(func(key, val gjson.Result) bool {
+		if !knownMessagesFields[key.String()] {
+			collectAllStrings(val, prefix+escapeGJSONKey(key.String()), paths)
+		}
+		return true
+	})
+
 	return unknownType
+}
+
+// knownMessagesFields are the top-level fields of a Messages request or
+// response (and of a batch entry) that collectMessagePaths walks itself
+// or leaves alone on purpose: protocol values, Claude Code's own prompt
+// and settings (system, metadata, thinking, context_management,
+// output_config), and the fields documented as not scanned
+// (stop_sequences, mcp_servers).
+var knownMessagesFields = map[string]bool{
+	// request
+	"model": true, "messages": true, "system": true, "tools": true, "tool_choice": true,
+	"max_tokens": true, "temperature": true, "top_p": true, "top_k": true,
+	"stop_sequences": true, "stream": true, "metadata": true, "thinking": true,
+	"safeguards": true, "mcp_servers": true, "container": true,
+	"context_management": true, "output_config": true, "service_tier": true,
+	"anthropic_version": true, "anthropic_beta": true, "betas": true,
+	// batches
+	"requests": true, "custom_id": true, "params": true, "result": true,
+	// response
+	"id": true, "type": true, "role": true, "content": true, "stop_reason": true,
+	"stop_sequence": true, "usage": true,
+}
+
+// collectAllStrings appends the path of every string leaf under v.
+// Object keys are left as they are.
+func collectAllStrings(v gjson.Result, path string, out *[]string) {
+	switch {
+	case v.Type == gjson.String:
+		*out = append(*out, path)
+	case v.IsObject():
+		v.ForEach(func(key, val gjson.Result) bool {
+			collectAllStrings(val, path+"."+escapeGJSONKey(key.String()), out)
+			return true
+		})
+	case v.IsArray():
+		i := 0
+		v.ForEach(func(_, val gjson.Result) bool {
+			collectAllStrings(val, fmt.Sprintf("%s.%d", path, i), out)
+			i++
+			return true
+		})
+	}
 }
 
 // collectBlockArrayPaths applies the per-block-type routing rules (text,

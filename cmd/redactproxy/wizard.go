@@ -188,15 +188,12 @@ func runWizard(args []string) error {
 		return err
 	}
 	newUpstream, providerEnv, removeEnvKeys, plan := offerProviderSettingsFor(reader, currentUpstream, client)
-	if newUpstream != currentUpstream {
-		if err := writePersistedUpstream(upstreamPath, newUpstream); err != nil {
-			return fmt.Errorf("save %s: %w", upstreamPath, err)
-		}
-	}
+	// Saved only after the agents' settings below: see
+	// saveUpstreamAfterAgents.
 	if newUpstream == "" {
 		fmt.Println("this engagement will proxy to real Claude (api.anthropic.com)")
 	} else {
-		fmt.Printf("this engagement will proxy to %s (saved, no need to pass --upstream again from here)\n", newUpstream)
+		fmt.Printf("this engagement will proxy to %s (no need to pass --upstream again from here)\n", newUpstream)
 	}
 	zai := newUpstream == zaiUpstreamURL
 	// Checked once the API OpenCode uses is known: on Chat Completions its
@@ -259,6 +256,11 @@ func runWizard(args []string) error {
 		fmt.Println()
 		fmt.Printf("WARNING: %s still sends OpenCode's requests to this proxy in z.ai's format,\n", filepath.Join(cwd, "opencode.json"))
 		fmt.Println("but the proxy now forwards to a different provider. Update or remove it there.")
+	}
+
+	if err := saveUpstreamAfterAgents(upstreamPath, currentUpstream, newUpstream, cwd, *listen,
+		client.claudeCode() && !wroteSettings, client.openCode() && !wroteOpenCode); err != nil {
+		return err
 	}
 
 	fmt.Println()
@@ -614,7 +616,7 @@ func offerProviderSettingsFor(r *bufio.Reader, currentUpstream string, client cl
 		if choice == "" || choice == "1" || choice == "2" || choice == "3" {
 			break
 		}
-		fmt.Printf("  %q is not 1, 2 or 3\n", choice)
+		fmt.Printf("  %s is not 1, 2 or 3\n", echoAnswer(choice))
 		if err != nil {
 			fmt.Println("  no more input; using the default, Claude")
 			choice = ""
@@ -1357,7 +1359,7 @@ func promptYesNo(r *bufio.Reader, question string, defaultYes bool) bool {
 		case lower == "" || err != nil:
 			return defaultYes
 		}
-		fmt.Printf("  %q not recognized; answer y or n\n", trimmed)
+		fmt.Printf("  %s not recognized; answer y or n\n", echoAnswer(trimmed))
 	}
 }
 
@@ -1405,4 +1407,64 @@ func plural(n int) string {
 		return "y"
 	}
 	return "ies"
+}
+
+// saveUpstreamAfterAgents saves the new upstream, unless an agent whose
+// settings the user declined to update still points at this proxy in the
+// old provider's format. Switching then would send that agent's key for
+// the old provider to the new one (a z.ai key to Anthropic, say), so the
+// old upstream is kept and the user told.
+func saveUpstreamAfterAgents(upstreamPath, current, upstream, cwd, listen string, claudeDeclined, openCodeDeclined bool) error {
+	if upstream == current {
+		return nil
+	}
+	var stale []string
+	if claudeDeclined && claudeSettingsThroughProxy(cwd, listen) {
+		stale = append(stale, filepath.Join(cwd, ".claude", "settings.local.json"))
+	}
+	if openCodeDeclined && openCodeThroughProxy(cwd, listen) {
+		stale = append(stale, filepath.Join(cwd, "opencode.json"))
+	}
+	if len(stale) > 0 {
+		old := current
+		if old == "" {
+			old = "real Claude (api.anthropic.com)"
+		}
+		fmt.Println()
+		fmt.Printf("NOT switched: the proxy keeps forwarding to %s. %s still\n", old, strings.Join(stale, " and "))
+		fmt.Println("set up for that provider, with its key, and was not updated; switching would send")
+		fmt.Println("that key to the new provider. Rerun `redactproxy wizard` and accept the settings to switch.")
+		return nil
+	}
+	if err := writePersistedUpstream(upstreamPath, upstream); err != nil {
+		return fmt.Errorf("save %s: %w", upstreamPath, err)
+	}
+	return nil
+}
+
+// claudeSettingsThroughProxy reports whether cwd's Claude Code settings
+// send Claude Code's requests to this proxy at listen.
+func claudeSettingsThroughProxy(cwd, listen string) bool {
+	data, err := os.ReadFile(filepath.Join(cwd, ".claude", "settings.local.json"))
+	if err != nil {
+		return false
+	}
+	var s struct {
+		Env map[string]any `json:"env"`
+	}
+	if json.Unmarshal(data, &s) != nil {
+		return false
+	}
+	u, _ := s.Env["ANTHROPIC_BASE_URL"].(string)
+	return u == "http://"+listen || strings.HasPrefix(u, "http://"+listen+"/")
+}
+
+// echoAnswer quotes an answer the wizard did not recognize, to show it
+// back, unless it is long enough to be a key pasted at the wrong prompt:
+// that is not printed again.
+func echoAnswer(s string) string {
+	if len(s) > 12 {
+		return "that answer"
+	}
+	return fmt.Sprintf("%q", s)
 }

@@ -50,7 +50,7 @@ func offerClientChoice(r *bufio.Reader) clientChoice {
 	case "4":
 		return clientOther
 	default:
-		fmt.Printf("  %q not recognized as 1, 2, 3 or 4; using Claude Code\n", choice)
+		fmt.Printf("  %s not recognized as 1, 2, 3 or 4; using Claude Code\n", echoAnswer(choice))
 		return clientClaudeCode
 	}
 }
@@ -157,7 +157,7 @@ func offerOpenCodeAPI(r *bufio.Reader) (messages bool) {
 		printMessagesSystemWarning("OpenCode")
 		return true
 	default:
-		fmt.Printf("  %q not recognized as 1 or 2; using Chat Completions\n", choice)
+		fmt.Printf("  %s not recognized as 1 or 2; using Chat Completions\n", echoAnswer(choice))
 		return false
 	}
 }
@@ -189,7 +189,7 @@ func offerZAIPlan(r *bufio.Reader) zaiPlan {
 	case "2":
 		return zaiPlan{coding: false}
 	default:
-		fmt.Printf("  %q not recognized as 1 or 2; using a Coding Plan key\n", choice)
+		fmt.Printf("  %s not recognized as 1 or 2; using a Coding Plan key\n", echoAnswer(choice))
 		return zaiPlan{coding: true}
 	}
 }
@@ -401,12 +401,14 @@ type openCodeSpec struct {
 func writeOpenCodeConfig(r *bufio.Reader, cwd string, spec openCodeSpec) (wrote, keySaved bool) {
 	path := filepath.Join(cwd, "opencode.json")
 	provider := spec.provider
-	if !promptYesNo(r, fmt.Sprintf("Configure OpenCode in this folder to use the proxy (writes %s)?", path), true) {
-		return false, false
-	}
+	// Checked before asking: the wizard does not write next to an
+	// opencode.jsonc, so offering to write opencode.json would mislead.
 	if _, err := os.Stat(filepath.Join(cwd, "opencode.jsonc")); err == nil {
 		fmt.Println("this folder has an opencode.jsonc, left untouched; add these settings to it by hand:")
 		spec.printValues()
+		return false, false
+	}
+	if !promptYesNo(r, fmt.Sprintf("Configure OpenCode in this folder to use the proxy (writes %s)?", path), true) {
 		return false, false
 	}
 	cfg := map[string]any{}
@@ -630,6 +632,31 @@ func openCodeZAIThroughProxy(cwd, listen string) bool {
 	}
 	for _, id := range []string{openCodeZAICodingProvider, openCodeZAIGeneralProvider, openCodeOldMessagesProvider} {
 		if p, ok := cfg.Provider[id]; ok && strings.HasPrefix(p.Options.BaseURL, "http://"+listen+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// openCodeThroughProxy reports whether cwd's opencode.json has any
+// provider pointing at this proxy at listen.
+func openCodeThroughProxy(cwd, listen string) bool {
+	data, err := os.ReadFile(filepath.Join(cwd, "opencode.json"))
+	if err != nil {
+		return false
+	}
+	var cfg struct {
+		Provider map[string]struct {
+			Options struct {
+				BaseURL string `json:"baseURL"`
+			} `json:"options"`
+		} `json:"provider"`
+	}
+	if json.Unmarshal(data, &cfg) != nil {
+		return false
+	}
+	for _, p := range cfg.Provider {
+		if strings.HasPrefix(p.Options.BaseURL, "http://"+listen+"/") {
 			return true
 		}
 	}

@@ -863,3 +863,54 @@ func TestOfferOpenCodeClaudeSettings_JSONCLeftAlone(t *testing.T) {
 		t.Fatal("opencode.json written beside opencode.jsonc")
 	}
 }
+
+// A provider switch is not saved while a declined agent's settings still
+// point at the proxy for the old provider: its key would go to the new
+// one. With no such settings, or nothing declined, it is saved.
+func TestSaveUpstreamAfterAgents(t *testing.T) {
+	const addr = "127.0.0.1:8787"
+	dir := t.TempDir()
+	up := filepath.Join(t.TempDir(), "upstream.txt")
+	save := func(claude, oc bool) string {
+		captureStdout(t, func() {
+			if err := saveUpstreamAfterAgents(up, zaiUpstreamURL, "", dir, addr, claude, oc); err != nil {
+				t.Fatal(err)
+			}
+		})
+		got, _, _ := readPersistedUpstream(up)
+		return got
+	}
+	if err := writePersistedUpstream(up, zaiUpstreamURL); err != nil {
+		t.Fatal(err)
+	}
+	// Declined, but no settings of its own: the switch is saved.
+	if got := save(true, true); got != "" {
+		t.Fatalf("no settings: upstream %q", got)
+	}
+	_ = writePersistedUpstream(up, zaiUpstreamURL)
+	os.MkdirAll(filepath.Join(dir, ".claude"), 0o700)
+	os.WriteFile(filepath.Join(dir, ".claude", "settings.local.json"), []byte(`{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:8787/api/anthropic","ANTHROPIC_AUTH_TOKEN":"k"}}`), 0o600)
+	if got := save(true, false); got != zaiUpstreamURL {
+		t.Fatalf("Claude Code declined: upstream %q", got)
+	}
+	if got := save(false, false); got != "" {
+		t.Fatalf("nothing declined: upstream %q", got)
+	}
+	_ = writePersistedUpstream(up, zaiUpstreamURL)
+	os.WriteFile(filepath.Join(dir, "opencode.json"), []byte(`{"provider":{"zai-coding-plan":{"options":{"baseURL":"http://127.0.0.1:8787/api/coding/paas/v4"}}}}`), 0o600)
+	if got := save(false, true); got != zaiUpstreamURL {
+		t.Fatalf("OpenCode declined: upstream %q", got)
+	}
+}
+
+// A key pasted at a yes/no prompt is not printed back; a short answer is.
+func TestPromptYesNo_LongAnswerNotEchoed(t *testing.T) {
+	out := captureStdout(t, func() { promptYesNo(reader("sk-ant-api03-secretvalue\ny\n"), "Q?", false) })
+	if strings.Contains(out, "secretvalue") || !strings.Contains(out, "that answer not recognized") {
+		t.Fatalf("output: %s", out)
+	}
+	out = captureStdout(t, func() { promptYesNo(reader("abc\ny\n"), "Q?", false) })
+	if !strings.Contains(out, `"abc" not recognized`) {
+		t.Fatalf("output: %s", out)
+	}
+}
