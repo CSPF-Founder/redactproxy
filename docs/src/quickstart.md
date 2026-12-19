@@ -49,8 +49,9 @@ Customer name variations (legal name, abbreviations, product names, one per line
 
 These become case-insensitive **substring** matches, so `XYZCorp`
 also catches `XYZCorporation`. For a name with a space in it, also list
-the joined forms it takes in file and account names (`XYZ_Corporation`,
-`XYZ-Corporation`).
+the form it takes written together in file and account names
+(`XYZCorporation`); `XYZ_Corporation` and `XYZ-Corporation` are already
+matched by `XYZ Corporation`.
 
 ### 2. Domains
 

@@ -36,6 +36,19 @@ An address written into a host name is replaced inside it, in the same
 form: `ip-10-42-7-19.ec2.internal` becomes `ip-198-18-0-19.tok….internal`,
 and `grafana.10.42.7.19.nip.io` becomes `grafana.198.18.0.19.tok….io`.
 
+A subdomain that repeats the organization's name would give the name
+away, so such a host gets one token for the whole name instead:
+`target-admin.target-corp.com` becomes `tok….com`. That token is not
+the one `www.target-corp.com` gets, so the model cannot tell the two
+hosts belong to the same organization.
+
+Names and addresses written with escaped dots, as in a `grep` or `sed`
+pattern or a JSON string, are replaced the same way with the escapes
+kept: `portal\.xyzcorp-fixture\.com` becomes `portal\.tok…\.com`. A /24
+written as a wildcard keeps its `.*` and shares the network's
+placeholder: with `10.42.7.19` already `198.18.0.19`, `10.42.7.*`
+becomes `198.18.0.*`.
+
 The subdomain, the shared org token across hostname and email, and the
 host octet all survive. That is what lets the model reason about
 relationships between hosts without ever seeing whose they are.

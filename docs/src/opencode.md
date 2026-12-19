@@ -184,7 +184,10 @@ and is scanned like everything else.
 
 So the wizard recommends Chat Completions and warns when you choose the
 Messages API, and the proxy warns at startup in a folder whose OpenCode
-uses it. See [Known gaps](./security/gaps.md#the-messages-api-system-prompt).
+uses it. Claude has no Chat Completions API to switch to; for OpenCode
+with Claude the warning says to keep client names out of `AGENTS.md`
+and the folder path instead. See
+[Known gaps](./security/gaps.md#the-messages-api-system-prompt).
 
 ## The AGENTS.md note
 
@@ -226,16 +229,46 @@ from the engagement folder.
   writes. The log lives outside the project folder by default, which is
   what keeps a session from finding it.
 
+## Claude
+
+OpenCode can't use a Claude subscription sign-in through the proxy: it
+needs an **Anthropic API key** (`sk-ant-...`, from the Anthropic
+Console). Answer **1) Claude** and the wizard asks for it:
+
+```text
+Which API is this engagement talking to?
+  1) Claude (Anthropic): needs an Anthropic API key for OpenCode (asked next)
+  2) z.ai
+  3) Manual / another provider: writes a placeholder skeleton to edit by hand
+> 1
+...
+OpenCode can't use a Claude subscription sign-in through this proxy: it needs an
+Anthropic API key (sk-ant-..., from console.anthropic.com). Enter it, to save in
+this folder's opencode.json (blank to keep the one already there):
+>
+```
+
+It then writes `opencode.json` with OpenCode's own `anthropic` provider
+pointed at the proxy (`http://127.0.0.1:8787/v1`), your key in its
+options, `claude-opus-5-5` as the model and `claude-haiku-5-5` for
+titles and summaries, with the same lockdown as for z.ai: only that
+provider enabled, sharing off, and web search off unless you allow it.
+The file is readable by you only; keep it out of version control. Edit
+`model` and `small_model` to use other Claude models.
+
+Claude has only the Messages API, so
+[the system prompt gap](#the-messages-api-leaves-the-system-prompt-alone) applies:
+keep client names out of `AGENTS.md` and out of the folder path.
+
 ## Other providers
 
-The wizard writes `opencode.json` only for z.ai. For Claude, or a
-provider you enter by hand, it prints the values to set yourself:
+For a provider you enter by hand, the wizard prints the values to set
+yourself:
 
 ```text
 Setting up OpenCode: NOT done automatically for this provider. Enter these values by hand.
-  Anthropic Messages format:
-    base URL  http://127.0.0.1:8787
-  API key     your Anthropic key, set in the agent as usual
+  base URL    http://127.0.0.1:8787, followed by the same path you would add to https://llm.example.com
+  API key     your provider's key, set in the agent as usual
   Make sure:
   - every model the agent uses goes through this base URL, including any small or
     background model for titles and summaries, so nothing goes around the proxy
@@ -244,15 +277,15 @@ Setting up OpenCode: NOT done automatically for this provider. Enter these value
 ```
 
 Set `enabled_providers`, `model`, `small_model`, `share` and `websearch`
-as above, with your provider in place of z.ai. OpenCode with Claude uses
-the Messages API, so the system prompt gap applies.
+as above, with your provider in place of z.ai.
 
 ## Running both agents in one folder
 
 Answer **3) Both** and the wizard writes `.claude/settings.local.json`
 and offers both `CLAUDE.md` and `AGENTS.md`. It writes `opencode.json`
-too with z.ai; for Claude or a provider you enter by hand it prints the
-OpenCode values instead, as above. One
+too with z.ai or Claude; for a provider you enter by hand it prints the
+OpenCode values instead, as above. With Claude, Claude Code keeps its
+own sign-in and OpenCode gets the API key you enter. One
 proxy serves both agents, since they share the engagement and its
 placeholders. With z.ai, Claude Code uses z.ai's Anthropic endpoint and
 OpenCode the API you chose. The wizard asks for the key once, "for

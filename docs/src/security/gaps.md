@@ -19,7 +19,7 @@ What to do about each, most important first:
 | [Your folder name](#your-folder-name) | Name the folder after an engagement code, never the client |
 | [Names and prose](#names-and-prose) | Add every client name with `rules block` before you start |
 | [The Messages API system prompt](#the-messages-api-system-prompt) | OpenCode: use Chat Completions. Claude Code: keep client details out of custom agents and system-prompt flags |
-| [Attachments, images, video and audio](#attachments-images-video-and-audio) | Leave them blocked; extract text locally instead |
+| [Attachments, images, video and audio](#attachments-images-video-and-audio) | Keep them blocked (`redactproxy rules images block`, and so on); turn them into text locally instead |
 | [Encoded data](#encoded-data) | Decode locally to a file, then let the agent read the file |
 | [The agent's non-proxied traffic](#the-agents-non-proxied-traffic) | Let the wizard write the agent's settings |
 | [`thinking` blocks](#thinking-blocks) | If a real value got out, start a new conversation |
@@ -102,9 +102,10 @@ letter case, zero-width characters and soft hyphens are allowed for, but
 other spellings are not: `Müller` written with a separate combining
 accent (as macOS file names store it), `\u00fc` escapes in raw JSON
 output, lookalike letters from another alphabet, a defanged
-`acme[.]com`, or a multi-word name written joined up (`AcmeCorp`,
-`Acme_Corp`, `Acme-Corp`). Add those spellings as entries of their own
-if your data has them.
+`acme[.]com`, or a multi-word name written joined up (`AcmeCorp`). Add
+those spellings as entries of their own if your data has them. A
+multi-word entry already matches `Acme_Corp`, `Acme-Corp` and the URL
+and HTML forms of a space; see [Rules](../rules.md).
 
 ## The Messages API system prompt
 
@@ -156,12 +157,30 @@ So each is **blocked by default**, and a request carrying one is
 refused. If you allow one (`redactproxy rules images allow`, and so on),
 a client report, a scanned contract or a screenshot of an admin panel
 goes out exactly as it is on disk. A document's title, a file name and
-a plain-text document are redacted either way. See
-[Attachments, images, video and audio](../rules.md#attachments-images-video-and-audio).
+a plain-text document are redacted either way.
 
-Rather than allowing them, extract the text locally first (`pdftotext
-report.pdf report.txt`) and have the agent read the text file, which
-gets a normal pass through redaction.
+**This gap is closed by settings.** If you allowed any of them, in the
+wizard or with `rules ... allow`, block them again; the change applies
+to a running proxy within a couple of seconds. Content of a type the
+proxy does not recognise at all, such as a block from a newer API
+feature, is refused whatever these settings say (see
+[Fail closed](../concepts.md#fail-closed)).
+
+```bash
+redactproxy rules attachments block   # PDFs and other files
+redactproxy rules images block        # screenshots and pictures
+redactproxy rules video block         # video (Chat Completions)
+redactproxy rules audio block         # audio (Chat Completions)
+```
+
+See [Attachments, images, video and audio](../rules.md#attachments-images-video-and-audio).
+
+Rather than allowing them, turn them into text on your own machine and
+have the agent read the text file, which gets a normal pass through
+redaction: a PDF or document converter for files, OCR for screenshots
+and scans, a local transcription tool for recordings. Read the result
+before the agent does: OCR and transcription can misspell a client name
+so that it no longer matches your block entry.
 
 ## Encoded data
 

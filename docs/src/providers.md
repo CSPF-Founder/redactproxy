@@ -53,16 +53,18 @@ fill it in.
 
 ## 1. Claude
 
-The default. redactproxy never asks for an Anthropic credential:
-whatever Claude Code is already signed in with, subscription login or
-otherwise, reaches the upstream exactly as before, because every client
-header is forwarded untouched. The proxy only ever needs to know a URL.
+The default. For Claude Code, redactproxy never asks for an Anthropic
+credential: whatever Claude Code is already signed in with, subscription
+login or otherwise, reaches the upstream exactly as before, because
+every client header is forwarded untouched. The proxy only ever needs to
+know a URL.
 
 Switching an engagement back to Claude removes `upstream.txt` entirely
 rather than leaving an empty file behind.
 
-For OpenCode with Claude the wizard prints the values to enter by hand;
-see [Configuring OpenCode](./opencode.md#other-providers).
+OpenCode can't use a Claude subscription sign-in through the proxy, so
+for OpenCode the wizard asks for an Anthropic API key and writes it into
+`opencode.json`; see [Configuring OpenCode](./opencode.md#claude).
 
 ## 2. z.ai
 
