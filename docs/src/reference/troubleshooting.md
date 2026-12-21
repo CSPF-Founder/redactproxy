@@ -346,6 +346,29 @@ than `--max-concurrent` (16 by default) were reading bodies at once.
 Agents usually retry it on their own; raise the flag if it keeps
 happening.
 
+## Errors after a VPN, Wi-Fi or network change
+
+Changing networks kills the proxy's open connection to the provider
+without closing it. The proxy checks the connection with HTTP/2 pings
+and notices within about 30 seconds, logging
+`http2: client connection lost`. What happens next depends on how far
+the request had got:
+
+- **No answer yet.** The proxy sends the request again on a new
+  connection, up to twice, 1 and 3 seconds apart, and logs
+  `connection to the provider failed before it answered (network
+  change?); trying again`. The agent just sees a slower answer. If the
+  provider had already started on the lost request, that work is paid
+  for twice.
+- **Mid-reply.** A reply that has started cannot be resumed. The proxy
+  logs `the provider's stream broke off before it finished`, tells the
+  agent the reply failed, and breaks its connection, as the provider
+  would if the agent talked to it directly. Claude Code and OpenCode
+  then retry on their own.
+
+There is no need to restart the proxy. If the agent still shows an
+error, send the message again.
+
 ## `403` with `refused by the local proxy`
 
 The request's `Host` header was a DNS name the proxy wasn't told about,
