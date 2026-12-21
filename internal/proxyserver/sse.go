@@ -161,6 +161,7 @@ func (s *Server) proxySSE(w http.ResponseWriter, resp *http.Response, path strin
 		if err != nil {
 			s.logSSEReadError(err)
 			s.flushOpenBlocks(w, flusher, blocks, path)
+			s.abortBrokenStream(w, flusher, err, path, true)
 			return
 		}
 		if !ok {
@@ -443,11 +444,29 @@ func (s *Server) logSSEReadError(err error) {
 		s.logger.Debug("client closed the stream before it ended", "err", err)
 		return
 	}
-	if errors.Is(err, io.ErrUnexpectedEOF) {
-		s.logger.Error("the provider's stream broke off before it finished (connection lost?); the agent got a cut-off reply", "err", err)
+	s.logger.Error("the provider's stream broke off before it finished (connection lost?); the agent is told, so it can retry", "err", err)
+}
+
+// abortBrokenStream ends a reply whose upstream stream broke off. Just
+// returning would end the agent's response cleanly, so a cut-off reply
+// could pass for a finished one (a half-written tool call included).
+// Instead the connection to the agent is broken as well, which is what
+// the agent would see talking to the provider directly when the
+// network drops, so its own retry handling takes over. On the Messages
+// API an "error" event, the form Anthropic uses for a failure mid-
+// stream, goes first so the reason shows. Nothing is done when the
+// agent itself hung up.
+func (s *Server) abortBrokenStream(w io.Writer, flusher http.Flusher, err error, path string, messages bool) {
+	if errors.Is(err, context.Canceled) {
 		return
 	}
-	s.logger.Error("sse read error", "err", err)
+	if messages {
+		payload := `{"type":"error","error":{"type":"api_error","message":"the local proxy lost its connection to the provider mid-reply (network change?)"}}`
+		s.debug.FullSSEFrame(path, "client", "error", payload)
+		_, _ = io.WriteString(w, "event: error\ndata: "+payload+"\n\n")
+		flusher.Flush()
+	}
+	panic(http.ErrAbortHandler)
 }
 
 func readSSEFrame(r *bufio.Reader) (event, data string, ok bool, err error) {

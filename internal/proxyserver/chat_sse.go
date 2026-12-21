@@ -82,6 +82,7 @@ func (s *Server) proxyChatSSE(w http.ResponseWriter, resp *http.Response, path s
 		if err != nil {
 			s.logSSEReadError(err)
 			cs.flushAll()
+			s.abortBrokenStream(w, flusher, err, path, false)
 			return
 		}
 		if !ok {

@@ -308,7 +308,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp, err := s.client.Do(upstreamReq)
+	resp, err := s.sendUpstream(r, upstreamReq, outBody)
 	if err != nil {
 		if errors.Is(err, context.Canceled) && r.Context().Err() != nil {
 			// The agent gave up waiting (its own timeout or retry, or the
@@ -452,6 +452,42 @@ func (s *Server) decodeRequestBody(r *http.Request, body []byte) ([]byte, error)
 	default:
 		return nil, fmt.Errorf("request Content-Encoding %q cannot be scanned; send the body uncompressed or as gzip", encoding)
 	}
+}
+
+// upstreamRetryWaits are the pauses before each new try of a request
+// whose connection to the provider failed before any answer came back.
+// A package var so tests can shorten it.
+var upstreamRetryWaits = []time.Duration{time.Second, 3 * time.Second}
+
+// sendUpstream sends req, and sends the request again on a fresh
+// connection if the first one fails before the provider answers: a
+// VPN coming up or a Wi-Fi change kills the open connection under a
+// request in flight (the HTTP/2 health check reports it as "client
+// connection lost"), and the network usually works again a second
+// later. The body is already in memory, so a new try is cheap; if the
+// provider had started on the lost request, that work is paid for
+// twice, which beats failing the agent's turn. A reply that has begun
+// is never retried here (see abortBrokenStream).
+func (s *Server) sendUpstream(r *http.Request, req *http.Request, body []byte) (*http.Response, error) {
+	resp, err := s.client.Do(req)
+	for i := 0; err != nil && i < len(upstreamRetryWaits); i++ {
+		if r.Context().Err() != nil {
+			return nil, r.Context().Err()
+		}
+		s.logger.Warn("connection to the provider failed before it answered (network change?); trying again",
+			"err", err, "wait", upstreamRetryWaits[i], "try", i+2, "path", r.URL.Path)
+		select {
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		case <-time.After(upstreamRetryWaits[i]):
+		}
+		next, berr := s.buildUpstreamRequest(r, body)
+		if berr != nil {
+			return nil, err
+		}
+		resp, err = s.client.Do(next)
+	}
+	return resp, err
 }
 
 func (s *Server) buildUpstreamRequest(r *http.Request, body []byte) (*http.Request, error) {
