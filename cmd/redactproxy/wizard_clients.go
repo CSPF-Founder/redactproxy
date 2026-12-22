@@ -163,16 +163,15 @@ func offerOpenCodeAPI(r *bufio.Reader) (messages bool) {
 }
 
 // printMessagesSystemWarning warns that the Messages API's top-level
-// system field goes out unredacted. The proxy never scans it: for Claude
+// system field is not redacted. The proxy only checks it: for Claude
 // Code it holds only Claude Code's own fixed prompt, which is left exactly
 // as sent. Another agent can put the working directory and its project
 // instructions there; OpenCode puts both, with the whole AGENTS.md.
 func printMessagesSystemWarning(agent string) {
-	fmt.Printf("WARNING: with the Messages API, %s's system prompt is not redacted: this\n", agent)
-	fmt.Println("proxy never changes that part of a Messages request. OpenCode puts the working")
-	fmt.Println("directory and the whole AGENTS.md there, so a client name in either gets the")
-	fmt.Println("request blocked (or sent, if the proxy runs with --allow-unscanned-system).")
-	fmt.Println("Chat Completions has no such gap.")
+	fmt.Printf("WARNING: with the Messages API, %s's system prompt is checked but not\n", agent)
+	fmt.Println("rewritten. OpenCode puts the working directory and the whole AGENTS.md there, so")
+	fmt.Println("a client name in either gets the request refused (or sent, if the proxy runs with")
+	fmt.Println("--allow-unscanned-system). On Chat Completions it is redacted like everything else.")
 }
 
 // offerZAIPlan asks which kind of z.ai key will be used, as z.ai's own
@@ -363,9 +362,9 @@ func printOpenCodeClaudeNotes() {
 	fmt.Printf("OpenCode will use %s, and %s for titles and summaries.\n", openCodeClaudeModel, openCodeClaudeSmallModel)
 	fmt.Printf("NOTE: these model names were current on %s; edit model and small_model in\n", openCodeClaudeModelsOn)
 	fmt.Println("opencode.json to use others.")
-	fmt.Println("WARNING: with Claude, OpenCode uses the Messages API, whose system prompt this")
-	fmt.Println("proxy never changes. OpenCode puts the working directory and the whole AGENTS.md")
-	fmt.Println("there, so keep client names out of both: a request with one in it is blocked")
+	fmt.Println("WARNING: with Claude, OpenCode uses the Messages API, whose system prompt is")
+	fmt.Println("checked but not rewritten. OpenCode puts the working directory and the whole")
+	fmt.Println("AGENTS.md there, so keep client names out of both: a request with one is refused")
 	fmt.Println("(or sent, if the proxy runs with --allow-unscanned-system).")
 }
 

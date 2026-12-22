@@ -151,7 +151,7 @@ Usage:
   redactproxy rules <subcommand>   show|validate|enable|disable|block|allow|remove, and
                                     attachments|images|video|audio allow|block
   redactproxy tokens <subcommand>  show|remove against an engagement's already-minted token store
-  redactproxy memory [--write ...] print (or write) the placeholder note for CLAUDE.md or AGENTS.md
+  redactproxy memory [--write|--update P]  print, add or update the placeholder note for CLAUDE.md or AGENTS.md
   redactproxy check [file]         show a file or stdin as the provider would see it
   redactproxy version              print the build this binary was made from
 
@@ -856,14 +856,14 @@ func buildDetectors(compiled *rules.Compiled) []redact.Detector {
 // directory name built from its working directory (e.g.
 // "-home-user-engagements-xyz-example/memory/") into the Messages API
 // "system" field on every request, and OpenCode on the Messages API puts
-// the path itself there. This proxy deliberately never scans
-// "system" (see jsonwalk's collectPaths doc comment: real operator
+// the path itself there. This proxy checks but never
+// rewrites "system" (see jsonwalk's collectPaths doc comment: real operator
 // content lives in "messages", and blanket-scanning Anthropic's own
 // tool-description boilerplate there does more harm than good). That
 // means an engagement folder named after the client leaks that name to
 // the upstream API on every single request, completely bypassing every
 // block/allow rule, no matter how thorough the rest of rules.json is;
-// the redaction engine never even sees this text. A rule-list match
+// for Claude Code the check only warns. A rule-list match
 // alone can't fix this (there's nothing to tokenize a directory path
 // against; it isn't part of the request body this proxy edits), so the
 // only real fix is not naming the working directory after the client;
@@ -878,7 +878,7 @@ func warnIfCWDMayLeak(cwd string, compiled *rules.Compiled, warn func(matched, p
 }
 
 // cwdLeakAgent names who sends the working directory to the provider in a
-// part of the request this proxy never scans: the top-level system field
+// part of the request this proxy never rewrites: the top-level system field
 // of a Messages API request. Claude Code puts a name built from the path
 // there; OpenCode on the Messages API puts the path itself. OpenCode on
 // Chat Completions sends it in an ordinary system message, which is
@@ -903,11 +903,11 @@ func cwdLeakAgent(claude, openCodeMessages, openCodeChat bool) string {
 func cwdLeakReason(agent string) string {
 	switch agent {
 	case "Claude Code":
-		return "Claude Code puts a name built from this path in its own system prompt, which this proxy never scans."
+		return "Claude Code puts a name built from this path in its own system prompt. It is checked but not rewritten, so the name is sent."
 	case "OpenCode":
-		return "OpenCode on the Anthropic Messages API puts this path in the system prompt, which this proxy never scans."
+		return "OpenCode on the Anthropic Messages API puts this path in the system prompt. It is checked but not rewritten, and a request with client data in it is refused."
 	default:
-		return "Claude Code, and other agents on the Anthropic Messages API, put this path in the system prompt, which this proxy never scans."
+		return "Claude Code, and other agents on the Anthropic Messages API, put this path in the system prompt. It is checked but not rewritten: Claude Code's requests are sent with it, other agents' are refused."
 	}
 }
 
@@ -1517,7 +1517,7 @@ func openCodeLockdownGaps(addr string) (missing []string, webSearch bool) {
 // OpenCode config that go through this proxy at addr on the Anthropic
 // Messages API: those built on the Anthropic SDK, OpenCode's own anthropic
 // provider, and any whose base URL is an Anthropic path. The Messages walk
-// never scans the top-level system field (see collectPaths in jsonwalk),
+// never rewrites the top-level system field (see collectPaths in jsonwalk),
 // and OpenCode puts the working directory and AGENTS.md there.
 func openCodeMessagesProviders(addr string) []string {
 	data, _ := projectOpenCodeConfig()

@@ -172,13 +172,12 @@ func runWizard(args []string) error {
 
 	if client.claudeCode() {
 		fmt.Println()
-		fmt.Println("IMPORTANT: this proxy redacts request/response CONTENT, but Claude Code")
-		fmt.Println("also embeds its own working-directory path (and a project-memory")
-		fmt.Println("directory name derived from it) into a part of every request this proxy")
-		fmt.Println("deliberately never scans. If this folder, or any parent of it, is named")
-		fmt.Println("after the client, that name reaches the upstream API unredacted on every")
-		fmt.Println("request, regardless of what's in rules.json. If you can, use a generic")
-		fmt.Println("folder name instead: an engagement code rather than the client's real name.")
+		fmt.Println("IMPORTANT: name this folder after an engagement code, not the client. Claude")
+		fmt.Println("Code puts its folder path, and a name built from it, into the system prompt of")
+		fmt.Println("every request. It is checked but not rewritten. With Claude Code the proxy warns")
+		fmt.Println("you and sends it; other agents are refused if client data is found. So if this")
+		fmt.Println("folder, or any parent of it, is named after the client, that name IS sent to the")
+		fmt.Println("provider on every request, whatever is in rules.json.")
 	}
 
 	debugLogPath, err := debugLogPathFor(*dataDir, engagement)
@@ -430,6 +429,10 @@ func warnWizardCWDLeak(cwd, rulesPath, agent string) {
 	warnIfCWDMayLeak(cwd, compiled, func(matched, pattern string) {
 		if agent == "" {
 			fmt.Printf("\nNOTE: this folder's path (%q) matches your block-list pattern %q.\nOpenCode's Chat Completions requests carry it redacted; Claude Code run here would not.\n", matched, pattern)
+			return
+		}
+		if agent == "OpenCode" {
+			fmt.Printf("\nWARNING: this folder's path (%q) currently matches your own block-list pattern %q.\n%s\nSo requests from here will be refused, or sent with the name in them under --allow-unscanned-system.\nUse a different folder name.\n", matched, pattern, cwdLeakReason(agent))
 			return
 		}
 		fmt.Printf("\nWARNING: this folder's path (%q) currently matches your own block-list pattern %q:\nit WILL be sent unredacted on every request from here. %s\nConsider a different folder name.\n", matched, pattern, cwdLeakReason(agent))
