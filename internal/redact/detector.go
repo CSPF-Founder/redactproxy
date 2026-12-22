@@ -797,8 +797,7 @@ func looksLikeBareFilename(text string, start, end int, parts domainParts) bool 
 	// After a scheme's "://" it is a host, whatever the scheme ("ssh://",
 	// "ldap://"). A "//" at the start of a word ("//clientbank.md/login",
 	// a protocol-relative URL) is not a path, so the checks below decide.
-	before := strings.ToLower(text[:start])
-	if slashes := doubleSlashBefore(text[:start]); slashes == afterScheme || strings.HasSuffix(before, "www.") {
+	if doubleSlashBefore(text[:start]) == afterScheme || strings.EqualFold(text[max(0, start-4):start], "www.") {
 		return false
 	}
 	// Right after a single "/" it is a path segment ("/app/Login.do?x="),
@@ -885,8 +884,7 @@ func looksLikeMethodCall(text string, start, end int, suffix string) bool {
 		return false
 	}
 	candidate := strings.ToLower(text[start:end])
-	before := strings.ToLower(text[:start])
-	if strings.HasPrefix(candidate, "www.") || strings.HasSuffix(before, "://") {
+	if strings.HasPrefix(candidate, "www.") || strings.HasSuffix(text[:start], "://") {
 		return false
 	}
 	// A call chain is made of identifiers; a hostname often is not.
@@ -1022,6 +1020,7 @@ func (d ipv4Detector) Detect(text string) ([]Detection, error) {
 			locs = append(locs, []int{m[2], m[3]})
 		}
 	}
+	var run dottedRun
 	for _, loc := range locs {
 		val := text[loc[0]:loc[1]]
 		addr, err := netip.ParseAddr(val)
@@ -1034,7 +1033,7 @@ func (d ipv4Detector) Detect(text string) ([]Detection, error) {
 		if isReservedIP(addr) {
 			continue // loopback, 0.0.0.0/8, or an RFC 5737 documentation range
 		}
-		if isOIDRun(text, loc[0], loc[1]) {
+		if run.around(text, loc[0], loc[1]); run.isOID(text) {
 			continue // part of an SNMP OID ("1.3.6.1.4.1.311"), not an address
 		}
 
@@ -1127,22 +1126,17 @@ var ipv4WildcardRe = regexp.MustCompile(`\b((?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9]
 // and is replaced here on its own, in the dashed form the restore takes.
 var cloudHostIPRe = regexp.MustCompile(`\b(?:ec2|ip)-(\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3})\.(?:[a-z0-9-]+\.)*amazonaws\.com\b`)
 
-// isOIDRun reports whether text[start:end] sits in an SNMP OID under the
-// ISO root ("1.3.6.1.4.1.311", ".1.3.6.1.2.1.1.1.0"): a run of 6+
-// numbers that starts with "1.3.". Not any long run: a table index such
-// as net-snmp's "tcpConnState.10.20.30.40.22.10.20.30.5.5555" carries
-// real addresses.
-func isOIDRun(text string, start, end int) bool {
-	parts, run := dottedRunParts(text, start, end)
-	if parts < 6 {
+// isOID reports whether the run is an SNMP OID under the ISO root
+// ("1.3.6.1.4.1.311", ".1.3.6.1.2.1.1.1.0"): 6+ numbers starting with
+// "1.3.". Not any long run: a table index such as net-snmp's
+// "tcpConnState.10.20.30.40.22.10.20.30.5.5555" carries real addresses.
+func (r *dottedRun) isOID(text string) bool {
+	if r.parts < 6 {
 		return false
 	}
-	if strings.HasPrefix(run, ".3.") {
-		// net-snmp's own form, "iso.3.6.1.2.1.1.1.0".
-		before := strings.TrimRight(text[:start], ".0123456789")
-		if strings.HasSuffix(before, "iso") {
-			return true
-		}
+	run := text[r.start:r.end]
+	if strings.HasPrefix(run, ".3.") && strings.HasSuffix(text[:r.start], "iso") {
+		return true // net-snmp's own form, "iso.3.6.1.2.1.1.1.0"
 	}
 	return strings.HasPrefix(strings.TrimPrefix(run, "."), "1.3.")
 }
@@ -1158,12 +1152,19 @@ var oidTableRe = func() *regexp.Regexp {
 		ip + `(?:\.\d+(?:\.` + ip + `\.\d+)?)?\b`)
 }()
 
-// dottedRunParts counts the numbers in the run of digits and dots around
-// text[start:end]. An address is 4, or 5 when tcpdump appends the port
+// dottedRun is a run of digits and dots in a text and how many numbers it
+// holds. An address is 4, or 5 when tcpdump appends the port
 // ("10.0.0.5.443 > 10.0.0.6.80"); an SNMP OID is 6 or more
 // ("1.3.6.1.4.1.311", ".1.3.6.1.2.1.1.1.0"), and only its first four
 // happen to fit an address.
-func dottedRunParts(text string, start, end int) (int, string) {
+type dottedRun struct{ start, end, parts int }
+
+// around sets r to the run holding text[start:end]. A run r already holds
+// is not read again: a long one has many addresses in it.
+func (r *dottedRun) around(text string, start, end int) {
+	if r.start <= start && end <= r.end && r.parts > 0 {
+		return
+	}
 	isRun := func(c byte) bool { return c == '.' || c >= '0' && c <= '9' }
 	for start > 0 && isRun(text[start-1]) {
 		start--
@@ -1171,13 +1172,12 @@ func dottedRunParts(text string, start, end int) (int, string) {
 	for end < len(text) && isRun(text[end]) {
 		end++
 	}
-	n := 0
+	*r = dottedRun{start: start, end: end}
 	for part := range strings.SplitSeq(text[start:end], ".") {
 		if part != "" {
-			n++
+			r.parts++
 		}
 	}
-	return n, text[start:end]
 }
 
 // Many vulnerable versions are shaped like an address: Oracle Database
@@ -1293,8 +1293,7 @@ var notProductNames = map[string]bool{
 // namesSoftware reports whether the line around text[start:end] speaks of
 // software, by a word for it or a product's name, and not of a host.
 func namesSoftware(text string, start, end int) bool {
-	lineStart := strings.LastIndexByte(text[:start], '\n') + 1
-	before := text[max(lineStart, start-160):start]
+	before := lineBefore(text, start, 160)
 	after := text[end:min(len(text), end+48)]
 	if i := strings.IndexByte(after, '\n'); i >= 0 {
 		after = after[:i]
@@ -1313,11 +1312,16 @@ func namesSoftware(text string, start, end int) bool {
 	return false
 }
 
+// lineBefore returns up to n bytes before start, from its own line only.
+func lineBefore(text string, start, n int) string {
+	before := text[max(0, start-n):start]
+	return before[strings.LastIndexByte(before, '\n')+1:]
+}
+
 // isVersionAt is isVersionNumber, following a range back at most depth
 // numbers; the bound only keeps a pathological run cheap.
 func isVersionAt(text string, start, end, depth int) bool {
-	lineStart := strings.LastIndexByte(text[:start], '\n') + 1
-	before := text[max(lineStart, start-64):start]
+	before := lineBefore(text, start, 64)
 	loose := versionLooseBeforeRe.MatchString(before) || versionLooseAfterRe.MatchString(text[end:])
 	if loose && !namesSoftware(text, start, end) {
 		return false
@@ -2389,6 +2393,10 @@ func (passwordDetector) Detect(text string) ([]Detection, error) {
 	return out, nil
 }
 
+// maxPasswordBytes is where passwordValueSpan stops reading: past the 200
+// characters a password may have, each of up to 4 bytes and a backslash.
+const maxPasswordBytes = 1000
+
 // passwordValueSpan returns the value that starts at pos (right after a
 // passwordKeyRe match), or ok=false when what's there isn't a literal
 // password (see passwordNonValues, passwordCodeIdentRe and the
@@ -2405,7 +2413,7 @@ func passwordValueSpan(text string, pos int) (start, end int, ok bool) {
 		quoted = true
 		start = pos + 1
 		end = start
-		for end < len(text) && text[end] != q && text[end] != '\n' {
+		for end < len(text) && end-start <= maxPasswordBytes && text[end] != q && text[end] != '\n' {
 			if text[end] == '\\' && end+1 < len(text) {
 				end++
 			}
@@ -2419,7 +2427,7 @@ func passwordValueSpan(text string, pos int) (start, end int, ok bool) {
 		// config, URL query and command-line syntax.
 		start = pos
 		end = start
-		for end < len(text) && !strings.ContainsRune(" \t\r\n\"'`,;&)}]<>", rune(text[end])) {
+		for end < len(text) && end-start <= maxPasswordBytes && !strings.ContainsRune(" \t\r\n\"'`,;&)}]<>", rune(text[end])) {
 			end++
 		}
 	}
@@ -2473,8 +2481,47 @@ func isPasswordPlaceholder(val string) bool {
 // The second form is a block with no END line, cut off by head, a page
 // limit or an agent's own truncation: the header lines and base64 lines
 // after BEGIN, each perhaps behind a line number.
-var pemKeyRe = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----` +
-	`|(?:(?:\s|\\[rn])+(?:\d+[ \t]*[→|:]?[ \t]*)?(?:(?:(?:Proc-Type|DEK-Info|Version|Comment): [^\r\n\\]*)|[A-Za-z0-9+/=]{16,}|\d+[→|:]?)?)+)`)
+//
+// The markers are found in one pass each and paired in code (see
+// pemBlocks): one pattern for the whole block searches to the end of the
+// text for an END again from every BEGIN that has none.
+var (
+	pemBeginRe  = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----`)
+	pemEndRe    = regexp.MustCompile(`-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----`)
+	pemCutOffRe = regexp.MustCompile(`^(?:(?:\s|\\[rn])+(?:\d+[ \t]*[→|:]?[ \t]*)?(?:(?:(?:Proc-Type|DEK-Info|Version|Comment): [^\r\n\\]*)|[A-Za-z0-9+/=]{16,}|\d+[→|:]?)?)+`)
+)
+
+// pemBlocks returns the [start, end) span of each key block: a BEGIN
+// marker up to the next END, or, with no END after it, up to where the
+// key's own lines stop.
+func pemBlocks(text string) (out [][2]int) {
+	begins := pemBeginRe.FindAllStringIndex(text, -1)
+	if begins == nil {
+		return nil
+	}
+	ends := pemEndRe.FindAllStringIndex(text, -1)
+	last := 0
+	for _, b := range begins {
+		if b[0] < last {
+			continue // inside the block before
+		}
+		for len(ends) > 0 && ends[0][0] < b[1] {
+			ends = ends[1:]
+		}
+		switch {
+		case len(ends) > 0:
+			last = ends[0][1]
+		default:
+			loc := pemCutOffRe.FindStringIndex(text[b[1]:])
+			if loc == nil {
+				continue
+			}
+			last = b[1] + loc[1]
+		}
+		out = append(out, [2]int{b[0], last})
+	}
+	return out
+}
 
 // ppkKeyRe is the private half of a PuTTY key file.
 var ppkKeyRe = regexp.MustCompile(`\bPrivate-Lines: \d+\s+((?:[A-Za-z0-9+/=]{16,}\r?\n)*[A-Za-z0-9+/=]{16,})`)
@@ -2492,7 +2539,7 @@ type pemKeyDetector struct{}
 
 func (pemKeyDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
-	for _, loc := range pemKeyRe.FindAllStringIndex(text, -1) {
+	for _, loc := range pemBlocks(text) {
 		val := text[loc[0]:loc[1]]
 		if strings.Contains(val, "REDACTED PRIVATE KEY") {
 			continue // already a token

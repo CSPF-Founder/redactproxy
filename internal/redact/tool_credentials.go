@@ -2,6 +2,7 @@ package redact
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -180,7 +181,7 @@ func impacketArgs(text string) (out [][2]int) {
 			add(pos)
 		}
 	}
-	const prefix = "impacket-"
+	const prefix = "impacket-" // also before ".py", so found first in "impacket-psexec.py"
 	for pos := 0; ; {
 		i := strings.Index(text[pos:], prefix)
 		if i < 0 {
@@ -196,7 +197,18 @@ func impacketArgs(text string) (out [][2]int) {
 		}
 		pos = end
 	}
-	return out
+	// Each span holds the whole rest of its command line, so another
+	// script named inside one ("psexec.py ... && wmiexec.py ...") is
+	// covered already.
+	slices.SortFunc(out, func(a, b [2]int) int { return a[0] - b[0] })
+	kept := out[:0]
+	for _, s := range out {
+		if len(kept) > 0 && s[0] < kept[len(kept)-1][1] {
+			continue
+		}
+		kept = append(kept, s)
+	}
+	return kept
 }
 
 // impacketTargetRe is the target, "[[domain/]user:password@]host", up to
@@ -290,7 +302,7 @@ func attributePasswords(text string) (out [][2]int) {
 		if start < 0 {
 			start, end = m[6], m[7]
 		}
-		tag := text[m[0]:]
+		tag := text[m[0]:min(len(text), m[1]+400)] // the type may come after the value
 		if n := strings.IndexByte(tag, '>'); n >= 0 {
 			tag = tag[:n]
 		}
