@@ -125,6 +125,15 @@ type Config struct {
 	AllowedHosts []string
 }
 
+// errUpstreamRedirect refuses a redirect from the provider. A model API
+// has no reason to send one, and following it would hand the client's
+// x-api-key to whatever host it names (Go drops only Authorization and
+// cookies). Passing it back is worse: the agent would follow it itself,
+// around the proxy, with the unredacted body.
+var errUpstreamRedirect = errors.New("the provider answered with a redirect, which the proxy does not follow; check --upstream")
+
+func refuseRedirect(*http.Request, []*http.Request) error { return errUpstreamRedirect }
+
 // h2SendPingTimeout and h2PingTimeout are the upstream transport's HTTP/2
 // health check; see New. Variables so a test can shorten them.
 var (
@@ -177,7 +186,7 @@ func New(cfg Config) *Server {
 		sem:          make(chan struct{}, maxConcurrent),
 		logger:       logger,
 		debug:        cfg.DebugLogger,
-		client:       &http.Client{Transport: transport},
+		client:       &http.Client{Transport: transport, CheckRedirect: refuseRedirect},
 	}
 }
 
@@ -470,7 +479,7 @@ var upstreamRetryWaits = []time.Duration{time.Second, 3 * time.Second}
 // is never retried here (see abortBrokenStream).
 func (s *Server) sendUpstream(r *http.Request, req *http.Request, body []byte) (*http.Response, error) {
 	resp, err := s.client.Do(req)
-	for i := 0; err != nil && i < len(upstreamRetryWaits); i++ {
+	for i := 0; err != nil && !errors.Is(err, errUpstreamRedirect) && i < len(upstreamRetryWaits); i++ {
 		if r.Context().Err() != nil {
 			return nil, r.Context().Err()
 		}
