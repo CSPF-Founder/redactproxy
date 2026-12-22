@@ -1387,70 +1387,129 @@ func dropTrailingCommas(in []byte) []byte {
 // at addr, as `redactproxy wizard` writes it.
 func projectOpenCodeConfiguredFor(addr string) bool {
 	data, _ := projectOpenCodeConfig()
-	var cfg struct {
-		Provider map[string]struct {
-			Options struct {
-				BaseURL string `json:"baseURL"`
-			} `json:"options"`
-		} `json:"provider"`
-	}
-	if data == nil || json.Unmarshal(data, &cfg) != nil {
-		return false
-	}
-	for _, p := range cfg.Provider {
-		if strings.HasPrefix(p.Options.BaseURL, "http://"+addr+"/") {
+	providers, _ := openCodeProviders(data)
+	for _, p := range providers {
+		if strings.HasPrefix(p.baseURL, "http://"+addr+"/") {
 			return true
 		}
 	}
 	return false
 }
 
+// openCodeProvider is what the checks below need of one provider.
+type openCodeProvider struct{ npm, baseURL string }
+
+// openCodeProviders reads the providers of an OpenCode config, each field
+// on its own, so that one of an unexpected type hides nothing else.
+// unread names the providers, or "provider" itself, with such a field.
+func openCodeProviders(data []byte) (providers map[string]openCodeProvider, unread []string) {
+	var cfg struct {
+		Provider json.RawMessage `json:"provider"`
+	}
+	if json.Unmarshal(data, &cfg) != nil || cfg.Provider == nil {
+		return nil, nil
+	}
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(cfg.Provider, &raw) != nil {
+		return nil, []string{"provider"}
+	}
+	providers = map[string]openCodeProvider{}
+	for id, data := range raw {
+		var fields struct {
+			NPM     json.RawMessage `json:"npm"`
+			Options json.RawMessage `json:"options"`
+		}
+		var options struct {
+			BaseURL json.RawMessage `json:"baseURL"`
+		}
+		var p openCodeProvider
+		ok := json.Unmarshal(data, &fields) == nil
+		ok = readField(fields.Options, &options) && ok
+		ok = readField(fields.NPM, &p.npm) && ok
+		ok = readField(options.BaseURL, &p.baseURL) && ok
+		if !ok {
+			unread = append(unread, "provider."+id)
+		}
+		providers[id] = p
+	}
+	slices.Sort(unread)
+	return providers, unread
+}
+
+// readField unmarshals raw into v, if it is there at all, and reports
+// whether it could.
+func readField(raw json.RawMessage, v any) bool {
+	return raw == nil || json.Unmarshal(raw, v) == nil
+}
+
 // openCodeLockdownGaps lists what the current directory's opencode.json
 // lacks of the lockdown the wizard writes: sharing off, and only providers
 // that go through this proxy at addr enabled and used as models, so no
 // request goes to a provider directly. webSearch reports web search left
-// on, which the wizard asks about, so it is a note, not a gap.
+// on, which the wizard asks about, so it is a note, not a gap. A field of
+// a type this check cannot read is listed as not verified.
 func openCodeLockdownGaps(addr string) (missing []string, webSearch bool) {
 	data, _ := projectOpenCodeConfig()
 	if data == nil {
 		return nil, false
 	}
 	var cfg struct {
-		Share            string   `json:"share"`
-		WebSearch        *bool    `json:"websearch"`
-		EnabledProviders []string `json:"enabled_providers"`
-		Model            string   `json:"model"`
-		SmallModel       string   `json:"small_model"`
-		Provider         map[string]struct {
-			Options struct {
-				BaseURL string `json:"baseURL"`
-			} `json:"options"`
-		} `json:"provider"`
+		Share            json.RawMessage `json:"share"`
+		WebSearch        json.RawMessage `json:"websearch"`
+		EnabledProviders json.RawMessage `json:"enabled_providers"`
+		Model            json.RawMessage `json:"model"`
+		SmallModel       json.RawMessage `json:"small_model"`
 	}
 	if json.Unmarshal(data, &cfg) != nil {
-		return nil, false
+		return []string{"opencode.json: not verified (not a JSON object)"}, false
+	}
+	providers, unread := openCodeProviders(data)
+	notVerified := func(key string) {
+		missing = append(missing, `"`+key+`": not verified (this check cannot read the value)`)
 	}
 	var proxied []string
-	for id, p := range cfg.Provider {
-		if strings.HasPrefix(p.Options.BaseURL, "http://"+addr+"/") {
+	for id, p := range providers {
+		if strings.HasPrefix(p.baseURL, "http://"+addr+"/") {
 			proxied = append(proxied, id)
 		}
 	}
 	slices.Sort(proxied)
 	want := `"` + strings.Join(proxied, `", "`) + `"`
-	if cfg.Share != "disabled" {
+	var share string
+	if !readField(cfg.Share, &share) {
+		notVerified("share")
+	} else if share != "disabled" {
 		missing = append(missing, `"share": "disabled"`)
 	}
-	if len(cfg.EnabledProviders) == 0 || slices.ContainsFunc(cfg.EnabledProviders, func(id string) bool { return !slices.Contains(proxied, id) }) {
+	var enabled []string
+	if !readField(cfg.EnabledProviders, &enabled) {
+		notVerified("enabled_providers")
+	} else if len(enabled) == 0 || slices.ContainsFunc(enabled, func(id string) bool { return !slices.Contains(proxied, id) }) {
 		missing = append(missing, `"enabled_providers": [`+want+`] (only providers that go through this proxy)`)
 	}
-	for _, m := range []struct{ key, val string }{{"model", cfg.Model}, {"small_model", cfg.SmallModel}} {
-		provider, _, _ := strings.Cut(m.val, "/")
+	for _, m := range []struct {
+		key string
+		raw json.RawMessage
+	}{{"model", cfg.Model}, {"small_model", cfg.SmallModel}} {
+		var val string
+		if !readField(m.raw, &val) {
+			notVerified(m.key)
+			continue
+		}
+		provider, _, _ := strings.Cut(val, "/")
 		if !slices.Contains(proxied, provider) {
 			missing = append(missing, fmt.Sprintf(`"%s": a model of %s`, m.key, want))
 		}
 	}
-	return missing, cfg.WebSearch == nil || *cfg.WebSearch
+	for _, key := range unread {
+		notVerified(key)
+	}
+	var search *bool
+	if !readField(cfg.WebSearch, &search) {
+		notVerified("websearch")
+		return missing, true // set to something, so taken as on
+	}
+	return missing, search == nil || *search
 }
 
 // openCodeMessagesProviders lists the providers in the current directory's
@@ -1464,27 +1523,17 @@ func openCodeMessagesProviders(addr string) []string {
 	if data == nil {
 		return nil
 	}
-	var cfg struct {
-		Provider map[string]struct {
-			NPM     string `json:"npm"`
-			Options struct {
-				BaseURL string `json:"baseURL"`
-			} `json:"options"`
-		} `json:"provider"`
-	}
-	if json.Unmarshal(data, &cfg) != nil {
-		return nil
-	}
+	providers, _ := openCodeProviders(data)
 	var ids []string
-	for id, p := range cfg.Provider {
-		rest, ok := strings.CutPrefix(p.Options.BaseURL, "http://"+addr)
+	for id, p := range providers {
+		rest, ok := strings.CutPrefix(p.baseURL, "http://"+addr)
 		if !ok || (rest != "" && rest[0] != '/') {
 			continue
 		}
 		// Only these three: an OpenAI-format provider's base URL also ends
 		// in /v1 (its SDK adds /chat/completions), so the path alone
 		// cannot tell the two APIs apart.
-		if p.NPM == openCodeAnthropicSDK || id == "anthropic" || strings.Contains(rest, "/anthropic") {
+		if p.npm == openCodeAnthropicSDK || id == "anthropic" || strings.Contains(rest, "/anthropic") {
 			ids = append(ids, id)
 		}
 	}
