@@ -265,6 +265,14 @@ var fuzzSeeds = []string{
 	`GPP cpassword="j1Uyj3Vx8Tad9YbedtLI3sJ6vqvNMbfhrjIYYZH21g==" found in Groups.xml`,
 	"secretsdump line: WORKSTATION02$:1105:0123456789abcdef0123456789abcdef:0123456789abcdef0123456789abcdef:::",
 	"you can use this API key aB3dE5fG7hJ9kL1mN2pQ4rS6tU8 to authenticate",
+	`SMB 10.1.2.3 445 DC01 [+] CORP\alice:Summer2024! (Pwn3d!)`,
+	"evil-winrm -i 10.1.2.3 -u alice -p 'Summer 2024!'",
+	"secretsdump.py 'corp/alice:P@ss w0rd'@dc01.corp-fixture.com -just-dc",
+	"sshpass -pSummer2024 ssh root@10.1.2.3",
+	"<Password>\n <Value>Summer&amp;2024</Value></Password>",
+	`<add key="DbPassword" value="Summer2024!" />`,
+	"X-CSRF-Token: 9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c, XSRF-TOKEN=eyJpdiI6IkFiQ2RFZkdoSWpLbE1uT3Ai%3D",
+	"tel:+14152670137",
 	"mongodb+srv://dbuser:S3cretPass123@cluster0.abcde-fixture.mongodb.net/mydb connection string",
 
 	// Verhoeff-checksum boundary for Aadhaar: 234123412346 is a genuine

@@ -1968,6 +1968,20 @@ var sessionCookieRe = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_.])(?:jsessionid(
 // (WebLogic appends "!<server id>" to its JSESSIONID).
 var sessionCookieHARRe = regexp.MustCompile(`(?i)"(?:name|key)"[ \t]*:[ \t]*"(?:jsessionid(?:sso)?|phpsessid|s?sess[0-9a-f]{32}|asp\.net_sessionid|aspsessionid[a-z]{8}|connect\.sid|sails\.sid|[a-z0-9_]*_session(?:[_-]?id)?|_?session(?:[_-]?(?:id|token))?|sessid|\.aspxauth|\.aspnetcore\.(?:session|cookies)|wordpress_(?:logged_in|sec)_[0-9a-f]+)"[^{}]{0,400}?"value"[ \t]*:[ \t]*"([A-Za-z0-9%._~+/=!-]{16,})"`)
 
+// csrfNames are the headers, cookies and form fields of the common web
+// frameworks (Rails, Laravel, Django, Angular, ASP.NET) that hold a CSRF
+// token. csrfTokenRe is one with its value next to it, csrfFieldRe one in
+// an HTML form field or meta tag.
+const csrfNames = `(?:x-)?(?:csrf|xsrf)[-_]?token|csrfmiddlewaretoken|__requestverificationtoken|authenticity_token`
+
+var (
+	csrfTokenRe = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_.])(?:` + csrfNames + `)(?:=|\t|:[ \t]*|["'][ \t]*:[ \t]*["'])([a-z0-9%._~+/=!-]{20,})`)
+	csrfFieldRe = regexp.MustCompile(`(?i)\bname=["'](?:` + csrfNames + `)["'][^<>]{0,200}?\b(?:value|content)=["']([a-z0-9%._~+/=!-]{20,})["']`)
+	// amzTokenRe is an AWS session token as a request header or in a
+	// presigned URL.
+	amzTokenRe = regexp.MustCompile(`(?i)\bx-amz-security-token["']?[ \t]*[:=][ \t]*["']?([a-z0-9%+/=_-]{40,})`)
+)
+
 // slugRe matches a lower-case name of words joined by "-" or "_"
 // ("wpscan-2024-12-13-scan01", "pentest_2024_run_0001"): a label a tool
 // gave a session, not an ID. It must hold a letter: Amazon's
@@ -1987,6 +2001,29 @@ func (sessionCookieDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
 	matches := sessionCookieRe.FindAllStringSubmatchIndex(text, -1)
 	matches = append(matches, sessionCookieHARRe.FindAllStringSubmatchIndex(text, -1)...)
+	var requestTokens []*regexp.Regexp
+	if containsAny(text, "csrf", "CSRF", "Csrf", "xsrf", "XSRF", "Xsrf", "erificationToken", "verificationtoken", "authenticity_token") {
+		requestTokens = append(requestTokens, csrfTokenRe, csrfFieldRe)
+	}
+	if containsAny(text, "mz-Security-Token", "mz-security-token") {
+		requestTokens = append(requestTokens, amzTokenRe)
+	}
+	for _, re := range requestTokens {
+		for _, m := range re.FindAllStringSubmatchIndex(text, -1) {
+			// Laravel's cookie ends in an escaped "=" that its header must
+			// not have. Left outside, the same token serves both.
+			for v := text[m[2]:m[3]]; ; v = text[m[2]:m[3]] {
+				if strings.HasSuffix(v, "%3D") {
+					m[3] -= 3
+				} else if strings.HasSuffix(v, "=") {
+					m[3]--
+				} else {
+					break
+				}
+			}
+			matches = append(matches, m)
+		}
+	}
 	for _, m := range matches {
 		start, end := m[2], m[3]
 		for end > start && text[end-1] == '.' {

@@ -1,6 +1,9 @@
 package redact
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestLoginLinePasswords(t *testing.T) {
 	runLeakCases(t, []leakCase{
@@ -83,4 +86,41 @@ func TestAttributePasswords(t *testing.T) {
 		`<add key="showPassword" value="true"/>`, `<add key="DbPassword" value="${DB_PW}"/>`,
 		`<add key="passwordFormat" value="Hashed"/>`, `<input name="password" value="">`,
 	))
+}
+
+// TestToolCredentials_Wrapped puts each form inside the escaping and
+// quoting of the wrapper table: none may leak, and all must restore.
+func TestToolCredentials_Wrapped(t *testing.T) {
+	const pw = "Summer2024!x"
+	for _, in := range []string{
+		`[+] CORP\bob:` + pw + ` (Pwn3d!)`,
+		"evil-winrm -i dc -u alice -p " + pw,
+		"evil-winrm -i dc -u alice -p '" + pw + "' -s x",
+		"secretsdump.py corp/alice:" + pw + "@dc",
+		"sshpass -p '" + pw + "' ssh dc",
+		"<password>" + pw + "</password>",
+		`<add key="DbPassword" value="` + pw + `" />`,
+		"X-CSRF-Token: 9f8a7b6c5d4e3f2a1b0c" + pw,
+		"tel +14152670137",
+	} {
+		for _, w := range wrappers {
+			e, _ := newTestEngine(t)
+			wrapped := w.wrap(in)
+			out, err := e.Tokenize(wrapped)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// A "+" for a space is not decoded; see wrapperGaps.
+			gap := w.name == "URL-encoded" && strings.Contains(in, " ") && !strings.HasPrefix(in, "X-CSRF") && !strings.HasPrefix(in, "tel")
+			if leaked := strings.Contains(out, "Summer2024") || strings.Contains(out, "4152670137"); leaked != gap {
+				t.Errorf("%s: leaked=%v, a known gap=%v in %q", w.name, leaked, gap, out)
+			}
+			if back := e.Detokenize(out); back != wrapped {
+				t.Errorf("%s: restored\n     %q\nwant %q", w.name, back, wrapped)
+			}
+			if again, err := e.Tokenize(out); err != nil || again != out {
+				t.Errorf("%s: tokenized again\n     %q\nwant %q", w.name, again, out)
+			}
+		}
+	}
 }
