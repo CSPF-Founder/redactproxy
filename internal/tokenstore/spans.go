@@ -348,6 +348,7 @@ func (s *Store) MintAndRegisterSpan(reals []string, types []EntityType, buildSpa
 		s.mu.Unlock()
 		return nil, fmt.Errorf("mint and register: %w", err)
 	}
+	s.adds.Add(1)
 	for i, real := range reals {
 		s.real2token[real] = tokens[i]
 		s.token2real[tokens[i]] = real

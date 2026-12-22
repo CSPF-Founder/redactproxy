@@ -203,6 +203,7 @@ type Store struct {
 	real2token map[string]string
 	token2real map[string]string
 
+	adds atomic.Uint64 // see AddCount
 	// deletes counts successful Delete calls; see DeleteCount.
 	deletes atomic.Uint64
 
@@ -403,6 +404,7 @@ func (s *Store) GetOrCreateToken(real string, et EntityType) (string, error) {
 		return "", fmt.Errorf("create token for %s: %w", et, err)
 	}
 
+	s.adds.Add(1)
 	s.real2token[real] = token
 	s.token2real[token] = real
 	s.noteLabelOnly(real, et)
@@ -559,6 +561,11 @@ func (s *Store) ipNetworkLimit() uint32 {
 	}
 	return DefaultIPNetworks
 }
+
+// AddCount changes whenever a mapping is added. A text tokenized before
+// may then come out differently: a value left readable as long as it was
+// unknown is known now.
+func (s *Store) AddCount() uint64 { return s.adds.Load() }
 
 // DeleteCount reports how many mappings have been deleted from this
 // store since it was opened. It only ever grows. Anything that caches

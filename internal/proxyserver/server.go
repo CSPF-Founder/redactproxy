@@ -273,21 +273,26 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, http.StatusUnsupportedMediaType, "invalid_request_error", "blocked by the local proxy: the request body is not JSON, so it cannot be redacted")
 			return
 		}
-		if !chat && !s.checkSystem(w, r, reqBody) {
-			return
-		}
 		tokenize := jsonwalk.TokenizeWith
 		if chat {
 			tokenize = jsonwalk.TokenizeChatWith
 		}
-		tokenized, err := tokenize(reqBody, s.engine.Tokenize, jsonwalk.Options{
-			Field:            s.engine.TokenizeField,
-			BlockAttachments: s.blockAttachments.Load(),
-			BlockImages:      s.blockImages.Load(),
-			BlockVideo:       s.blockVideo.Load(),
-			BlockAudio:       s.blockAudio.Load(),
-			LinkHoldsData:    s.linkHoldsData,
-		})
+		var tokenized []byte
+		var err error
+		for n := 1; ; n++ {
+			pass := s.engine.NewPass()
+			tokenized, err = tokenize(reqBody, pass.Tokenize, jsonwalk.Options{
+				Field:            pass.TokenizeField,
+				BlockAttachments: s.blockAttachments.Load(),
+				BlockImages:      s.blockImages.Load(),
+				BlockVideo:       s.blockVideo.Load(),
+				BlockAudio:       s.blockAudio.Load(),
+				LinkHoldsData:    s.linkHoldsData,
+			})
+			if err != nil || n == redact.MaxPasses || !pass.Stale() {
+				break
+			}
+		}
 		if errors.Is(err, jsonwalk.ErrAttachmentBlocked) {
 			s.logger.Warn("request blocked: it carries a file attachment and this engagement blocks attachments", "err", err, "path", r.URL.Path)
 			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: this engagement does not allow file attachments such as PDFs, because their contents cannot be redacted. Remove the attachment, or allow them with `redactproxy rules attachments allow`")
@@ -319,6 +324,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.logger.Error("tokenize request body; blocking request", "err", err, "path", r.URL.Path)
 			status, kind, msg := blockedRequestReason(err)
 			writeAPIError(w, status, kind, msg)
+			return
+		}
+		// After the walk, so that a value learned from the messages counts.
+		if !chat && !s.checkSystem(w, r, reqBody) {
 			return
 		}
 		outBody = tokenized
