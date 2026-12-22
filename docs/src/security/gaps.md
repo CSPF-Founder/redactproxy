@@ -107,6 +107,11 @@ those spellings as entries of their own if your data has them. A
 multi-word entry already matches `Acme_Corp`, `Acme-Corp` and the URL
 and HTML forms of a space; see [Rules](../rules.md).
 
+The name in an email address is only recognized as part of the address.
+The agent can use it alone, for example in a `grep` pattern made from
+`jane.roe@acmecorp.com`, and `jane.roe` is then sent as it is. Block the
+name if it matters.
+
 ## The Messages API system prompt
 
 On the Messages API the system prompt travels in its own top-level
@@ -381,6 +386,12 @@ The detector set covers the shapes that show up in pentest work and is
 tested against a realistic corpus (nmap, whois, dig, gobuster,
 Metasploit output) plus a corpus of false-positive traps. It is not a
 proof of coverage.
+
+A password has no shape, so it is found by its label or by the tool that
+printed it; [Categories](../reference/categories.md) lists both. Not
+covered: `curl -u user:pass`, `mysql -pPASS`, `&pass=...`, and a cracked
+SHA-1 hash with its password (`<40 hex>:password`), which looks the same
+as a Git commit and file name.
 
 A cloud provider's own host names, such as
 `ec2-54-210-11-12.compute-1.amazonaws.com`, are on the built-in
