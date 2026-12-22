@@ -16,6 +16,12 @@ import (
 
 // Options adjusts what a Tokenize call lets through.
 type Options struct {
+	// Field, if set, is asked first about each string in a tool call's
+	// arguments that stands under a name like a secret's ("password",
+	// "api_key"): there the name, which the value alone does not carry, is
+	// what tells a password. A value it returns unchanged is scanned like
+	// any other.
+	Field FieldTransform
 	// BlockAttachments blocks any request carrying file data the proxy
 	// cannot read, and so cannot redact: a document whose source is
 	// base64, a URL or an uploaded file id, or a Chat Completions file
@@ -67,7 +73,7 @@ func TokenizeWith(raw []byte, tf func(string) (string, error), opts Options) ([]
 	); err != nil {
 		return nil, err
 	}
-	return Tokenize(raw, tf)
+	return tokenize(raw, tf, opts.Field)
 }
 
 // TokenizeChatWith is TokenizeChat with opts applied.
@@ -82,7 +88,7 @@ func TokenizeChatWith(raw []byte, tf func(string) (string, error), opts Options)
 	); err != nil {
 		return nil, err
 	}
-	return TokenizeChat(raw, tf)
+	return tokenizeChat(raw, tf, opts.Field)
 }
 
 // checkMedia returns the error of the first blocked kind of media found

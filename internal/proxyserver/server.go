@@ -273,6 +273,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			tokenize = jsonwalk.TokenizeChatWith
 		}
 		tokenized, err := tokenize(reqBody, s.engine.Tokenize, jsonwalk.Options{
+			Field:            s.engine.TokenizeField,
 			BlockAttachments: s.blockAttachments.Load(),
 			BlockImages:      s.blockImages.Load(),
 			BlockVideo:       s.blockVideo.Load(),

@@ -85,6 +85,10 @@ var skipBlockTypes = map[string]bool{
 // AWS-key-shaped string would be forwarded upstream byte-for-byte
 // identical to the input.
 func Tokenize(raw []byte, tf func(string) (string, error)) ([]byte, error) {
+	return tokenize(raw, tf, nil)
+}
+
+func tokenize(raw []byte, tf func(string) (string, error), field FieldTransform) ([]byte, error) {
 	if err := checkBody(raw); err != nil {
 		return nil, err
 	}
@@ -107,7 +111,12 @@ func Tokenize(raw []byte, tf func(string) (string, error)) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The first pass only replaced values, so these paths still hold.
+	// Each pass only replaces values, so these paths still hold.
+	if field != nil {
+		if out, err = tokenizeNamedObjects(out, inputPaths, field); err != nil {
+			return nil, err
+		}
+	}
 	return apply(out, tool, inputPaths, tf)
 }
 

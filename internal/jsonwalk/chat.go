@@ -92,6 +92,10 @@ func isScalar(v gjson.Result) bool {
 // closed in the same cases Tokenize does, and also on any field the walker
 // does not recognize (see collectChatRequest).
 func TokenizeChat(raw []byte, tf func(string) (string, error)) ([]byte, error) {
+	return tokenizeChat(raw, tf, nil)
+}
+
+func tokenizeChat(raw []byte, tf func(string) (string, error), field FieldTransform) ([]byte, error) {
 	if err := checkBody(raw); err != nil {
 		return nil, err
 	}
@@ -101,13 +105,21 @@ func TokenizeChat(raw []byte, tf func(string) (string, error)) ([]byte, error) {
 	}
 	// No protectSystemReminders here: that exemption is for text Claude
 	// Code writes, and Claude Code does not speak this API.
-	out, err := apply(raw, c.text, c.objects, tf)
-	if err != nil {
+	out := raw
+	var err error
+	if field != nil {
+		if out, err = tokenizeNamedObjects(out, c.objects, field); err != nil {
+			return nil, err
+		}
+		if out, err = apply(out, c.jsonText, nil, func(s string) (string, error) { return tokenizeNamed(s, field) }); err != nil {
+			return nil, err
+		}
+	}
+	// Every pass works on the result of the one before: the changes are
+	// pure value replacements, so the paths still point at the same values.
+	if out, err = apply(out, c.text, c.objects, tf); err != nil {
 		return nil, err
 	}
-	// A second pass, over the result of the first: every change apply makes
-	// is a pure value replacement, so the argument paths still point at the
-	// same values.
 	return apply(out, c.jsonText, nil, jsonTextTransform(tf))
 }
 
