@@ -328,6 +328,9 @@ var emailUnicodeRe = regexp.MustCompile(`\b[A-Za-z0-9._%+\-]+@[\p{Latin}\p{N}](?
 // a "_", "-", "." or "+" between them.
 var joinedEmailRe = regexp.MustCompile(`@([\p{Latin}\p{N}.-]+\.[\p{Latin}\p{N}._+-]+)@`)
 
+// maxDomainLen is the longest a domain name may be (RFC 1035).
+const maxDomainLen = 253
+
 // joinedEmailCuts returns where one address ends and the next begins in
 // "a@acme.com_b@acme.com": the offset of the character between them. Every
 // such character may also stand in a name or, but for "_" and "+", in a
@@ -348,7 +351,7 @@ func joinedEmailCuts(s string) (cuts []int) {
 			continue
 		}
 		isDomain := func(d string) bool {
-			if strings.ContainsAny(d, "_+") {
+			if len(d) > maxDomainLen || strings.ContainsAny(d, "_+") {
 				return false
 			}
 			_, _, ok := domainReplacement(d)
@@ -357,7 +360,7 @@ func joinedEmailCuts(s string) (cuts []int) {
 		if isDomain(mid) {
 			continue // "a@acme.co.uk@": one address
 		}
-		for k := len(mid) - 2; k > 0; k-- {
+		for k := min(len(mid)-2, maxDomainLen); k > 0; k-- {
 			if strings.IndexByte("_-.+", mid[k]) >= 0 && isDomain(mid[:k]) {
 				cuts = append(cuts, start+k)
 				break

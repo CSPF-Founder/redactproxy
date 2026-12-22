@@ -28,6 +28,7 @@ func timeOf(f func()) time.Duration {
 // that scans ahead from every start takes time in the square of the length.
 func TestTokenize_RepeatedStartsStayFast(t *testing.T) {
 	limit := slowLimit()
+	var texts []string
 	for _, s := range []string{
 		"-----BEGIN PRIVATE KEY-----\n",
 		`-----BEGIN PRIVATE KEY-----\n`,
@@ -39,15 +40,22 @@ func TestTokenize_RepeatedStartsStayFast(t *testing.T) {
 		"password=",
 		"deploy.sh ",
 		"version 1.2.3.4 ",
+		"x@" + strings.Repeat("a.", 120),
 	} {
+		texts = append(texts, strings.Repeat(s, 4000))
+	}
+	// One long run between two "@", with a place to cut at every other byte.
+	for _, s := range []string{"a.", "a-", "a_"} {
+		texts = append(texts, "x@"+strings.Repeat(s, 80000)+"c@d.com")
+	}
+	for _, in := range texts {
 		e, _ := newTestEngine(t)
-		in := strings.Repeat(s, 4000)
 		start := time.Now()
 		if _, err := e.Tokenize(in); err != nil {
 			t.Fatal(err)
 		}
 		if took := time.Since(start); took > limit {
-			t.Errorf("4000 times %q took %v", s, took)
+			t.Errorf("%d bytes of %.40q... took %v", len(in), in, took)
 		}
 	}
 }
