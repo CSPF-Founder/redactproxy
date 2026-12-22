@@ -131,8 +131,11 @@ The proxy logs to stderr. Warnings and errors are printed in red when
 stderr is a terminal, because the ones that matter are easy to miss
 otherwise. The ones worth reacting to:
 
-- `current directory matches a block-list pattern and WILL be sent to
-  the upstream API unredacted`: your folder is named after the client.
+- `current directory matches a block-list pattern`: your folder is named
+  after the client. With Claude Code the message goes on `and WILL be sent
+  to the upstream API unredacted`; with OpenCode on the Messages API it
+  says that requests from there are refused, or sent if the proxy runs
+  with `--allow-unscanned-system`.
   See [Coverage and limits](./security/gaps.md).
 - `detection category disabled: real values in this category will NOT be
   redacted`: a detector is off, either from `rules.json` or `--disable`.

@@ -905,9 +905,9 @@ func cwdLeakReason(agent string) string {
 	case "Claude Code":
 		return "Claude Code puts a name built from this path in its own system prompt. It is checked but not rewritten, so the name is sent."
 	case "OpenCode":
-		return "OpenCode on the Anthropic Messages API puts this path in the system prompt. It is checked but not rewritten, and a request with client data in it is refused."
+		return "OpenCode on the Anthropic Messages API puts this path in the system prompt. It is checked but not rewritten: requests from here are refused, or sent with the path in them if the proxy runs with --allow-unscanned-system."
 	default:
-		return "Claude Code, and other agents on the Anthropic Messages API, put this path in the system prompt. It is checked but not rewritten: Claude Code's requests are sent with it, other agents' are refused."
+		return "Claude Code, and other agents on the Anthropic Messages API, put this path in the system prompt. It is checked but not rewritten: Claude Code's requests WILL be sent with it, unredacted; other agents' are refused, or sent if the proxy runs with --allow-unscanned-system."
 	}
 }
 
@@ -924,8 +924,8 @@ func cwdLeakLogger(logger *slog.Logger, addr string) func(matched, pattern strin
 				"cwd", matched, "matched_pattern", pattern)
 			return
 		}
-		if agent == "OpenCode" {
-			logger.Warn("current directory matches a block-list pattern. "+cwdLeakReason(agent)+" So this folder's OpenCode requests are blocked, or sent with the path in them under --allow-unscanned-system. Use a differently-named folder",
+		if agent != "Claude Code" {
+			logger.Warn("current directory matches a block-list pattern. "+cwdLeakReason(agent)+" Use a differently-named folder",
 				"cwd", matched, "matched_pattern", pattern)
 			return
 		}

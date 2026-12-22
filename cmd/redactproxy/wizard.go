@@ -431,8 +431,8 @@ func warnWizardCWDLeak(cwd, rulesPath, agent string) {
 			fmt.Printf("\nNOTE: this folder's path (%q) matches your block-list pattern %q.\nOpenCode's Chat Completions requests carry it redacted; Claude Code run here would not.\n", matched, pattern)
 			return
 		}
-		if agent == "OpenCode" {
-			fmt.Printf("\nWARNING: this folder's path (%q) currently matches your own block-list pattern %q.\n%s\nSo requests from here will be refused, or sent with the name in them under --allow-unscanned-system.\nUse a different folder name.\n", matched, pattern, cwdLeakReason(agent))
+		if agent != "Claude Code" {
+			fmt.Printf("\nWARNING: this folder's path (%q) currently matches your own block-list pattern %q.\n%s\nUse a different folder name.\n", matched, pattern, cwdLeakReason(agent))
 			return
 		}
 		fmt.Printf("\nWARNING: this folder's path (%q) currently matches your own block-list pattern %q:\nit WILL be sent unredacted on every request from here. %s\nConsider a different folder name.\n", matched, pattern, cwdLeakReason(agent))

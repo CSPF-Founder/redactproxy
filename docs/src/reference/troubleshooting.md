@@ -187,6 +187,10 @@ level=WARN msg="current directory matches a block-list pattern and WILL be sent
 to the upstream API unredacted..."
 ```
 
+With OpenCode on the Messages API the message says instead that requests
+from the folder are refused, or sent with the path in them if the proxy
+runs with `--allow-unscanned-system`.
+
 Your working directory is named after the client. Claude Code puts a
 name built from its working directory, and OpenCode on the Messages API
 the full path, into the system prompt of every request. It is checked but

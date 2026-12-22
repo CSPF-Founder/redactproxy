@@ -134,6 +134,10 @@ level=WARN msg="current directory matches a block-list pattern and WILL be sent
 to the upstream API unredacted..." cwd=/home/you/acme-bank-pentest
 ```
 
+With OpenCode on the Messages API the message says instead that requests
+from the folder are refused, or sent with the path in them if the proxy
+runs with `--allow-unscanned-system`.
+
 The check compares the folder name with the rules you added. It cannot
 know a client name you have not told it about.
 

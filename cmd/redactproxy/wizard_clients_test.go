@@ -637,6 +637,15 @@ func TestCWDLeakLogger(t *testing.T) {
 	if !strings.Contains(msgs, "level=WARN") || !strings.Contains(msgs, "OpenCode on the Anthropic Messages API") {
 		t.Errorf("OpenCode on Messages: %s", msgs)
 	}
+	unknown := run(func(string) {})
+	for name, msg := range map[string]string{"OpenCode on Messages": msgs, "no agent set up": unknown} {
+		if strings.Contains(msg, "pattern and WILL be sent") || !strings.Contains(msg, "refused, or sent") || !strings.Contains(msg, "--allow-unscanned-system") {
+			t.Errorf("%s: %s", name, msg)
+		}
+	}
+	if !strings.Contains(unknown, "Claude Code's requests WILL be sent with it") {
+		t.Errorf("no agent set up: %s", unknown)
+	}
 	claude := run(func(dir string) {
 		if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o700); err != nil {
 			t.Fatal(err)
@@ -646,10 +655,10 @@ func TestCWDLeakLogger(t *testing.T) {
 		}
 		offerOpenCodeSettings(reader("\n"), dir, addr, zaiPlan{coding: true}) // both agents
 	})
-	if !strings.Contains(claude, "level=WARN") || !strings.Contains(claude, "Claude Code puts a name built from this path") {
+	if !strings.Contains(claude, "level=WARN") || !strings.Contains(claude, "WILL be sent to the upstream API unredacted. Claude Code puts a name built from this path") {
 		t.Errorf("Claude Code and OpenCode: %s", claude)
 	}
-	unknown := run(func(string) {})
+
 	if !strings.Contains(unknown, "level=WARN") || !strings.Contains(unknown, "other agents on the Anthropic Messages API") {
 		t.Errorf("no agent configured: %s", unknown)
 	}
