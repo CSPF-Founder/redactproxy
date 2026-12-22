@@ -2,6 +2,7 @@ package redact
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -126,6 +127,9 @@ func isASCII(text string) bool {
 type domainCandidate struct {
 	Clean  string
 	ToOrig func(cleanOffset int) int
+	// JoinedAfter is set when a "_" follows directly: a file named after a
+	// host ("scan_portal.acme.com_80.txt"), but also code ("self.org_id").
+	JoinedAfter bool
 }
 
 // urlSchemes are the schemes that end a host written right before them,
@@ -229,10 +233,11 @@ func mapCleanOffset(offsets []int, base, cleanOffset int) int {
 func findDomainCandidates(text string) []domainCandidate {
 	stripped, offsets := stripInvisibleFormatChars(text)
 	matches := domainLabelUnicodeRe.FindAllStringSubmatchIndex(stripped, -1)
+	out := joinedDomainCandidates(stripped, offsets)
 	if matches == nil {
-		return nil
+		return out
 	}
-	out := make([]domainCandidate, 0, len(matches))
+	out = slices.Grow(out, len(matches))
 	for _, loc := range matches {
 		groupStart, groupEnd := loc[2], loc[3]
 		if groupStart < 0 {
@@ -248,6 +253,46 @@ func findDomainCandidates(text string) []domainCandidate {
 		})
 	}
 	return out
+}
+
+// joinedDomainRe is domainLabelUnicodeRe for a whole string.
+var joinedDomainRe = regexp.MustCompile(`^[\p{Latin}\p{N}](?:[\p{Latin}\p{N}-]{0,61}[\p{Latin}\p{N}])?(?:\.[\p{Latin}\p{N}](?:[\p{Latin}\p{N}-]{0,61}[\p{Latin}\p{N}])?)*\.[\p{Latin}]{2,24}$`)
+
+// joinedDomainCandidates finds the domains with a "_" right after them,
+// which is a word character, so domainLabelUnicodeRe's \b does not match
+// there. Looked for from each "_" backwards.
+func joinedDomainCandidates(s string, offsets []int) (out []domainCandidate) {
+	for from := 0; ; {
+		i := strings.IndexByte(s[from:], '_')
+		if i < 0 {
+			return out
+		}
+		end := from + i
+		from = end + 1
+		start, dots := end, 0
+		for start > 0 && end-start < 255 {
+			r, size := utf8.DecodeLastRuneInString(s[:start])
+			if r == '.' {
+				dots++
+			} else if r != '-' && !unicode.IsDigit(r) && !unicode.Is(unicode.Latin, r) {
+				break
+			}
+			start -= size
+		}
+		if dots == 0 {
+			continue
+		}
+		start += len(s[start:end]) - len(strings.TrimLeft(s[start:end], ".-"))
+		start = skipPercentEscape(s, start, end)
+		if !joinedDomainRe.MatchString(s[start:end]) {
+			continue
+		}
+		out = append(out, domainCandidate{
+			Clean:       s[start:end],
+			ToOrig:      func(cleanOffset int) int { return mapCleanOffset(offsets, start, cleanOffset) },
+			JoinedAfter: true,
+		})
+	}
 }
 
 // skipPercentEscape moves start past the two hex digits of a URL escape

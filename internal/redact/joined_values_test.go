@@ -28,6 +28,20 @@ func TestJoinedURLs(t *testing.T) {
 	runLeakCases(t, same("https://github.comhttps://github.com", "10.4.5.6httpd", "see comhttps://"))
 }
 
+func TestDomainJoinedToUnderscore(t *testing.T) {
+	gone := []string{"acmebank"}
+	runLeakCases(t, []leakCase{
+		{"scan file", "scan_portal.acmebank.com_80.txt", gone, []string{"scan_portal.", ".com_80.txt"}},
+		{"plain", "acmebank.com_full.xml", gone, []string{".com_full.xml"}},
+		{"two in a row", "acmebank.com_www.acmebank.com_diff", gone, []string{"_www.", "_diff"}},
+		{"two-part ending", "nmap_acmebank.co.uk_tcp.gnmap", gone, []string{".co.uk_tcp.gnmap"}},
+		{"longer name than the host", "portal.acmebank.com.si_x", gone, nil},
+		{"another ending, once known", "https://acmebank.io/\ndirb_acmebank.io_80.txt", gone, []string{"dirb_", ".io_80.txt"}},
+	})
+	runLeakCases(t, same("self.org_id", "config.dev_mode", "request.app_name", "user.name_first", "torch.nn.net_g", "this.com_port",
+		"foo.bar_baz", "github.com_backup", "scan_acmebank.io_80.txt"))
+}
+
 func TestDetokenize_ManyPlaceholders(t *testing.T) {
 	e, _ := newTestEngine(t)
 	in := strings.Repeat("10.1.2.3 up\nweb.acmebank.com-x\n", 16000)

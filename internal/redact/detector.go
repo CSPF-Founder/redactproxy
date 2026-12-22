@@ -424,6 +424,12 @@ func (d domainDetector) Detect(text string) ([]Detection, error) {
 			if !d.forceAsDomain[registrable] && looksLikeBareFilename(text, matchStart, end, parts) {
 				continue
 			}
+			member := cand.JoinedAfter && !d.forceAsDomain[registrable] && isMemberBeforeUnderscore(candidate, parts.suffix)
+			if shorter := candidate[:strings.LastIndexByte(candidate, '.')]; member {
+				if _, _, ok := domainReplacement(strings.ToLower(shorter)); ok {
+					continue // "portal.acme.com.si_x": the host is found without the ".si"
+				}
+			}
 			if !d.forceAsDomain[registrable] && looksLikeMethodCall(text, matchStart, cand.ToOrig(len(cand.Clean)), parts.suffix) {
 				continue
 			}
@@ -434,7 +440,7 @@ func (d domainDetector) Detect(text string) ([]Detection, error) {
 				Start: matchStart, End: end,
 				Lookups:           []lookup{{Real: registrable, Type: tokenstore.EntityDomain}},
 				Format:            func(tokens []string) string { return repl.format(tokens[0]) },
-				PreserveIfUnknown: isPathSegmentPosition(text, matchStart) || !d.forceAsDomain[registrable] && looksLikeCodeMember(text, matchStart, end),
+				PreserveIfUnknown: isPathSegmentPosition(text, matchStart) || !d.forceAsDomain[registrable] && looksLikeCodeMember(text, matchStart, end) || member,
 			}, parts.subdomainPrefix))
 			continue
 		}
@@ -845,6 +851,21 @@ func looksLikeBareFilename(text string, start, end int, parts domainParts) bool 
 	}
 	return true
 }
+
+// isMemberBeforeUnderscore reports whether host, with a "_" right after it,
+// may be code as well: "self.org_id", "config.dev_mode". ".com" and
+// two-part endings are no names of members, but for those of the objects
+// here ("serial.com_port").
+func isMemberBeforeUnderscore(host, suffix string) bool {
+	if strings.Contains(suffix, ".") {
+		return false
+	}
+	first, _, _ := strings.Cut(strings.ToLower(host), ".")
+	return suffix != "com" || codeObjects[first]
+}
+
+var codeObjects = map[string]bool{"this": true, "self": true, "cls": true, "obj": true, "ser": true, "serial": true, "cfg": true,
+	"conf": true, "config": true, "args": true, "opts": true, "options": true, "params": true, "settings": true}
 
 // agentDocs are the files coding agents and their prompts talk about all
 // the time, also with a "/" after them ("AGENTS.md/skill instructions").
