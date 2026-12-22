@@ -470,6 +470,17 @@ covered: `curl -u user:pass`, `mysql -pPASS`, `&pass=...`, and a cracked
 SHA-1 hash with its password (`<40 hex>:password`), which looks the same
 as a Git commit and file name.
 
+Add a password with `rules block` if it is unusual and you know it. An
+unquoted one (`password=...`) may be missed or only partly found:
+
+- one that starts with `$` or `/` is taken for a variable or a path;
+- one that contains `;`, `&`, `,`, `<`, `>`, a space, or a `)`, `]` or
+  `}` without its opening bracket, is taken to end there;
+- one made only of letters (`changeme`) is taken for a name in code.
+
+In quotes these are found (`password="Win;ter,2025"`), but not a leading
+`$` or `/`.
+
 A cloud provider's own host names, such as
 `ec2-54-210-11-12.compute-1.amazonaws.com`, are on the built-in
 allowlist, so the name stays readable, but the client's address written
