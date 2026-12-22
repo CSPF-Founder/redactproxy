@@ -1775,7 +1775,7 @@ func (sessionCookieDetector) Detect(text string) ([]Detection, error) {
 		if strings.HasPrefix(val, tokenstore.TokenBearerPrefix) || strings.HasPrefix(val, tokenstore.TokenJWTPrefix) || strings.HasPrefix(val, tokenstore.TokenItsdangerousPrefix) {
 			continue // already a token
 		}
-		if val[0] == '/' || val[0] == '~' || val[0] == '.' || slugRe.MatchString(val) {
+		if val[0] == '/' || val[0] == '~' || val[0] == '.' || slugRe.MatchString(val) && !uuidRe.MatchString(val) {
 			continue // a path or a tool's session label, not an ID
 		}
 		if jwtRe.MatchString(val) || itsdangerousValueRe.MatchString(val) {
@@ -1790,6 +1790,10 @@ func (sessionCookieDetector) Detect(text string) ([]Detection, error) {
 
 // All eight of AWS's own documented unique-identifier prefixes for this
 // ID shape, not just AKIA (long-term IAM user key) and ASIA
+// uuidRe matches a UUID. slugRe matches a lower-case one too, but it is
+// the most common session ID there is, not a label.
+var uuidRe = regexp.MustCompile(`(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+
 // (temporary/STS session key): AIDA (IAM user), AROA (IAM role, which shows
 // up constantly in cloud recon via sts:AssumeRole/GetCallerIdentity),
 // AIPA (EC2 instance profile, legacy), ANPA (managed policy), ANVA
