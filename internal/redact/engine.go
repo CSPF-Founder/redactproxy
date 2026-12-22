@@ -711,7 +711,9 @@ func (e *Engine) collectDetections(text string) ([]Detection, error) {
 }
 
 // filterAllowed drops every Detection with at least one Lookup whose
-// Real value matches an allow-list pattern (see SetAllowPatterns).
+// Real value matches an allow-list pattern (see SetAllowPatterns). For a
+// host with an IPv4 address in it, the domain and the address are
+// decided separately.
 //
 // A domain Lookup holds only the registrable domain, so on its own an
 // allow entry for "mylab.internal" covers every host under it while one
@@ -735,26 +737,44 @@ func (e *Engine) filterAllowed(dets []Detection, text string) []Detection {
 	}
 	out := dets[:0]
 	for _, d := range dets {
-		allowed := false
+		// A host with an address in it carries two values, and allowing
+		// one says nothing about the other: an allowed network leaves the
+		// domain to replace, an allowed domain leaves the address. Only
+		// an entry for that very host covers both.
+		ip := d.hostIP
+		if ip != nil && matches(ip.network) {
+			d, ip = ip.without, nil
+		}
+		allowed, whole := false, false
 		hasDomain := false
 		for _, lk := range d.Lookups {
 			if lk.Type == tokenstore.EntityDomain {
 				hasDomain = true
+			}
+			if ip != nil && lk.Type == tokenstore.EntityIPNetwork {
+				continue // decided above
 			}
 			if matches(lk.Real) {
 				allowed = true
 				break
 			}
 		}
-		if !allowed && hasDomain && d.Start >= 0 && d.End <= len(text) && d.Start < d.End {
+		if (!allowed || ip != nil) && hasDomain && d.Start >= 0 && d.End <= len(text) && d.Start < d.End {
 			host := text[d.Start:d.End]
 			if at := strings.LastIndexByte(host, '@'); at >= 0 {
 				host = host[at+1:]
 			}
-			allowed = set.hosts[strings.ToLower(host)]
+			if set.hosts[strings.ToLower(host)] {
+				allowed, whole = true, true
+			}
 		}
-		if !allowed {
+		switch {
+		case !allowed:
 			out = append(out, d)
+		case ip != nil && !whole:
+			if only, ok := ip.alone(d, text); ok {
+				out = append(out, only)
+			}
 		}
 	}
 	return out

@@ -69,6 +69,9 @@ type Detection struct {
 	// otherwise it's left as literal text. See domainDetector.Detect
 	// for how the position is classified.
 	PreserveIfUnknown bool
+	// hostIP is set on a domain or email detection whose host carries an
+	// IPv4 address, for the allow list; see withHostIP and filterAllowed.
+	hostIP *hostIP
 }
 
 // simpleDetection builds a Detection with exactly one lookup and no
@@ -481,13 +484,12 @@ func withHostIP(det Detection, prefix string) Detection {
 	hostOctet := fmt.Sprintf("%d", b[3])
 	format := det.Format
 	n := len(det.Lookups)
-	det.Lookups = append(det.Lookups, lookup{Real: networkKey, Type: tokenstore.EntityIPNetwork})
+	det.hostIP = &hostIP{without: det, network: networkKey, hostOctet: hostOctet, written: written, dashed: dashed}
+	// Full slice expression: without's Lookups must not see the addition.
+	det.Lookups = append(det.Lookups[:n:n], lookup{Real: networkKey, Type: tokenstore.EntityIPNetwork})
 	det.Format = func(tokens []string) string {
 		out := format(tokens[:n])
-		placeholder := tokens[n] + "." + hostOctet
-		if dashed {
-			placeholder = strings.ReplaceAll(placeholder, ".", "-")
-		}
+		placeholder := hostIPPlaceholder(tokens[n], hostOctet, dashed)
 		// The prefix is kept verbatim at the start of the host, after
 		// an email's "@"; if it was dropped (see subdomainLeaksOrgName),
 		// there is nothing to do.
@@ -495,6 +497,40 @@ func withHostIP(det Detection, prefix string) Detection {
 		return out[:at] + strings.Replace(out[at:], written, placeholder, 1)
 	}
 	return det
+}
+
+// hostIP describes the address withHostIP found in a detection's host.
+type hostIP struct {
+	without   Detection // the detection as it is with the address left alone
+	network   string    // "10.20.30"
+	hostOctet string
+	written   string // the address as the host writes it
+	dashed    bool
+}
+
+func hostIPPlaceholder(token, hostOctet string, dashed bool) string {
+	placeholder := token + "." + hostOctet
+	if dashed {
+		placeholder = strings.ReplaceAll(placeholder, ".", "-")
+	}
+	return placeholder
+}
+
+// alone returns a detection for just the address inside d's host, for a
+// host whose domain is on the allow list.
+func (h *hostIP) alone(d Detection, text string) (Detection, bool) {
+	whole := text[d.Start:d.End]
+	at := strings.LastIndexByte(whole, '@') + 1
+	i := strings.Index(whole[at:], h.written)
+	if i < 0 {
+		return Detection{}, false
+	}
+	start := d.Start + at + i
+	det := simpleDetection(start, start+len(h.written), h.network, tokenstore.EntityIPNetwork)
+	det.Format = func(tokens []string) string {
+		return hostIPPlaceholder(tokens[0], h.hostOctet, h.dashed)
+	}
+	return det, true
 }
 
 // forcedDomainSuffix reports whether lower IS, or ends with a "."
@@ -1754,6 +1790,10 @@ var sessionCookieHARRe = regexp.MustCompile(`(?i)"(?:name|key)"[ \t]*:[ \t]*"(?:
 // "142-1234567-1234567" is an ID.
 var slugRe = regexp.MustCompile(`^[a-z0-9]*[a-z][a-z0-9]*(?:[-_][a-z0-9]+){2,}$|^[a-z0-9]+(?:[-_][a-z0-9]+)*[-_][a-z0-9]*[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*$`)
 
+// uuidRe matches a UUID. slugRe matches a lower-case one too, but it is
+// the most common session ID there is, not a label.
+var uuidRe = regexp.MustCompile(`(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+
 // itsdangerousValueRe is the value shape itsdangerousRe claims.
 var itsdangerousValueRe = regexp.MustCompile(`^[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{4,10}\.[A-Za-z0-9_-]{15,}$`)
 
@@ -1790,10 +1830,6 @@ func (sessionCookieDetector) Detect(text string) ([]Detection, error) {
 
 // All eight of AWS's own documented unique-identifier prefixes for this
 // ID shape, not just AKIA (long-term IAM user key) and ASIA
-// uuidRe matches a UUID. slugRe matches a lower-case one too, but it is
-// the most common session ID there is, not a label.
-var uuidRe = regexp.MustCompile(`(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
-
 // (temporary/STS session key): AIDA (IAM user), AROA (IAM role, which shows
 // up constantly in cloud recon via sts:AssumeRole/GetCallerIdentity),
 // AIPA (EC2 instance profile, legacy), ANPA (managed policy), ANVA
