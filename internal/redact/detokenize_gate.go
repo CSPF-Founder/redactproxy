@@ -126,6 +126,9 @@ type boundaryCore struct {
 }
 
 func splitBoundary(pattern string) boundaryCore {
+	if rest, ok := strings.CutPrefix(pattern, `(?i)\b`); ok {
+		return boundaryCore{re: regexp.MustCompile(`(?i)` + rest), word: true}
+	}
 	if rest, ok := strings.CutPrefix(pattern, `\b`); ok {
 		return boundaryCore{re: regexp.MustCompile(rest), boundary: true}
 	}
@@ -135,8 +138,8 @@ func splitBoundary(pattern string) boundaryCore {
 // tokenPatternCores holds each tokenPatterns entry as a boundaryCore, in
 // the same order. Each is compiled on its own, so Razorpay's "(?i)" stays
 // with Razorpay (in one alternation it had to be fenced into a group).
-// Only a leading \b is taken over by the code check; Razorpay's comes
-// after "(?i)" and stays a plain \b, as it always was.
+// Razorpay's \b comes after "(?i)" and is taken over as the zero-width
+// form, so that it too sees a token after an escape ("%3Drzp_live_...").
 var tokenPatternCores = func() []boundaryCore {
 	out := make([]boundaryCore, len(tokenPatterns))
 	for i, re := range tokenPatterns {
@@ -165,12 +168,12 @@ func (c boundaryCore) candidates(text string, idx int, out []tokenSpan) []tokenS
 			continue
 		}
 		from := start
-		if c.word && start > 0 && !afterPercentEscape(text, start) && !afterColorCode(text, start) {
+		if c.word && start > 0 && !afterEscape(text, start) {
 			if b := text[start-1]; b == '_' || isAlnumByte(b) {
 				continue
 			}
 		}
-		if c.boundary && start > 0 && !afterPercentEscape(text, start) && !afterColorCode(text, start) {
+		if c.boundary && start > 0 && !afterEscape(text, start) {
 			r, size := utf8.DecodeLastRuneInString(text[:start])
 			if r < utf8.RuneSelf && isAlnumByte(byte(r)) {
 				continue
@@ -235,6 +238,21 @@ func replaceSpans(text string, spans []tokenSpan, repl func(string) string) stri
 	}
 	sb.WriteString(text[last:])
 	return sb.String()
+}
+
+// afterEscape reports whether text[:i] ends in an escape, whose last
+// letter or digit is not part of the token after it.
+func afterEscape(text string, i int) bool {
+	return afterPercentEscape(text, i) || afterColorCode(text, i) || afterWrittenEscape(text, i)
+}
+
+// writtenEscapeEndRe matches a backslash escape written out as text
+// ("\n", "\u003e", "\x1b[31m") at the end, as unescapedView decodes it.
+var writtenEscapeEndRe = regexp.MustCompile(`\\(?:u00[0-7][0-9a-fA-F]|x[0-7][0-9a-fA-F]|[nrt]|(?:u001[bB]|x1[bB]|033|e)\[[0-9;]*m)$`)
+
+func afterWrittenEscape(text string, i int) bool {
+	tail := text[max(0, i-24):i]
+	return strings.IndexByte(tail, '\\') >= 0 && writtenEscapeEndRe.MatchString(tail)
 }
 
 // afterPercentEscape reports whether text[:i] ends in a URL escape

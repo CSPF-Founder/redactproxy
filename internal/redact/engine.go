@@ -571,12 +571,10 @@ func (e *Engine) blockListSafetyPass(text string, open []tokenstore.Span) (strin
 // substitutes the result; see applyDetections for kept and
 // applyDetectionsOpen for open.
 func (e *Engine) mainPass(text string) (string, []string, []tokenstore.Span, error) {
-	dets, err := e.collectDetections(text)
+	dets, err := e.allDetections(text)
 	if err != nil {
 		return "", nil, nil, err
 	}
-	dets = append(dets, e.knownValueDetections(text)...)
-	dets = e.filterAllowed(dets, text)
 	dets = e.filterAlreadyTokenized(dets, text)
 	return e.applyDetectionsOpen(text, resolveOverlaps(dets))
 }
@@ -1209,6 +1207,16 @@ func (e *Engine) KeepWholeSpans(buf []byte, n int) int {
 			n = sp.Start
 		}
 	}
+	// Placeholders written another way than registered: with escaped dots
+	// ("198\.18\.0\.40", where an email's local part is then on its own)
+	// or as a wildcard ("198.18.0.*").
+	for _, re := range []*regexp.Regexp{escapedDotRunRe, ipNetworkWildcardCore.re, emailLocalTokenCore.re} {
+		for _, loc := range re.FindAllIndex(buf, -1) {
+			if loc[0] < n && n < loc[1] {
+				n = loc[0]
+			}
+		}
+	}
 	return n
 }
 
@@ -1295,7 +1303,9 @@ var ipNetworkTokenCores = []boundaryCore{
 // ipNetworkDashedTokenRe is ipNetworkTokenRe with dashes for dots: an
 // IPv4 placeholder written into a host label ("ip-198-18-0-40.ec2…"; see
 // withHostIP).
-var ipNetworkDashedTokenRe = regexp.MustCompile(`\b((?:198-18-|198-19-)\d{1,3}|240-\d{1,3}-\d{1,3})-(\d{1,3})\b`)
+var ipNetworkDashedTokenRe = regexp.MustCompile(`((?:198-18-|198-19-)\d{1,3}|240-\d{1,3}-\d{1,3})-(\d{1,3})\b`)
+
+var ipNetworkDashedTokenCore = boundaryCore{re: ipNetworkDashedTokenRe, word: true}
 
 // detokenizeDashedIPv4Tokens restores a dashed IPv4 placeholder to the
 // real address, dashed the same way. Text with no "198-1" or "240-" in
@@ -1304,7 +1314,7 @@ func (e *Engine) detokenizeDashedIPv4Tokens(text string, dbg *debuglog.Logger) s
 	if !strings.Contains(text, "198-1") && !strings.Contains(text, "240-") {
 		return text
 	}
-	return ipNetworkDashedTokenRe.ReplaceAllStringFunc(text, func(m string) string {
+	return replaceSpans(text, coreMatches(ipNetworkDashedTokenCore, text), func(m string) string {
 		sub := ipNetworkDashedTokenRe.FindStringSubmatch(m)
 		if realNet, ok := e.store.LookupReal(strings.ReplaceAll(sub[1], "-", ".")); ok {
 			real := strings.ReplaceAll(realNet, ".", "-") + "-" + sub[2]

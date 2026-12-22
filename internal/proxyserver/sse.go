@@ -105,7 +105,7 @@ const maxHeldTokenRunBytes = 128
 // shape of any of this tool's token prefixes even before one has ever
 // been seen whole.
 func textFlushBoundary(buf []byte) int {
-	safe := bytes.LastIndexAny(buf, string(textBoundaryChars)) + 1 // -1+1=0 if none found
+	safe := lastTextBoundary(buf)
 	if held := len(buf) - safe; held > maxHeldTokenRunBytes {
 		safe = len(buf) - maxHeldTokenRunBytes
 		// The natural-boundary case above always lands right after an
@@ -127,8 +127,37 @@ func textFlushBoundary(buf []byte) int {
 		for safe > 0 && !utf8.RuneStart(buf[safe]) {
 			safe--
 		}
+		// Nor inside an escape ("\n", "%40"): its last character would
+		// start the next piece and look like part of the token after it.
+		from := max(0, safe-8)
+		if i := bytes.LastIndexAny(buf[from:safe], `\%`); i >= 0 && from+i > 0 {
+			safe = from + i
+		}
 	}
 	return safe
+}
+
+// wideBoundaryChars are the CJK counterparts of textBoundaryChars: a
+// reply in Chinese or Japanese has no ASCII separators to cut at.
+const wideBoundaryChars = "，。、；：！？（）「」『』【】《》\u3000"
+
+// lastTextBoundary returns the position after the last boundary character
+// in buf, 0 if there is none. The "[" of a terminal color code does not
+// count: cut there, "31m" would start the next piece and look like part
+// of the token after it.
+func lastTextBoundary(buf []byte) int {
+	for {
+		i := bytes.LastIndexAny(buf, string(textBoundaryChars)+wideBoundaryChars)
+		if i < 0 {
+			return 0
+		}
+		if buf[i] == '[' && i > 0 && bytes.IndexByte([]byte("\x1bbB3e"), buf[i-1]) >= 0 {
+			buf = buf[:i]
+			continue
+		}
+		_, size := utf8.DecodeRune(buf[i:])
+		return i + size
+	}
 }
 
 // proxySSE streams an upstream SSE response to w, detokenizing text and
