@@ -808,7 +808,7 @@ func looksLikeBareFilename(text string, start, end int, parts domainParts) bool 
 	if end < len(text) {
 		switch text[end] {
 		case '/':
-			return false
+			return agentDocs[text[start:end]]
 		case ':':
 			if companyTLDs[parts.suffix] && !buildInputNames[strings.ToLower(text[start:end])] {
 				return grepLineRe.MatchString(text[end+1:])
@@ -820,6 +820,10 @@ func looksLikeBareFilename(text string, start, end int, parts domainParts) bool 
 	}
 	return true
 }
+
+// agentDocs are the files coding agents and their prompts talk about all
+// the time, also with a "/" after them ("AGENTS.md/skill instructions").
+var agentDocs = map[string]bool{"AGENTS.md": true, "CLAUDE.md": true, "GEMINI.md": true, "SKILL.md": true, "README.md": true}
 
 // companyTLDs are the filenameCollisionTLDs far more often a company's
 // domain than a file, once something follows the name: tools print

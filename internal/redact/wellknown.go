@@ -57,6 +57,7 @@ var wellKnownPlatformDomains = []string{
 	"pypi.org", "python.org", "golang.org", "go.dev", "rubygems.org", "crates.io",
 	"pastebin.com",
 	"mozilla.org", "w3.org",
+	"opencode.ai", "models.dev", // named in OpenCode's own system prompt
 	// "googleapis.com" is deliberately NOT here: it's a shared base
 	// domain for dozens of Google Cloud sub-services, and at least one
 	// (storage.googleapis.com, GCS's virtual-hosted-style bucket URLs,
