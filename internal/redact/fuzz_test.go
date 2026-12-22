@@ -273,6 +273,10 @@ var fuzzSeeds = []string{
 	`<add key="DbPassword" value="Summer2024!" />`,
 	"X-CSRF-Token: 9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c, XSRF-TOKEN=eyJpdiI6IkFiQ2RFZkdoSWpLbE1uT3Ai%3D",
 	"tel:+14152670137",
+	"cfg: REJfSE9TVD0xMC4yMC4zMC40MApBUFBfVVJMPWh0dHBzOi8vcG9ydGFsLmNvcnAtZml4dHVyZS5jb20vCg==",
+	"1\tREJfSE9TVD0xMC4yMC4zMC40MApBUFBfVVJM\n2\tPWh0dHBzOi8vcG9ydGFsLmNvcnAtZml4dHVy\n3\tZS5jb20vCg==",
+	"powershell -enc cABpAG4AZwAgADEAMAAuADIAMAAuADMAMAAuADQAMAA=",
+	`jane\.roe@corp-fixture\.com scan_10.1.2.3.8080.txt`,
 	"mongodb+srv://dbuser:S3cretPass123@cluster0.abcde-fixture.mongodb.net/mydb connection string",
 
 	// Verhoeff-checksum boundary for Aadhaar: 234123412346 is a genuine

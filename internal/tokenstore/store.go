@@ -425,6 +425,7 @@ var labelOnlyTypes = map[EntityType]bool{
 	EntityGPPCPassword:      true,
 	EntityBitbucket:         true,
 	EntityItsdangerousToken: true,
+	EntityConnString:        true, // by the URL or the "Server=" around it
 }
 
 // noteLabelOnly records real if et is a label-only type. Callers hold mu

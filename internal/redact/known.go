@@ -83,10 +83,25 @@ func (k *knownValues) current(store *tokenstore.Store) (*regexp.Regexp, map[stri
 	values, ver := store.LabelOnlyValues()
 	typ := make(map[string]tokenstore.EntityType, len(values))
 	var alts []string
-	for v, t := range values {
-		if knownValueEligible(v) {
+	add := func(v string, t tokenstore.EntityType) {
+		if _, ok := typ[v]; !ok && knownValueEligible(v) {
 			typ[v] = t
 			alts = append(alts, v)
+		}
+	}
+	for v, t := range values {
+		add(v, t)
+	}
+	// A connection string is stored as "user:pass@host": its login and its
+	// password are repeated without the host.
+	for v, t := range values {
+		if t != tokenstore.EntityConnString {
+			continue
+		}
+		login := v[:max(0, strings.LastIndexByte(v, '@'))]
+		if _, pass, ok := strings.Cut(login, ":"); ok {
+			add(login, t)
+			add(pass, tokenstore.EntityPassword)
 		}
 	}
 	// Longest first, so a value that contains another wins the match.
