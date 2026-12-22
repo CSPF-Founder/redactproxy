@@ -1191,23 +1191,57 @@ func projectAlreadyConfiguredFor(addr string) bool {
 	return base == "http://"+addr || strings.HasPrefix(base, "http://"+addr+"/")
 }
 
-// openCodeConfigFiles are the project config files OpenCode reads, in the
-// order they are merged here: a key in the later one wins.
+// openCodeConfigFiles are the config files OpenCode reads in a folder, in
+// the order they are merged here: a key in the later one wins.
 var openCodeConfigFiles = []string{"opencode.jsonc", "opencode.json"}
 
-// projectOpenCodeConfig reads the current directory's OpenCode config
-// files and returns them merged into one plain JSON object (nil if there
-// are none). Both may hold comments and trailing commas, which OpenCode
-// accepts. problems names each file that exists but could not be read.
+// projectOpenCodeConfig is openCodeConfigAt for the current directory.
 func projectOpenCodeConfig() (merged []byte, problems []string) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return nil, nil
 	}
+	return openCodeConfigAt(cwd)
+}
+
+// openCodeConfigAt reads the OpenCode config files that apply in dir and
+// returns them merged into one plain JSON object in the older (V1) key
+// names (nil if there are none). problems names each file that exists but
+// could not be read.
+//
+// The order is OpenCode's: the files of the folders above, up to the git
+// root, then dir's own, then the same files in the .opencode folders,
+// which win. Checked with OpenCode 2.0.29: a provider URL in
+// .opencode/opencode.json is used over the one in opencode.json, so a
+// check of the latter alone could call a folder safe whose requests go
+// around the proxy. The user-level config is not read: it applies under
+// all of these, and the check asks for each setting to be in the folder.
+func openCodeConfigAt(dir string) (merged []byte, problems []string) {
+	dirs := []string{dir}
+	for d := dir; ; d = filepath.Dir(d) {
+		if d != dir {
+			dirs = append([]string{d}, dirs...)
+		}
+		if _, err := os.Stat(filepath.Join(d, ".git")); err == nil {
+			break
+		}
+		if filepath.Dir(d) == d {
+			dirs = []string{dir} // not in a repository: only this folder counts
+			break
+		}
+	}
+	var paths []string
+	for _, sub := range []string{"", ".opencode"} {
+		for _, d := range dirs {
+			for _, name := range openCodeConfigFiles {
+				paths = append(paths, filepath.Join(d, sub, name))
+			}
+		}
+	}
 	cfg := map[string]any{}
 	found := false
-	for _, name := range openCodeConfigFiles {
-		data, err := os.ReadFile(filepath.Join(cwd, name))
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
 		if os.IsNotExist(err) {
 			continue
 		}
@@ -1216,27 +1250,63 @@ func projectOpenCodeConfig() (merged []byte, problems []string) {
 			err = json.Unmarshal(stripJSONC(data), &one)
 		}
 		if err != nil {
+			name, relErr := filepath.Rel(dir, path)
+			if relErr != nil {
+				name = path
+			}
 			problems = append(problems, fmt.Sprintf("%s (%v)", name, err))
 			continue
 		}
 		found = true
-		for k, v := range one {
-			old, _ := cfg[k].(map[string]any)
-			add, ok := v.(map[string]any)
-			if k == "provider" && old != nil && ok {
-				for id, p := range add {
-					old[id] = p
-				}
-				continue
-			}
-			cfg[k] = v
-		}
+		mergeJSON(cfg, openCodeV1Keys(one))
 	}
 	if !found {
 		return nil, problems
 	}
 	merged, _ = json.Marshal(cfg)
 	return merged, problems
+}
+
+// mergeJSON puts add's keys into into, objects key by key, anything else
+// replaced.
+func mergeJSON(into, add map[string]any) {
+	for k, v := range add {
+		old, _ := into[k].(map[string]any)
+		if sub, ok := v.(map[string]any); ok && old != nil {
+			mergeJSON(old, sub)
+			continue
+		}
+		into[k] = v
+	}
+}
+
+// openCodeV1Keys returns cfg with OpenCode 2's names for what the checks
+// here read put under the older ones, which OpenCode 2 still takes:
+// providers.<id>.settings and .package for provider.<id>.options and
+// .npm, and agents.title.model for small_model. Where a file has both,
+// OpenCode uses the new one.
+func openCodeV1Keys(cfg map[string]any) map[string]any {
+	if v2, ok := cfg["providers"].(map[string]any); ok {
+		v1 := map[string]any{}
+		for id, p := range v2 {
+			entry, _ := p.(map[string]any)
+			as := map[string]any{}
+			if o, ok := entry["settings"].(map[string]any); ok {
+				as["options"] = o
+			}
+			if n, ok := entry["package"]; ok {
+				as["npm"] = n
+			}
+			v1[id] = as
+		}
+		mergeJSON(cfg, map[string]any{"provider": v1})
+	}
+	agents, _ := cfg["agents"].(map[string]any)
+	title, _ := agents["title"].(map[string]any)
+	if m, ok := title["model"].(string); ok {
+		cfg["small_model"] = m
+	}
+	return cfg
 }
 
 // stripJSONC turns JSON with comments ("//" and "/* */") and trailing

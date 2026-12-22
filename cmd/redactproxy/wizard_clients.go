@@ -533,6 +533,12 @@ func writeOpenCodeConfig(r *bufio.Reader, cwd string, spec openCodeSpec) (wrote,
 		search = "web search allowed"
 	}
 	fmt.Printf("wrote %s (provider %s through http://%s, sharing off, %s)\n", path, provider, spec.listen, search)
+	for _, name := range openCodeConfigFiles {
+		if _, err := os.Stat(filepath.Join(cwd, ".opencode", name)); err == nil {
+			fmt.Printf("NOTE: OpenCode also reads %s, which wins over this file.\n", filepath.Join(cwd, ".opencode", name))
+			fmt.Println("Make sure it sets no provider, model or sharing of its own; the proxy checks at startup.")
+		}
+	}
 	_, keySaved = options["apiKey"]
 	if keySaved {
 		fmt.Printf("%s holds your %s key: keep it out of version control.\n", path, spec.keyName)
@@ -619,11 +625,11 @@ func migrateLegacyZAIClaudeBaseURL(cwd, listen string) {
 	fmt.Printf("updated env.ANTHROPIC_BASE_URL in %s to http://%s%s, to match the new upstream\n", path, listen, zaiAnthropicPath)
 }
 
-// openCodeZAIThroughProxy reports whether cwd's opencode.json has one of
+// openCodeZAIThroughProxy reports whether cwd's OpenCode config has one of
 // the z.ai providers the wizard writes pointing at the proxy.
 func openCodeZAIThroughProxy(cwd, listen string) bool {
-	data, err := os.ReadFile(filepath.Join(cwd, "opencode.json"))
-	if err != nil {
+	data, _ := openCodeConfigAt(cwd)
+	if data == nil {
 		return false
 	}
 	var cfg struct {
@@ -644,11 +650,11 @@ func openCodeZAIThroughProxy(cwd, listen string) bool {
 	return false
 }
 
-// openCodeThroughProxy reports whether cwd's opencode.json has any
+// openCodeThroughProxy reports whether cwd's OpenCode config has any
 // provider pointing at this proxy at listen.
 func openCodeThroughProxy(cwd, listen string) bool {
-	data, err := os.ReadFile(filepath.Join(cwd, "opencode.json"))
-	if err != nil {
+	data, _ := openCodeConfigAt(cwd)
+	if data == nil {
 		return false
 	}
 	var cfg struct {
