@@ -279,7 +279,10 @@ func (e *Engine) tokenizeKept(text string) (string, []string, error) {
 	// must not find a token in it instead (see tokenizeEscapedDots).
 	if strings.Contains(result, `\.`) {
 		var keptEsc []string
-		result, keptEsc = e.tokenizeEscapedDots(result)
+		result, keptEsc, err = e.tokenizeEscapedDots(result)
+		if err != nil {
+			return "", nil, err
+		}
 		kept = append(kept, keptEsc...)
 	}
 
@@ -1064,9 +1067,12 @@ var escapedDotsRe = regexp.MustCompile(`[A-Za-z0-9-]+(?:\\{1,2}\.[A-Za-z0-9-]+)+
 // already hold placeholders; one is changed only if the result restores
 // to what the run itself restores to, ASCII case aside: a domain comes
 // back in lower case, as it does written with plain dots. It also
-// returns the kept values of the runs it tokenized (see anyKnownNow).
-func (e *Engine) tokenizeEscapedDots(text string) (string, []string) {
+// returns the kept values of the runs it tokenized (see anyKnownNow). An
+// error means a value was found that could not be replaced; the caller
+// must block the text, as for the same value written with plain dots.
+func (e *Engine) tokenizeEscapedDots(text string) (string, []string, error) {
 	var kept []string
+	var firstErr error
 	out := escapedDotsRe.ReplaceAllStringFunc(text, func(m string) string {
 		esc := m[strings.IndexByte(m, '\\'):]
 		esc = esc[:strings.IndexByte(esc, '.')]
@@ -1074,18 +1080,35 @@ func (e *Engine) tokenizeEscapedDots(text string) (string, []string) {
 		if strings.Contains(plain, "\\") {
 			return m // mixed escaping; leave it
 		}
+		if firstErr != nil {
+			return m
+		}
 		out, k, err := e.tokenizeKept(plain)
-		if err != nil || out == plain {
+		if err != nil {
+			firstErr = err
+			return m
+		}
+		if out == plain {
 			return m
 		}
 		escaped := strings.ReplaceAll(out, ".", esc+".")
-		if !strings.EqualFold(e.Detokenize(escaped), e.Detokenize(m)) {
-			return m
+		if real := e.Detokenize(m); !strings.EqualFold(e.Detokenize(escaped), real) {
+			// Something in it was found but would not come back the same
+			// this way. Replace the run as one opaque value, which does.
+			whole, _, err := e.applyDetections(m, []Detection{simpleDetection(0, len(m), real, tokenstore.EntityCustomBlock)})
+			if err != nil {
+				firstErr = err
+				return m
+			}
+			return whole
 		}
 		kept = append(kept, k...)
 		return escaped
 	})
-	return out, kept
+	if firstErr != nil {
+		return "", nil, firstErr
+	}
+	return out, kept, nil
 }
 
 // escapedDotRunRe finds a domain or IPv4 placeholder written with its
