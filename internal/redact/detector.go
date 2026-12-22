@@ -410,7 +410,7 @@ func (d domainDetector) Detect(text string) ([]Detection, error) {
 				Start: matchStart, End: end,
 				Lookups:           []lookup{{Real: registrable, Type: tokenstore.EntityDomain}},
 				Format:            func(tokens []string) string { return repl.format(tokens[0]) },
-				PreserveIfUnknown: isPathSegmentPosition(text, matchStart),
+				PreserveIfUnknown: isPathSegmentPosition(text, matchStart) || !d.forceAsDomain[registrable] && looksLikeCodeMember(text, matchStart, end),
 			}, parts.subdomainPrefix))
 			continue
 		}
@@ -921,6 +921,55 @@ func isCodeObjectAccess(candidate string) bool {
 	name, rest, ok := strings.Cut(candidate, ".")
 	return ok && codeObjectNames[name] && !strings.Contains(rest, ".") && !commonDomainTLDs[rest]
 }
+
+// looksLikeCodeMember reports whether text[start:end], found as a domain,
+// is far more likely a member access in code: a logger's "log.info", a
+// lower-case name with a capitalised member ("errors.Is", "p.Internal"),
+// or a one-letter object ("r.mu", "e.to"). In ordinary source these made up most of what was replaced. Such a match
+// is kept only while its domain is unknown (PreserveIfUnknown): once
+// "acme.bank" was seen as a host, "acme.Bank" is replaced too.
+//
+// Written as a URL or email host, or followed by a path or a port, it is
+// a host whatever its spelling. "acme.Com" and "x.ai" stay domains, by
+// their suffix.
+func looksLikeCodeMember(text string, start, end int) bool {
+	if start > 0 && strings.IndexByte("/@", text[start-1]) >= 0 {
+		return false
+	}
+	if rest := text[end:]; rest != "" && (rest[0] == '/' || rest[0] == ':' && len(rest) > 1 && '0' <= rest[1] && rest[1] <= '9') {
+		return false
+	}
+	labels := strings.Split(text[start:end], ".")
+	n := len(labels)
+	if n < 2 {
+		return false
+	}
+	last, prev := labels[n-1], labels[n-2]
+	if last == "" || prev == "" {
+		return false
+	}
+	low := strings.ToLower(last)
+	if low == "info" && loggerNames[strings.ToLower(prev)] {
+		return true
+	}
+	if commonDomainTLDs[low] || low == "local" || low == "me" {
+		return false
+	}
+	if n != 2 {
+		return false
+	}
+	if len(prev) == 1 && isASCIILetter(prev[0]) {
+		return true
+	}
+	if 'A' <= last[0] && last[0] <= 'Z' && prev == strings.ToLower(prev) {
+		// A two-letter suffix is a country's, and a client's domain can be
+		// typed "acme.De"; only the ones that are Go's and C#'s own names.
+		return len(last) > 2 || last == "Is" || last == "As" || last == "Id" || last == "To"
+	}
+	return false
+}
+
+var loggerNames = map[string]bool{"log": true, "logger": true, "logging": true, "console": true}
 
 // commonDomainTLDs are suffixes where "<codeObjectName>.<suffix>" is far
 // more likely a real site ("performance.com", "location.io") than code.
