@@ -912,6 +912,12 @@ func resolveOverlaps(dets []Detection) []Detection {
 		if c := cmp.Compare(a.Start, b.Start); c != 0 {
 			return c
 		}
+		if a.exact != b.exact {
+			if a.exact {
+				return -1
+			}
+			return 1
+		}
 		return cmp.Compare(b.End-b.Start, a.End-a.Start) // longest match first
 	})
 

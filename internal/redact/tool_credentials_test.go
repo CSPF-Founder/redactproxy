@@ -31,3 +31,20 @@ func TestToolFlagPasswords(t *testing.T) {
 		"nxc smb dc -u a -p ''", "nxc smb dc -u a -p PASSWORD",
 	))
 }
+
+func TestImpacketTargetPasswords(t *testing.T) {
+	runLeakCases(t, []leakCase{
+		{"host", "secretsdump.py corp/alice:Summer2024!@10.1.2.3", []string{"Summer2024!", "10.1.2.3"}, []string{"corp/alice:"}},
+		{"at sign inside", "psexec.py 'corp/alice:P@ss w0rd'@10.1.2.3", []string{"P@ss w0rd"}, nil},
+		{"at sign, one word", "impacket-wmiexec corp/alice:P@ssw0rd@dc", []string{"P@ss", "w0rd"}, []string{"@dc"}},
+		{"no domain", "impacket-mssqlclient sa:Summer2024@dc -windows-auth", []string{"Summer2024"}, []string{" -windows-auth"}},
+		{"no host", "GetUserSPNs.py corp/alice:Summer2024 -dc-ip x -request", []string{"Summer2024"}, []string{" -dc-ip x -request"}},
+		{"options first", "python3 getTGT.py -dc-ip x 'corp/alice:Summer 2024'", []string{"Summer 2024"}, nil},
+		{"host with a public suffix", "smbclient.py corp/alice:Summer2024@dc01.corpx.com", []string{"Summer2024", "corpx"}, nil},
+	})
+	runLeakCases(t, same(
+		"secretsdump.py corp/alice@dc -no-pass", "getST.py -spn MSSQLSvc/sql:1433 corp/svc -no-pass",
+		"secretsdump.py corp/alice:$PASS@dc", "secretsdump.py domain/user:password@host",
+		"run.py nginx:latest@sha256", "see services.py line 12: it returns user@host",
+	))
+}

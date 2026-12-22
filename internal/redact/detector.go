@@ -73,6 +73,10 @@ type Detection struct {
 	// hostIP is set on a domain or email detection whose host carries an
 	// IPv4 address, for the allow list; see withHostIP and filterAllowed.
 	hostIP *hostIP
+	// exact marks a match whose position settles where it ends: it wins
+	// over a longer one from the same start. In "alice:Pass2024@host.com"
+	// after an Impacket script the password is no email's local part.
+	exact bool
 }
 
 // simpleDetection builds a Detection with exactly one lookup and no
@@ -2340,7 +2344,9 @@ func (passwordDetector) Detect(text string) ([]Detection, error) {
 	}
 	for _, find := range unlabelledPasswords {
 		for _, s := range find(text) {
-			out = append(out, simpleDetection(s[0], s[1], text[s[0]:s[1]], tokenstore.EntityPassword))
+			d := simpleDetection(s[0], s[1], text[s[0]:s[1]], tokenstore.EntityPassword)
+			d.exact = true
+			out = append(out, d)
 		}
 	}
 	return out, nil

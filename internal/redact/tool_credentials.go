@@ -18,6 +18,7 @@ import (
 var unlabelledPasswords = []func(text string) [][2]int{
 	loginLinePasswords,
 	toolFlagPasswords,
+	impacketTargetPasswords,
 }
 
 // isLiteralPassword reports whether val, found by position, is a password
@@ -126,4 +127,112 @@ func shellWord(text string, pos int) (start, end int, quoted bool) {
 		n = len(text) - pos
 	}
 	return pos, unescapedEnd(text, pos, pos+n), false
+}
+
+// --- Impacket target ---
+
+// impacketScripts are the Impacket scripts that take a target, in lower
+// case. Packages install them as "impacket-secretsdump" too.
+var impacketScripts = map[string]bool{
+	"addcomputer": true, "atexec": true, "changepasswd": true, "dacledit": true, "dcomexec": true, "dpapi": true,
+	"exchanger": true, "finddelegation": true, "get-gpppassword": true, "getadcomputers": true, "getadusers": true,
+	"getlapspassword": true, "getnpusers": true, "getpac": true, "getst": true, "gettgt": true, "getuserspns": true,
+	"lookupsid": true, "mssqlclient": true, "net": true, "netview": true, "owneredit": true, "psexec": true,
+	"rbcd": true, "rdp_check": true, "reg": true, "rpcdump": true, "samedit": true, "samrdump": true,
+	"secretsdump": true, "services": true, "smbclient": true, "smbexec": true, "smbpasswd": true, "tstool": true,
+	"wmiexec": true, "wmipersist": true, "wmiquery": true,
+}
+
+// impacketArgs returns the [start, end) spans of the command lines after
+// an Impacket script's name. A search by hand, since a pattern of all the
+// names is slow on text full of other Python files.
+func impacketArgs(text string) (out [][2]int) {
+	isName := func(c byte) bool { return isAlnumByte(c) || c == '-' || c == '_' }
+	add := func(start int) {
+		if start >= len(text) || text[start] != ' ' && text[start] != '\t' {
+			return
+		}
+		end := start
+		for end < len(text) && end-start < 600 {
+			c := text[end]
+			if c == '|' || c == ';' || c == '\n' && text[end-1] != '\\' && !strings.HasSuffix(text[:end], "\\\r") {
+				break
+			}
+			end++
+		}
+		out = append(out, [2]int{start, end})
+	}
+	for pos := 0; ; {
+		i := strings.Index(text[pos:], ".py")
+		if i < 0 {
+			break
+		}
+		dot := pos + i
+		start := dot
+		for start > 0 && isName(text[start-1]) {
+			start--
+		}
+		pos = dot + 3
+		if impacketScripts[strings.ToLower(text[start:dot])] {
+			add(pos)
+		}
+	}
+	const prefix = "impacket-"
+	for pos := 0; ; {
+		i := strings.Index(text[pos:], prefix)
+		if i < 0 {
+			break
+		}
+		pos += i + len(prefix)
+		end := pos
+		for end < len(text) && isName(text[end]) {
+			end++
+		}
+		if impacketScripts[strings.ToLower(text[pos:end])] {
+			add(end)
+		}
+		pos = end
+	}
+	return out
+}
+
+// impacketTargetRe is the target, "[[domain/]user:password@]host", up to
+// the password.
+var impacketTargetRe = regexp.MustCompile(`(?:^|[\s'"])([^\s/@:'"]*/)?[^\s/@:'"-][^\s/@:'"]*:`)
+
+func impacketTargetPasswords(text string) (out [][2]int) {
+	for _, c := range impacketArgs(text) {
+		args := text[c[0]:c[1]]
+		for _, m := range impacketTargetRe.FindAllStringSubmatchIndex(args, -1) {
+			stop, quote := " \t\r\n'\"`", args[m[0]] == '\'' || args[m[0]] == '"'
+			if quote {
+				stop = args[m[0]:m[0]+1] + "\n"
+			}
+			val, rest := args[m[1]:], ""
+			if n := strings.IndexAny(val, stop); n >= 0 {
+				val, rest = val[:n], val[n+1:]
+			}
+			if !quote {
+				val = val[:unescapedEnd(val, 0, len(val))]
+			}
+			// The password may hold an "@" itself: the last one ends it,
+			// which may stand after the quote ('user:pass'@host).
+			at := strings.LastIndexByte(val, '@')
+			if quote && strings.HasPrefix(rest, "@") {
+				at = len(val)
+			}
+			if at >= 0 {
+				val = val[:at]
+			}
+			// Without "@host" (GetUserSPNs, getTGT) only domain/user:password
+			// counts, and digits alone are an SPN's port.
+			if at < 0 && (m[2] < 0 || strings.Trim(val, "0123456789") == "") {
+				continue
+			}
+			if isLiteralPassword(val) && !strings.HasPrefix(val, "//") {
+				out = append(out, [2]int{c[0] + m[1], c[0] + m[1] + len(val)})
+			}
+		}
+	}
+	return out
 }
