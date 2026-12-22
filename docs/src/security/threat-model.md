@@ -1,8 +1,8 @@
 # Threat model
 
 This page states what redactproxy is designed to do, against what, and
-under which assumptions. Read it with [Known gaps](./gaps.md), which is
-the same subject from the other direction.
+under which assumptions. Read it with [Coverage and limits](./gaps.md), which is
+the same subject entry by entry, with what to do about each.
 
 ## What it defends against
 
@@ -26,7 +26,12 @@ Concretely, redactproxy is designed to keep these off the wire:
 
 The full list is in [Detector categories](../reference/categories.md).
 
-## What it does not defend against
+<a id="what-it-does-not-defend-against"></a>
+
+## Scope
+
+Add client names with `rules block` before you start. A name has no shape
+to detect.
 
 It is **not** a data loss prevention system, a network control, or a
 sandbox. The proxy has no opinion about what the agent does, restricts
@@ -60,9 +65,9 @@ reaches a third party, not to withhold anything from the operator.
    treated as a finding about this tool, which is why `go.mod` pins a
    patch-level Go version and CI runs `govulncheck`.
 4. **Detection is regex-based, so coverage is shape-based.** Anything
-   without a recognizable shape is not detected. This is the single
-   largest assumption and the source of most entries in
-   [Known gaps](./gaps.md).
+   without a recognizable shape needs a rule. This is the largest
+   assumption and the source of most entries in
+   [Coverage and limits](./gaps.md).
 
 ## Design properties you can rely on
 
@@ -80,7 +85,7 @@ reason: a real value sliced out of it would corrupt whatever it was
 later substituted back into.
 
 **Tokens cannot be confused with real values.** Every placeholder shape
-is structurally guaranteed never to collide with something real: the
+is built so that it cannot collide with something real: the
 fake IPv4 range is RFC 2544 benchmarking space, phone placeholders use
 the reserved 555-01XX exchange, Aadhaar placeholders start with a digit
 UIDAI never issues, and credential placeholders embed `FAKE` in a
@@ -118,11 +123,11 @@ explicitly, because they look like they should be covered:
   providers, and web search. What configuration can close, the wizard
   closes. See [Configuring Claude Code](../claude-code.md) and
   [Configuring OpenCode](../opencode.md).
-- **The Messages API `system` field.** Left exactly as the agent sent
-  it, so Claude Code's own prompt is never altered. An agent that puts
-  project text there, as OpenCode does on the Messages API, sends it
-  unredacted. See
-  [Known gaps](./gaps.md#the-messages-api-system-prompt).
+- **The Messages API `system` field.** It is checked but not rewritten.
+  With Claude Code the proxy warns you and sends it; other agents are
+  refused if client data is found. An agent such as OpenCode puts project
+  text there on the Messages API. See
+  [Coverage and limits](./gaps.md#the-messages-api-system-prompt).
 - **HTTP headers.** Forwarded verbatim, never inspected. This is what
   makes credential passthrough work; it also means anything you put in a
   header is not redacted.
@@ -131,6 +136,31 @@ explicitly, because they look like they should be covered:
   the agent's settings and notes at startup to check them. Only the
   wizard and `redactproxy memory` write the agent files: `CLAUDE.md`,
   `.claude/settings.local.json`, `AGENTS.md` and `opencode.json`.
+
+## How it is tested
+
+Everything here is in the repository and can be run from a clone (see
+[CONTRIBUTING.md](https://github.com/CSPF-Founder/redactproxy/blob/main/CONTRIBUTING.md)):
+
+- **Realistic tool output.** A corpus modelled on nmap, whois, dig,
+  gobuster and Metasploit output, with made-up targets, plus cases for
+  Impacket, netexec, hashcat, SNMP and others. It also checks that one
+  value gets the same placeholder across tools.
+- **False-alarm cases.** Version numbers, file names, code, hashes, Git
+  commits, certificates and images that must stay as they are.
+- **Exact restore.** Every detector is run through the same checks: the
+  value is gone from what is sent, comes back as it was, and a second
+  pass changes nothing. The same values are also tried inside JSON, log
+  lines, URLs and HTML.
+- **Streaming.** Replies are cut at every position, one character at a
+  time, and must come back as if they had arrived whole.
+- **Failure.** A detector or store that fails must block the request, and
+  a process killed in the middle of a write must not lose a mapping.
+- **Fuzzing.** Fuzz targets for detection, request walking, streaming,
+  rules and storage. Their saved inputs run with every test run; the open
+  search is `make fuzz`, and a CI job.
+- **Race tests.** CI runs all tests under Go's race detector on every
+  change.
 
 ## Reporting a leak
 
