@@ -20,6 +20,7 @@ var unlabelledPasswords = []func(text string) [][2]int{
 	toolFlagPasswords,
 	impacketTargetPasswords,
 	sshpassPasswords,
+	elementPasswords,
 }
 
 // isLiteralPassword reports whether val, found by position, is a password
@@ -248,4 +249,23 @@ func sshpassPasswords(text string) [][2]int {
 		return nil
 	}
 	return shellPasswords(text, sshpassRe)
+}
+
+// --- XML element ---
+
+// passwordElementRe is <password>...</password>, any element name ending
+// in a password word, and unattend.xml's <Password><Value>...</Value>.
+var passwordElementRe = regexp.MustCompile(`<(?:[\w-]+:)?[\w.-]*(?i:password|passwd|passphrase|pwd)(?:[ \t][^<>\n]{0,200})?>(?:\s*<(?i:value)>)?[ \t]*([^<>\n]{4,200})</`)
+
+func elementPasswords(text string) (out [][2]int) {
+	if !strings.Contains(text, "</") {
+		return nil
+	}
+	for _, m := range passwordElementRe.FindAllStringSubmatchIndex(text, -1) {
+		val := strings.TrimRight(text[m[2]:m[3]], " \t\r")
+		if isLiteralPassword(val) {
+			out = append(out, [2]int{m[2], m[2] + len(val)})
+		}
+	}
+	return out
 }

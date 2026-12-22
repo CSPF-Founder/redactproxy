@@ -57,3 +57,16 @@ func TestSshpassPasswords(t *testing.T) {
 	})
 	runLeakCases(t, same("sshpass -p <PASS> ssh dc", `sshpass -p "$PASS" ssh dc`, "sshpass -p '{password}' ssh dc", "sshpass -f file ssh -p 2222 dc", "sshpass -e ssh dc"))
 }
+
+func TestElementPasswords(t *testing.T) {
+	runLeakCases(t, []leakCase{
+		{"plain", "<password>Summer2024!</password>", []string{"Summer2024!"}, []string{"<password>", "</password>"}},
+		{"letters", "<DbPassword>changeme</DbPassword>", []string{"changeme"}, nil},
+		{"attribute", `<ns:pwd type="x"> Summer 2024 </ns:pwd>`, []string{"Summer 2024"}, []string{`"> `, " </ns:pwd>"}},
+		{"unattend", "<Password>\n  <Value>Summer2024</Value>\n  <PlainText>true</PlainText>", []string{"Summer2024"}, []string{"<PlainText>true<"}},
+		{"entity", "<password>Summer&amp;2024</password>", []string{"Summer", "2024"}, nil},
+		{"in JSON", `{"x":"<password>Summer2024!<\/password>"}`, []string{"Summer2024!"}, nil},
+	})
+	runLeakCases(t, same("<password>${db.password}</password>", "<password>string</password>", "<password></password>",
+		"<password>#{pw}</password>", "<passwordPolicy>strict</passwordPolicy>", "<b>password</b> reset</a>"))
+}
