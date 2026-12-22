@@ -316,6 +316,11 @@ which case it is:
   `redactproxy rules images allow`. The attachment stays in the
   conversation and is resent with every request, so start a new
   conversation (or rewind to before it) rather than retrying.
+- **`the link holds client data`**: media is allowed, but the request
+  gives a link to it instead of the file, and the link names something
+  the proxy would redact. Download the file and attach it, or
+  `redactproxy rules allow` the host if it is not client data. As above,
+  the link stays in the conversation.
 - **`... is not an API it can redact`**, or **`the OpenAI Responses API
   is not supported`**: the agent sent a body to a path the proxy has no
   walker for. Point it at Chat Completions or the Messages API. See

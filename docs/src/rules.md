@@ -268,6 +268,12 @@ an image (or a file, video or recording) is in it, every later request
 carries it again and is refused too. Start a new conversation, or rewind
 to before the attachment if the agent can.
 
+Allowing one does not cover a link to it. If the request gives an
+address for the provider to download the image or file from, and the
+address holds something the proxy would redact, the request is refused:
+a redacted link would not load. Download the file and attach it instead,
+or `rules allow` the host if it is not client data.
+
 Allow one only for an engagement where it can't carry client data, or
 for a short task, and block it again afterwards. To have the agent read
 a client PDF, extract the text locally (`pdftotext report.pdf
