@@ -92,6 +92,9 @@ func tokenize(raw []byte, tf func(string) (string, error), field FieldTransform)
 	if err := checkBody(raw); err != nil {
 		return nil, err
 	}
+	if where := oddContent(gjson.ParseBytes(raw)); where != "" {
+		return nil, shapeErrorf("%s has a \"content\" that is neither a string nor an array", where)
+	}
 	paths, inputPaths, unknownType := collectPaths(raw)
 	if unknownType != "" {
 		return nil, shapeErrorf("request body contains an unrecognized content block type %q; blocking rather than risking unredacted content reaching the model", unknownType)
@@ -118,6 +121,28 @@ func tokenize(raw []byte, tf func(string) (string, error), field FieldTransform)
 		}
 	}
 	return apply(out, tool, inputPaths, tf)
+}
+
+// oddContent names the first message whose content no walker reads: a
+// single block sent without its list, say, would go upstream unscanned.
+func oddContent(root gjson.Result) (where string) {
+	check := func(prefix string, obj gjson.Result) {
+		obj.Get("messages").ForEach(func(i, msg gjson.Result) bool {
+			c := msg.Get("content")
+			if c.IsObject() {
+				where = fmt.Sprintf("%smessage %d", prefix, i.Int())
+			}
+			return where == ""
+		})
+	}
+	check("", root)
+	root.Get("requests").ForEach(func(i, req gjson.Result) bool {
+		if where == "" {
+			check(fmt.Sprintf("request %d, ", i.Int()), req.Get("params"))
+		}
+		return where == ""
+	})
+	return where
 }
 
 // toolResultPathRe matches the path of a string inside a content block's
@@ -1340,9 +1365,26 @@ func collectSchemaPaths(schema gjson.Result, path string, paths *[]string) {
 			} else {
 				collectSchemaPaths(val, sub, paths)
 			}
+		default:
+			// "$comment", and what editors and generators add
+			// ("markdownDescription", "x-...").
+			if !schemaProtocolKeys[k] {
+				collectLeafStrings(val, sub, paths)
+			}
 		}
 		return true
 	})
+}
+
+// schemaProtocolKeys are the JSON Schema keywords whose strings decide
+// what validates or how the schema is put together.
+var schemaProtocolKeys = map[string]bool{
+	"type": true, "format": true, "pattern": true, "required": true, "nullable": true,
+	"dependentRequired": true, "dependencies": true, "discriminator": true,
+	"contentEncoding": true, "contentMediaType": true, "contentSchema": true,
+	"unevaluatedItems": true, "unevaluatedProperties": true, "additionalItems": true,
+	"id": true, "$id": true, "$ref": true, "$schema": true, "$anchor": true, "$vocabulary": true,
+	"$dynamicRef": true, "$dynamicAnchor": true, "$recursiveRef": true, "$recursiveAnchor": true,
 }
 
 // safeguardProtocolKeys are the keys under "safeguards" whose values

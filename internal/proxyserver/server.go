@@ -540,11 +540,13 @@ func (s *Server) proxyBuffered(w http.ResponseWriter, resp *http.Response, path 
 	}
 
 	outBody := body
-	switch ct := resp.Header.Get("Content-Type"); {
+	ct := resp.Header.Get("Content-Type")
+	isJSON := looksLikeJSON(ct) || !looksLikeJSONLines(ct) && startsLikeJSON(body) // some servers label it text/plain
+	switch {
 	case len(body) == 0:
-	case looksLikeJSON(ct) && isChatCompletions(path):
+	case isJSON && isChatCompletions(path):
 		outBody = jsonwalk.DetokenizeChatResponse(body, s.engine.Detokenize)
-	case looksLikeJSON(ct):
+	case isJSON:
 		outBody = jsonwalk.Detokenize(body, s.engine.Detokenize)
 	case looksLikeJSONLines(ct):
 		// A batch's results: one JSON document per line, each wrapping

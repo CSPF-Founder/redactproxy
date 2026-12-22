@@ -62,6 +62,7 @@ var chatTopLevelFields = map[string]bool{
 var chatMessageFields = map[string]bool{
 	"role": true, "content": true, "name": true, "tool_calls": true,
 	"tool_call_id": true, "refusal": true, "reasoning_content": true,
+	"reasoning": true, "annotations": true,
 	"function_call": true, "audio": true,
 }
 
@@ -86,6 +87,25 @@ func isScalar(v gjson.Result) bool {
 		return true
 	}
 	return false
+}
+
+// holdsNoText reports whether v, an unrecognized field's value, has no
+// string in it at any depth: numbers, switches and empty lists, such as
+// vLLM's "chat_template_kwargs": {"enable_thinking": false}. An object's
+// keys are names the client's code chose, like the field's own.
+func holdsNoText(v gjson.Result) bool {
+	if isScalar(v) {
+		return true
+	}
+	if !v.IsObject() && !v.IsArray() {
+		return false
+	}
+	ok := true
+	v.ForEach(func(_, child gjson.Result) bool {
+		ok = holdsNoText(child)
+		return ok
+	})
+	return ok
 }
 
 // TokenizeChat is Tokenize for a Chat Completions request body. It fails
@@ -275,7 +295,7 @@ func collectChatRequest(root gjson.Result) (c chatPaths, problem string) {
 		return c, "body is not a JSON object"
 	}
 	root.ForEach(func(k, v gjson.Result) bool {
-		if !chatTopLevelFields[k.String()] && !isScalar(v) {
+		if !chatTopLevelFields[k.String()] && !holdsNoText(v) {
 			problem = fmt.Sprintf("has an unrecognized top-level field %q", k.String())
 		}
 		return problem == ""
@@ -305,6 +325,19 @@ func collectChatRequest(root gjson.Result) (c chatPaths, problem string) {
 		c.text = append(c.text, "user")
 	case u.Exists() && u.Type != gjson.Null:
 		return c, `has a "user" that is not a string`
+	}
+	// A cache key only has to stay the same from turn to turn, which its
+	// placeholder does; clients build it from a folder or session name.
+	switch k := root.Get("prompt_cache_key"); {
+	case k.Type == gjson.String:
+		c.text = append(c.text, "prompt_cache_key")
+	case k.Exists() && k.Type != gjson.Null:
+		return c, `has a "prompt_cache_key" that is not a string`
+	}
+	for _, f := range []string{"model", "service_tier", "reasoning_effort", "verbosity"} {
+		if v := root.Get(f); v.IsObject() || v.IsArray() {
+			return c, fmt.Sprintf("has a %q that is not a plain value", f)
+		}
 	}
 	if p := responseFormatProblem(root.Get("response_format")); p != "" {
 		return c, "has a response_format " + p
@@ -433,7 +466,7 @@ func (c *chatPaths) message(msg gjson.Result, base string) string {
 	}
 	var problem string
 	msg.ForEach(func(k, v gjson.Result) bool {
-		if !chatMessageFields[k.String()] && !isScalar(v) {
+		if !chatMessageFields[k.String()] && !holdsNoText(v) {
 			problem = fmt.Sprintf("has an unrecognized field %q", k.String())
 		}
 		return problem == ""
@@ -478,13 +511,17 @@ func (c *chatPaths) message(msg gjson.Result, base string) string {
 	if id := msg.Get("tool_call_id"); id.Exists() && id.Type != gjson.String {
 		return `has a "tool_call_id" that is not a string`
 	}
-	for _, f := range []string{"refusal", "reasoning_content"} {
+	for _, f := range []string{"refusal", "reasoning_content", "reasoning"} {
 		switch v := msg.Get(f); {
 		case v.Type == gjson.String:
 			c.text = append(c.text, base+"."+f)
 		case v.Exists() && v.Type != gjson.Null:
 			return fmt.Sprintf("has a %q that is not a string", f)
 		}
+	}
+	// Web citations a client sends back with the reply that had them.
+	if an := msg.Get("annotations"); an.Exists() {
+		collectAllStrings(an, base+".annotations", &c.text)
 	}
 	// An assistant message's audio is a reference to earlier audio output,
 	// by id only.
@@ -535,6 +572,9 @@ func (c *chatPaths) contentPart(part gjson.Result, base string) string {
 		if p := shapeProblem(part, "type", typ, "cache_control"); p != "" {
 			return fmt.Sprintf("of type %q has %s", typ, p)
 		}
+		if p := mediaProblem(part.Get(typ)); p != "" {
+			return fmt.Sprintf("of type %q has %s", typ, p)
+		}
 	case "file":
 		// An attached file, a PDF in practice. Its data is passed as it is,
 		// the same as a document block in the Messages walk; its filename
@@ -556,6 +596,25 @@ func (c *chatPaths) contentPart(part gjson.Result, base string) string {
 		return fmt.Sprintf("has an unrecognized type %q", typ)
 	}
 	return ""
+}
+
+// mediaProblem checks what a media part holds: a plain URL string, or an
+// object of the known fields, each a plain value.
+func mediaProblem(m gjson.Result) string {
+	if m.Type == gjson.String {
+		return ""
+	}
+	if p := shapeProblem(m, "url", "detail", "data", "format"); p != "" {
+		return p
+	}
+	var problem string
+	m.ForEach(func(k, v gjson.Result) bool {
+		if !isScalar(v) && v.Type != gjson.String {
+			problem = fmt.Sprintf("a field %q that is not a plain value", k.String())
+		}
+		return problem == ""
+	})
+	return problem
 }
 
 // toolCall collects one entry of an assistant message's tool_calls.
@@ -671,6 +730,9 @@ func responseFormatProblem(rf gjson.Result) string {
 // response needs detokenized. It never reports a problem: the response
 // direction fails open.
 func collectChatResponse(root gjson.Result) (c chatPaths) {
+	if root.Get("error.message").Type == gjson.String {
+		c.text = append(c.text, "error.message")
+	}
 	root.Get("choices").ForEach(func(i, ch gjson.Result) bool {
 		m := ch.Get("message")
 		base := fmt.Sprintf("choices.%d.message", i.Int())
@@ -690,6 +752,9 @@ func collectChatResponse(root gjson.Result) (c chatPaths) {
 			if m.Get(f).Type == gjson.String {
 				c.text = append(c.text, base+"."+f)
 			}
+		}
+		for _, f := range []string{"annotations", "reasoning_details"} {
+			collectAllStrings(m.Get(f), base+"."+f, &c.text)
 		}
 		c.arguments(m.Get("function_call.arguments"), base+".function_call.arguments")
 		m.Get("tool_calls").ForEach(func(j, tc gjson.Result) bool {

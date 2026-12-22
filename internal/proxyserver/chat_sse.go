@@ -48,6 +48,7 @@ type chatChoiceState struct {
 }
 
 type chatToolState struct {
+	id         string
 	args       strings.Builder
 	custom     bool // a custom tool call: its input is plain text, not JSON
 	overflowed bool // see the cap in takeArguments
@@ -228,12 +229,16 @@ func (cs *chatStream) choiceDelta(choice map[string]any) (changed bool, pre map[
 	}
 
 	if calls, ok := delta["tool_calls"].([]any); ok {
-		kept := calls[:0]
+		kept := make([]any, 0, len(calls))
 		for _, c := range calls {
 			call, _ := c.(map[string]any)
 			if call == nil {
 				kept = append(kept, c)
 				continue
+			}
+			if done := cs.replacedCall(st, call); done != nil {
+				changed = true
+				kept = append(kept, done)
 			}
 			if cs.holdArguments(st, call) {
 				changed = true
@@ -265,6 +270,30 @@ func (cs *chatStream) choiceDelta(choice map[string]any) (changed bool, pre map[
 	return changed, pre
 }
 
+// replacedCall returns the held arguments of the call that call takes the
+// index of, or nil. Some servers send every call of a turn under index 0
+// and tell them apart by id alone; held together, two calls' arguments
+// came out as one.
+func (cs *chatStream) replacedCall(st *chatChoiceState, call map[string]any) any {
+	id, _ := call["id"].(string)
+	if _, ok := call["index"]; !ok || id == "" {
+		return nil
+	}
+	ti := jsonIndex(call["index"])
+	ts := st.tools[ti]
+	if ts == nil {
+		st.tools[ti] = &chatToolState{id: id}
+		return nil
+	}
+	if ts.id == "" || ts.id == id {
+		ts.id = id
+		return nil
+	}
+	done := cs.releaseCall(ti, ts)
+	st.tools[ti] = &chatToolState{id: id}
+	return done
+}
+
 // holdArguments moves a tool-call delta's argument fragment into st: a
 // function call's arguments (JSON text) or a custom tool call's input
 // (plain text). It reports whether the delta changed.
@@ -272,6 +301,9 @@ func (cs *chatStream) holdArguments(st *chatChoiceState, call map[string]any) bo
 	field, custom := "arguments", false
 	fn, _ := call["function"].(map[string]any)
 	frag, ok := fn["arguments"].(string)
+	if ok && frag == "" {
+		return false // nothing to hold; "" tells the client the call has begun
+	}
 	if !ok {
 		fn, _ = call["custom"].(map[string]any)
 		if frag, ok = fn["input"].(string); !ok {
@@ -300,9 +332,10 @@ func (cs *chatStream) holdArguments(st *chatChoiceState, call map[string]any) bo
 	ti := jsonIndex(call["index"])
 	ts := st.tools[ti]
 	if ts == nil {
-		ts = &chatToolState{custom: custom}
+		ts = &chatToolState{}
 		st.tools[ti] = ts
 	}
+	ts.custom = custom
 	if ts.overflowed {
 		return false // past the cap: fragments go through as they come
 	}
@@ -329,17 +362,22 @@ func (cs *chatStream) releaseArguments(st *chatChoiceState) []any {
 	for _, ti := range slices.Sorted(maps.Keys(st.tools)) {
 		ts := st.tools[ti]
 		delete(st.tools, ti)
-		if ts.overflowed || ts.args.Len() == 0 {
-			continue
+		if call := cs.releaseCall(ti, ts); call != nil {
+			out = append(out, call)
 		}
-		if ts.custom {
-			out = append(out, map[string]any{"index": ti, "custom": map[string]any{"input": cs.s.engine.Detokenize(ts.args.String())}})
-			continue
-		}
-		args := jsonwalk.DetokenizeJSONText(ts.args.String(), cs.s.engine.Detokenize)
-		out = append(out, map[string]any{"index": ti, "function": map[string]any{"arguments": args}})
 	}
 	return out
+}
+
+func (cs *chatStream) releaseCall(ti int, ts *chatToolState) any {
+	switch {
+	case ts.overflowed || ts.args.Len() == 0:
+		return nil
+	case ts.custom:
+		return map[string]any{"index": ti, "custom": map[string]any{"input": cs.s.engine.Detokenize(ts.args.String())}}
+	}
+	args := jsonwalk.DetokenizeJSONText(ts.args.String(), cs.s.engine.Detokenize)
+	return map[string]any{"index": ti, "function": map[string]any{"arguments": args}}
 }
 
 // flushAll releases everything still held, for a stream that ends without
