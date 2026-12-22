@@ -70,3 +70,17 @@ func TestElementPasswords(t *testing.T) {
 	runLeakCases(t, same("<password>${db.password}</password>", "<password>string</password>", "<password></password>",
 		"<password>#{pw}</password>", "<passwordPolicy>strict</passwordPolicy>", "<b>password</b> reset</a>"))
 }
+
+func TestAttributePasswords(t *testing.T) {
+	runLeakCases(t, []leakCase{
+		{"web.config", `<add key="DbPassword" value="Summer2024!" />`, []string{"Summer2024!"}, []string{`key="DbPassword" value="`, `" />`}},
+		{"single quotes", `<property name='db.password' value='Summer "2024"'/>`, []string{"Summer"}, nil},
+		{"form field", `<input type="hidden" name="user_password" id="p" value="Summer2024">`, []string{"Summer2024"}, nil},
+		{"in JSON", `{"x":"<add key=\"DbPassword\" value=\"Summer2024!\" />"}`, []string{"Summer2024!"}, nil},
+	})
+	runLeakCases(t, same(
+		`<input type="submit" name="change_password" value="Change password">`, `<input name="change_password" value="Change it" type="submit">`,
+		`<add key="showPassword" value="true"/>`, `<add key="DbPassword" value="${DB_PW}"/>`,
+		`<add key="passwordFormat" value="Hashed"/>`, `<input name="password" value="">`,
+	))
+}

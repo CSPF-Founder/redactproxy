@@ -21,6 +21,7 @@ var unlabelledPasswords = []func(text string) [][2]int{
 	impacketTargetPasswords,
 	sshpassPasswords,
 	elementPasswords,
+	attributePasswords,
 }
 
 // isLiteralPassword reports whether val, found by position, is a password
@@ -265,6 +266,36 @@ func elementPasswords(text string) (out [][2]int) {
 		val := strings.TrimRight(text[m[2]:m[3]], " \t\r")
 		if isLiteralPassword(val) {
 			out = append(out, [2]int{m[2], m[2] + len(val)})
+		}
+	}
+	return out
+}
+
+// --- key="...Password" value="..." ---
+
+// passwordAttributeRe is a setting whose name and value are attributes of
+// one element, as in web.config's <add key="DbPassword" value="..."/> or
+// a form's hidden field.
+var passwordAttributeRe = regexp.MustCompile(`<[^<>]{0,200}?[\s](?:key|name|id)[ \t]*=[ \t]*["'][^"'<>\n]{0,80}?(?i:password|passwd|passphrase|pwd|secret)["']([^<>]{0,200}?)\s(?:value)[ \t]*=[ \t]*(?:"([^"\n]{4,200})"|'([^'\n]{4,200})')`)
+
+// controlTypeRe is a form control whose value is a caption, not input.
+var controlTypeRe = regexp.MustCompile(`(?i)\btype[ \t]*=[ \t]*["']?(?:submit|button|reset|checkbox|radio)\b`)
+
+func attributePasswords(text string) (out [][2]int) {
+	if !strings.Contains(text, "value") {
+		return nil
+	}
+	for _, m := range passwordAttributeRe.FindAllStringSubmatchIndex(text, -1) {
+		start, end := m[4], m[5]
+		if start < 0 {
+			start, end = m[6], m[7]
+		}
+		tag := text[m[0]:]
+		if n := strings.IndexByte(tag, '>'); n >= 0 {
+			tag = tag[:n]
+		}
+		if isLiteralPassword(text[start:end]) && !controlTypeRe.MatchString(tag) {
+			out = append(out, [2]int{start, end})
 		}
 	}
 	return out
