@@ -420,6 +420,11 @@ func writeOpenCodeConfig(r *bufio.Reader, cwd string, spec openCodeSpec) (wrote,
 			spec.printValues()
 			return false, false
 		}
+		if cfg == nil { // the file holds "null"
+			fmt.Printf("%s isn't a JSON object; left untouched. Add these settings by hand:\n", path)
+			spec.printValues()
+			return false, false
+		}
 	} else if !os.IsNotExist(err) {
 		fmt.Printf("could not read %s: %v\n", path, err)
 		return false, false

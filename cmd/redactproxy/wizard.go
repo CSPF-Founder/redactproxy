@@ -1038,6 +1038,10 @@ func offerProjectSettingsAt(r *bufio.Reader, cwd, listen, basePath, debugLogPath
 			fmt.Printf("%s already exists but isn't valid JSON (%v); leaving it untouched\n", settingsPath, err)
 			return false
 		}
+		if settings == nil { // the file holds "null"
+			fmt.Printf("%s already exists but isn't a JSON object; leaving it untouched\n", settingsPath)
+			return false
+		}
 	} else if !os.IsNotExist(err) {
 		fmt.Printf("could not read %s: %v\n", settingsPath, err)
 		return false
@@ -1252,6 +1256,9 @@ func addPromptReminderHook(path string) error {
 	settings := map[string]any{}
 	if err := json.Unmarshal(data, &settings); err != nil {
 		return fmt.Errorf("not valid JSON: %w", err)
+	}
+	if settings == nil { // the file holds "null"
+		return errors.New("not a JSON object")
 	}
 	hooks, _ := settings["hooks"].(map[string]any)
 	if hooks == nil {
