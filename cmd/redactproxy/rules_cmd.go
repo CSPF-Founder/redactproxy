@@ -565,6 +565,9 @@ func addRuleValueCore(path string, req ruleAddRequest) error {
 		if !allow && !isRegex && isDomain {
 			printDomainBlockAdvice(value)
 		}
+		if !allow {
+			printNameFormHint(entry, cfg.Block)
+		}
 		return nil
 	})
 }

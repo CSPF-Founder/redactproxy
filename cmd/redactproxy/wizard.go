@@ -116,6 +116,12 @@ func runWizard(args []string) error {
 	// non-domain typed at this prompt is still blocked, just without the
 	// upgrade.
 	total += promptLines(reader, "Domains (one per line, blank line to finish):", "wizard "+dateStr+", domain", true, &newEntries)
+	// Read without the lock, only to leave out questions already settled.
+	var existing []rules.Entry
+	if cfg, err := rules.Load(path); err == nil {
+		existing = cfg.Block
+	}
+	newEntries = append(newEntries, offerNameForms(reader, newEntries, existing, "wizard "+dateStr)...)
 
 	fmt.Println()
 	client := offerClientChoice(reader)
