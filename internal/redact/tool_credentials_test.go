@@ -48,3 +48,12 @@ func TestImpacketTargetPasswords(t *testing.T) {
 		"run.py nginx:latest@sha256", "see services.py line 12: it returns user@host",
 	))
 }
+
+func TestSshpassPasswords(t *testing.T) {
+	runLeakCases(t, []leakCase{
+		{"quoted", "sshpass -p 'Summer 2024!' ssh root@dc", []string{"Summer", "2024!"}, []string{"' ssh "}},
+		{"joined", "sshpass -pSummer2024 ssh -p 2222 dc", []string{"Summer2024"}, []string{"-p 2222"}},
+		{"verbose", "sshpass -v -p Summer2024 scp a dc:", []string{"Summer2024"}, nil},
+	})
+	runLeakCases(t, same("sshpass -p <PASS> ssh dc", `sshpass -p "$PASS" ssh dc`, "sshpass -p '{password}' ssh dc", "sshpass -f file ssh -p 2222 dc", "sshpass -e ssh dc"))
+}

@@ -19,6 +19,7 @@ var unlabelledPasswords = []func(text string) [][2]int{
 	loginLinePasswords,
 	toolFlagPasswords,
 	impacketTargetPasswords,
+	sshpassPasswords,
 }
 
 // isLiteralPassword reports whether val, found by position, is a password
@@ -235,4 +236,16 @@ func impacketTargetPasswords(text string) (out [][2]int) {
 		}
 	}
 	return out
+}
+
+// --- sshpass ---
+
+// sshpassRe is sshpass up to its password, which may follow -p directly.
+var sshpassRe = regexp.MustCompile(`\bsshpass[ \t]+(?:-v[ \t]+|-P[ \t]*\S+[ \t]+)*-p[ \t]*`)
+
+func sshpassPasswords(text string) [][2]int {
+	if !strings.Contains(text, "sshpass") {
+		return nil
+	}
+	return shellPasswords(text, sshpassRe)
 }
