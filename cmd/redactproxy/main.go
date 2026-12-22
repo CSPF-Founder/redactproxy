@@ -99,6 +99,8 @@ func run(args []string) error {
 			return runTokens(args[1:])
 		case "memory":
 			return runMemory(args[1:])
+		case "check":
+			return runCheck(args[1:])
 		case "version", "-version", "--version":
 			// Handled here rather than as a runProxy flag so that it
 			// answers identically whether it's typed as a subcommand or a
@@ -129,7 +131,7 @@ func run(args []string) error {
 			// defaults, which in a folder with an existing engagement
 			// marker looks like a normal successful start.
 			if !strings.HasPrefix(args[0], "-") {
-				return fmt.Errorf("unknown subcommand %q (want wizard, rules, tokens, memory, or a proxy flag, which starts with a dash; run 'redactproxy -h' for usage)", args[0])
+				return fmt.Errorf("unknown subcommand %q (want wizard, rules, tokens, memory, check, or a proxy flag, which starts with a dash; run 'redactproxy -h' for usage)", args[0])
 			}
 		}
 	}
@@ -150,6 +152,7 @@ Usage:
                                     attachments|images|video|audio allow|block
   redactproxy tokens <subcommand>  show|remove against an engagement's already-minted token store
   redactproxy memory [--write ...] print (or write) the placeholder note for CLAUDE.md or AGENTS.md
+  redactproxy check [file]         show a file or stdin as the provider would see it
   redactproxy version              print the build this binary was made from
 
 Run any of the above with -h for its own flags, e.g. 'redactproxy wizard -h'.
