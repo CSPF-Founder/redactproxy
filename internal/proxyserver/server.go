@@ -286,6 +286,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			BlockImages:      s.blockImages.Load(),
 			BlockVideo:       s.blockVideo.Load(),
 			BlockAudio:       s.blockAudio.Load(),
+			LinkHoldsData:    s.linkHoldsData,
 		})
 		if errors.Is(err, jsonwalk.ErrAttachmentBlocked) {
 			s.logger.Warn("request blocked: it carries a file attachment and this engagement blocks attachments", "err", err, "path", r.URL.Path)
@@ -305,6 +306,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, jsonwalk.ErrImageBlocked) {
 			s.logger.Warn("request blocked: it carries an image and this engagement blocks images", "err", err, "path", r.URL.Path)
 			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: this engagement does not allow images, because what they show cannot be redacted. Remove the image, or allow them with `redactproxy rules images allow`")
+			return
+		}
+		if errors.Is(err, jsonwalk.ErrMediaLink) {
+			s.logger.Warn("request blocked: it links to an image or file at an address this proxy would redact", "err", err, "path", r.URL.Path)
+			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: the request links to an image, video, audio or file, and the link holds client data. The provider needs the real link to download it, so it cannot be redacted. Download the file and attach it instead, or `redactproxy rules allow` the host if it is not client data. The link stays in the conversation: start a new one, or rewind to before it")
 			return
 		}
 		if err != nil {
@@ -371,6 +377,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.proxyBuffered(w, resp, r.URL.Path)
+}
+
+// linkHoldsData reports whether link holds anything the engine would
+// redact.
+func (s *Server) linkHoldsData(link string) (bool, error) {
+	found, err := s.engine.Find(link)
+	return len(found) > 0, err
 }
 
 // browserOriginProblem reports why r looks like it was sent by a web

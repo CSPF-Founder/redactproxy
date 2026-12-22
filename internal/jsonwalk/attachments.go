@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/tidwall/gjson"
 )
@@ -38,7 +39,15 @@ type Options struct {
 	// BlockAudio blocks any request carrying audio: a Chat Completions
 	// input_audio part. Recorded speech can name clients and hosts.
 	BlockAudio bool
+	// LinkHoldsData, if set, is asked about each link to media that is
+	// let through. The provider downloads the media from the link, so it
+	// cannot be redacted: a link holding client data blocks the request.
+	LinkHoldsData func(link string) (bool, error)
 }
+
+// ErrMediaLink is returned, wrapped, when Options.LinkHoldsData stops a
+// request.
+var ErrMediaLink = errors.New("request links to media at an address that holds client data")
 
 // ErrAttachmentBlocked is returned, wrapped, when Options.BlockAttachments
 // stops a request.
@@ -73,6 +82,11 @@ func TokenizeWith(raw []byte, tf func(string) (string, error), opts Options) ([]
 	); err != nil {
 		return nil, err
 	}
+	if !opts.BlockAttachments || !opts.BlockImages {
+		if err := checkLinks(raw, messagesLink, opts.LinkHoldsData); err != nil {
+			return nil, err
+		}
+	}
 	return tokenize(raw, tf, opts.Field)
 }
 
@@ -87,6 +101,11 @@ func TokenizeChatWith(raw []byte, tf func(string) (string, error), opts Options)
 		mediaCheck{opts.BlockAudio, isChatPart("input_audio"), ErrAudioBlocked},
 	); err != nil {
 		return nil, err
+	}
+	if !opts.BlockAttachments || !opts.BlockImages || !opts.BlockVideo || !opts.BlockAudio {
+		if err := checkLinks(raw, chatLink, opts.LinkHoldsData); err != nil {
+			return nil, err
+		}
 	}
 	return tokenizeChat(raw, tf, opts.Field)
 }
@@ -107,6 +126,66 @@ func checkMedia(raw []byte, checks ...mediaCheck) error {
 		}
 	}
 	return nil
+}
+
+// checkLinks asks holdsData about every media link in raw, which linkOf
+// takes from a content block, and returns an error for the first that
+// holds client data.
+func checkLinks(raw []byte, linkOf func(gjson.Result) string, holdsData func(string) (bool, error)) error {
+	if holdsData == nil || !gjson.ValidBytes(raw) {
+		return nil
+	}
+	var checkErr error
+	where := findAttachment(gjson.ParseBytes(raw), func(v gjson.Result) bool {
+		link := linkOf(v)
+		if link == "" {
+			return false
+		}
+		holds, err := holdsData(link)
+		checkErr = err
+		return holds || err != nil
+	})
+	switch {
+	case checkErr != nil:
+		return fmt.Errorf("check media link at %s: %w", where, checkErr)
+	case where != "":
+		return fmt.Errorf("%w (at %s)", ErrMediaLink, where)
+	}
+	return nil
+}
+
+// messagesLink returns the link of a Messages image or document block, or
+// "" for any other block or source.
+func messagesLink(v gjson.Result) string {
+	if t := v.Get("type").String(); t != "image" && t != "document" {
+		return ""
+	}
+	return v.Get("source.url").String()
+}
+
+// chatLink returns the link of a Chat Completions media part, or "" if the
+// part carries the data itself. Some providers also take a link where
+// OpenAI has base64 (input_audio's data, a file's file_data).
+func chatLink(v gjson.Result) string {
+	typ := v.Get("type").String()
+	m := v.Get(typ)
+	var link string
+	switch typ {
+	case "image_url", "video_url":
+		link = m.String()
+		if m.IsObject() {
+			link = m.Get("url").String()
+		}
+	case "input_audio", "file":
+		if link = m.Get("data").String() + m.Get("file_data").String(); !strings.Contains(link, "://") {
+			return ""
+		}
+	}
+	link = strings.TrimSpace(link)
+	if len(link) >= 5 && strings.EqualFold(link[:5], "data:") {
+		return ""
+	}
+	return link
 }
 
 // isImageBlock reports whether v is a Messages image block.
