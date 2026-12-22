@@ -17,6 +17,7 @@ import (
 // Each returns the [start, end) spans of the passwords in text.
 var unlabelledPasswords = []func(text string) [][2]int{
 	loginLinePasswords,
+	toolFlagPasswords,
 }
 
 // isLiteralPassword reports whether val, found by position, is a password
@@ -70,4 +71,59 @@ func loginLinePasswords(text string) (out [][2]int) {
 		}
 	}
 	return out
+}
+
+// --- -p on a pentest tool ---
+
+// toolFlagRe is the password flag of a tool whose -p can only be a
+// password. The tool's name must stand on the same command line, since
+// -p is a port to nmap and ssh.
+var toolFlagRe = regexp.MustCompile(`\b(?:evil-winrm|netexec|nxc|crackmapexec|cme|smbmap|certipy(?:-ad)?|bloodhound-python|ldapdomaindump)(?:\.py)?[ \t](?:[^\n|;&]|\\\r?\n){0,400}?[ \t](?:-p|--?password)(?:[ \t]+|=)`)
+
+// wordListRe is a file of passwords given to -p.
+var wordListRe = regexp.MustCompile(`(?i)\.(?:txt|lst|list|dic|dict)$`)
+
+func toolFlagPasswords(text string) [][2]int {
+	// Searching for the names first is far cheaper than the pattern.
+	if !containsAny(text, "evil-winrm", "netexec", "nxc", "crackmapexec", "cme", "smbmap", "certipy", "bloodhound-python", "ldapdomaindump") {
+		return nil
+	}
+	return shellPasswords(text, toolFlagRe)
+}
+
+func containsAny(text string, subs ...string) bool {
+	for _, s := range subs {
+		if strings.Contains(text, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// shellPasswords returns the shell word after each match of flag.
+func shellPasswords(text string, flag *regexp.Regexp) (out [][2]int) {
+	for _, m := range flag.FindAllStringIndex(text, -1) {
+		start, end, quoted := shellWord(text, m[1])
+		if v := text[start:end]; isLiteralPassword(v) && (quoted || !wordListRe.MatchString(v)) {
+			out = append(out, [2]int{start, end})
+		}
+	}
+	return out
+}
+
+// shellWord returns the argument that starts at pos, without its quotes.
+// An unclosed quote gives an empty word.
+func shellWord(text string, pos int) (start, end int, quoted bool) {
+	if pos < len(text) && (text[pos] == '\'' || text[pos] == '"') {
+		n := strings.IndexAny(text[pos+1:], text[pos:pos+1]+"\n")
+		if n < 0 || text[pos+1+n] == '\n' {
+			return pos, pos, true
+		}
+		return pos + 1, pos + 1 + n, true
+	}
+	n := strings.IndexAny(text[pos:], " \t\r\n'\"`;&|<>)")
+	if n < 0 {
+		n = len(text) - pos
+	}
+	return pos, unescapedEnd(text, pos, pos+n), false
 }

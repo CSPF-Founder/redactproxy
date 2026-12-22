@@ -13,3 +13,21 @@ func TestLoginLinePasswords(t *testing.T) {
 	})
 	runLeakCases(t, same(`[+] CORP\bob:$PASS`, `[+] Found C:\Users: 3 entries`, `[-] CORP\bob: no such user`))
 }
+
+func TestToolFlagPasswords(t *testing.T) {
+	gone := []string{"Summer"}
+	runLeakCases(t, []leakCase{
+		{"evil-winrm", "evil-winrm -i dc -u alice -p 'Summer 2024!'", []string{"Summer", "2024!"}, []string{"-u alice -p '"}},
+		{"nxc", "nxc smb dc -u alice -p Summer,2024 --shares", []string{"Summer", "2024"}, []string{" --shares"}},
+		{"letters only", "netexec ldap dc -u a -p Summer", gone, nil},
+		{"certipy", "certipy find -u a -password Summer2024 -dc-ip x", gone, nil},
+		{"continued line", "crackmapexec smb dc \\\n  -u a \\\n  -p \"Summer2024!\"", gone, nil},
+		{"in JSON", `{"command":"smbmap -H dc -u a -p \"Summer2024!\" -R"}`, gone, []string{`\" -R"`}},
+	})
+	runLeakCases(t, same(
+		"nmap -p 8080 dc", "ssh -p 2222 dc", "docker run -p 8080:80 nxcimage",
+		"nxc smb dc -u users.txt -p passwords.txt", `nxc smb dc -u a -p "$PASS"`, "nxc smb dc -u a -p <password>",
+		"nxc smb dc -u a -H x; nmap -p 1234 dc", "evil-winrm -i dc -u a -P 5986",
+		"nxc smb dc -u a -p ''", "nxc smb dc -u a -p PASSWORD",
+	))
+}
