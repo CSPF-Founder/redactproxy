@@ -50,8 +50,8 @@ output. Zero-width characters and soft hyphens inside a name, which text
 copied from web pages can carry, don't stop a match either. A space does
 not match nothing, though: add the joined form a multi-word name takes
 in file names, bucket names and accounts as an entry of its own, such as
-`AcmeCorp` next to `Acme Corp`. The
-wizard's first question takes them one per line. This is what you
+`AcmeCorp` next to `Acme Corp`. The wizard offers it, and `rules block`
+prints the command. This is what you
 use for everything with no detectable shape: client names, trading
 names, product names, internal codenames, project names.
 

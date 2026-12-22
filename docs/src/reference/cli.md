@@ -205,6 +205,28 @@ Put it in the engagement folder's own file, not a user-level one
 (`~/.claude/CLAUDE.md`, `~/.config/opencode/AGENTS.md`). See
 [the CLAUDE.md note](../claude-code.md#the-claudemd-note).
 
+## `redactproxy check`
+
+```bash
+redactproxy check scan.txt
+cat scan.txt | redactproxy check --diff
+```
+
+Prints a file, or stdin, as the provider would see it, then a count of
+the values replaced by type. Use it to try a real file against your
+rules before an engagement, or to see why something was or wasn't
+replaced. Nothing is sent anywhere.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--engagement`, `--data-dir` | this folder's | whose rules to use; in a folder without an engagement, the built-in detectors alone |
+| `--diff` | `false` | print only the lines that change, before and after; the "before" lines hold the real values |
+
+It works on a temporary token store, so it can run next to the proxy and
+uses up no placeholders; the placeholders it prints are not the ones the
+proxy uses. The output can still hold client data: only what a detector
+or a rule finds is replaced.
+
 ## `redactproxy version`
 
 ```bash

@@ -48,10 +48,9 @@ Customer name variations (legal name, abbreviations, product names, one per line
 ```
 
 These become case-insensitive **substring** matches, so `XYZCorp`
-also catches `XYZCorporation`. For a name with a space in it, also list
-the form it takes written together in file and account names
-(`XYZCorporation`); `XYZ_Corporation` and `XYZ-Corporation` are already
-matched by `XYZ Corporation`.
+also catches `XYZCorporation`. `XYZ_Corporation` and `XYZ-Corporation`
+are matched by `XYZ Corporation`; for the form written as one word, the
+wizard asks after the domains.
 
 ### 2. Domains
 
@@ -67,6 +66,19 @@ addresses at that domain, and URLs. Entries from this prompt get the
 structure-preserving domain treatment described in
 [Rules](./rules.md#blocking-a-domain), the same as
 `rules block --domain`.
+
+The wizard then offers the other forms of what you typed: a multi-word
+name as one word, and the name inside a domain, which otherwise stays
+readable in places such as `acmecorp.sharepoint.com`, a bucket name or a
+login:
+
+```text
+Other forms of these names. An entry also matches inside longer words.
+Also hide "AcmeCorp" wherever it appears? [Y/n]
+```
+
+For a short name or an everyday word (`target`, `apple`) the default is
+no, because it would hide ordinary text too.
 
 ### 3. Which agent
 

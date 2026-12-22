@@ -312,13 +312,27 @@ normally; only the bare apex form is excluded. A name on `.ai` or `.in`
 is also detected before a colon or a query (`acme.in: 10.1.2.3`), where
 it is a host more often than a file.
 
+## Domains that read as code
+
+`errors.Is`, `log.info`, `p.Internal` and `r.mu` have the shape of a
+domain. A lower-case name with a capitalised ending, a one-letter name,
+and a logger's `.info` are therefore left alone, unless written as a URL
+or email host, or followed by a path or a port. Common endings such as
+`.com` and `.io` are never read this way. Once a domain has been seen as
+a host it is redacted in every spelling, and so is one you added with
+`rules block --domain`.
+
+Endings that are single companies' own (`.barclays`) or everyday words
+in code (`.map`, `.inc`, `.zip`) are not detected at all. Add a client
+on one of those with `rules block --domain`.
+
 ## A client's name at a vendor
 
 `acmecorp.sharepoint.com` becomes `acmecorp.tok....com`: subdomain labels
 are kept, and here the label is the client. The same goes for Slack
 workspaces, storage buckets and code hosting accounts. A
 `rules block "acmecorp"` entry covers them all. Adding only the domain
-`acmecorp.com` does not.
+`acmecorp.com` does not, so the wizard asks about the name as well.
 
 ## Where rules do and don't reach back
 
