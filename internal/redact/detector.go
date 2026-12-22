@@ -2524,6 +2524,43 @@ var passwordNonValues = map[string]bool{
 // accepted miss here, since in code it is far more often a variable.
 var passwordCodeIdentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z_]*(?:\.[A-Za-z_][A-Za-z_]*)*$`)
 
+// dottedCallRe is a call on a dotted path, whose names may hold digits:
+// "base64.b64decode(".
+var dottedCallRe = regexp.MustCompile(`^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+\(`)
+
+// isPasswordCode reports whether the unquoted val is code that gives a
+// password: a name, or a name with a call, an index or a block behind it
+// ("getpass()", "os.environ[...]", "{...}"). A name has no digits or
+// symbols, so "Winter2025!(x" is a password.
+func isPasswordCode(val string) bool {
+	i := strings.IndexAny(val, "([{")
+	if i < 0 {
+		return passwordCodeIdentRe.MatchString(val)
+	}
+	if i == 0 {
+		return true // "{...}", "[]byte(x)", "(char*)p"
+	}
+	if name := val[:i]; !passwordCodeIdentRe.MatchString(name) && !dottedCallRe.MatchString(val) {
+		return false
+	}
+	// After the closing bracket code goes on with an operator, if at all:
+	// "Win(ter)2025!" is no call.
+	depth := 0
+	for ; i < len(val); i++ {
+		switch val[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		default:
+			if depth == 0 {
+				return strings.IndexByte(".:?=+-*/|%", val[i]) >= 0
+			}
+		}
+	}
+	return true
+}
+
 type passwordDetector struct{}
 
 func (passwordDetector) Detect(text string) ([]Detection, error) {
@@ -2576,10 +2613,28 @@ func passwordValueSpan(text string, pos int) (start, end int, ok bool) {
 		}
 	default:
 		// Unquoted: up to whitespace or a character that ends a value in
-		// config, URL query and command-line syntax.
+		// config, URL query and command-line syntax. A bracket opened in
+		// the value may be closed in it: "P@ss(word)1".
 		start = pos
 		end = start
-		for end < len(text) && end-start <= maxPasswordBytes && !strings.ContainsRune(" \t\r\n\"'`,;&)}]<>", rune(text[end])) {
+		var open []byte
+	scan:
+		for end < len(text) && end-start <= maxPasswordBytes {
+			switch c := text[end]; c {
+			case ' ', '\t', '\r', '\n', '"', '\'', '`', ',', ';', '&', '<', '>':
+				break scan
+			case '(':
+				open = append(open, ')')
+			case '[':
+				open = append(open, ']')
+			case '{':
+				open = append(open, '}')
+			case ')', ']', '}':
+				if len(open) == 0 || open[len(open)-1] != c {
+					break scan
+				}
+				open = open[:len(open)-1]
+			}
 			end++
 		}
 		end = valueEnd(text, start, end)
@@ -2595,7 +2650,7 @@ func passwordValueSpan(text string, pos int) (start, end int, ok bool) {
 	if isPasswordPlaceholder(val) {
 		return 0, 0, false
 	}
-	if !quoted && (passwordCodeIdentRe.MatchString(val) || strings.ContainsAny(val, "([{")) {
+	if !quoted && isPasswordCode(val) {
 		return 0, 0, false // a variable, call or index expression, not a literal
 	}
 	return start, end, true

@@ -54,3 +54,22 @@ func TestPasswordInEscapedText_ThenBare(t *testing.T) {
 		{"login line", `[+] CORP\bob:Win\ter2025!`, []string{"Win", "2025"}, nil},
 	})
 }
+
+func TestPasswordWithBrackets(t *testing.T) {
+	runLeakCases(t, []leakCase{
+		{"open", "password=Winter2025!(x y", []string{"Winter2025", "(x"}, []string{"password=", " y"}},
+		{"closed pair", "password=P@ss(word)1 y", []string{"P@ss", "word)1"}, []string{" y"}},
+		{"square", "password: S3cr[et]9! y", []string{"S3cr", "et]9!"}, []string{" y"}},
+		{"curly", "password=S3cr{et}9! y", []string{"S3cr", "et}9!"}, []string{" y"}},
+		{"in a call", "login(password=Winter2025!)", []string{"Winter2025!"}, []string{"login(password=", ")"}},
+		{"in a call, own pair", "login(password=Win(ter)2025!)", []string{"Win(ter)2025!"}, []string{"login(password=", ")"}},
+		{"in a list", "[password=Winter2025!]", []string{"Winter2025!"}, []string{"]"}},
+		{"with a digit", "password=Winter2025(x)", []string{"Winter2025"}, nil},
+	})
+	runLeakCases(t, same(
+		"password=getpass()", "password = getpass.getpass('x')", "password=os.environ['DB_PASS']", "password = config[0]", "password={...}",
+		"password=[REDACTED]", "password: string[]", "password = request.form.get(name)", "password=self.read_secret(path)", "passwd=(char*)malloc(20)",
+		"password = base64.b64decode(data)", "password=hashlib.sha256(x)", "password: ${env(DB)}",
+		"password = getpass().strip()", "password=vault(x)[0]",
+	))
+}
