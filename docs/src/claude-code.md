@@ -184,11 +184,14 @@ It also covers several failure modes worth knowing about yourself:
   Either way the real value is substituted before execution, so the
   command runs correctly. Verify against the real filesystem with
   `Bash`/`Read` rather than guessing around the token.
-- **Decode encoded content locally, not inline.** Base64 or hex decoded
-  by Claude into its own output arrives completely unprotected, since
-  the encoded form passed through unredacted. Decoding it to a file with
-  `Bash` and reading the file back gives that content a normal pass
-  through redaction.
+- **Keep encoded data local.** Anything a command prints is sent to the
+  API. The note asks Claude to decode base64 or hex in the same command
+  and show only what it needs, so that the decoded text gets a normal
+  pass through redaction. Base64 is also checked by the proxy itself; see
+  [Encoded data](./security/gaps.md#encoded-data).
+- **Keep an email address whole.** The name in front of the `@` is only
+  recognized as part of the address, so the note asks Claude not to use
+  it alone.
 
 OpenCode and most other agents get the same note in `AGENTS.md` instead.
 
@@ -197,11 +200,16 @@ user-level `~/.claude/CLAUDE.md`. The user-level one loads for every
 session on the machine, including sessions with no proxy in front of
 them.
 
-Appending is idempotent. Re-running the wizard or `memory --write`
-detects the existing note and leaves the file unchanged. That also
-means a folder set up with an older redactproxy keeps the note it has.
-To pick up a newer version of the note, delete the "Redaction proxy
-active" section from `CLAUDE.md` and run `memory --write` again.
+Appending is idempotent: `memory --write` leaves a file that has the note
+unchanged, and says so if that note is an older one. To replace it, run
+the wizard again or:
+
+```bash
+redactproxy memory --update ./CLAUDE.md
+```
+
+Only the note's own section is replaced. If you edited it, the difference
+is shown first, and pressing Enter keeps your version.
 
 ## The prompt reminder hook
 

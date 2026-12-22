@@ -133,7 +133,7 @@ otherwise. The ones worth reacting to:
 
 - `current directory matches a block-list pattern and WILL be sent to
   the upstream API unredacted`: your folder is named after the client.
-  See [Known gaps](./security/gaps.md).
+  See [Coverage and limits](./security/gaps.md).
 - `detection category disabled: real values in this category will NOT be
   redacted`: a detector is off, either from `rules.json` or `--disable`.
   Secrets it already replaced stay redacted; see

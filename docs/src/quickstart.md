@@ -10,13 +10,14 @@ Work in one folder per client project. Everything below is per-folder:
 the engagement marker, the agent's settings, the placeholder note.
 
 > [!WARNING]
-> **Don't name the folder after the client.** Claude Code puts a name
-> built from its working directory into a part of every request this
-> proxy deliberately never scans, so a folder called `acme-bank-pentest`
-> sends "acme bank" to the model on every single request, no matter what
-> your rules say. OpenCode on the Messages API does the same with the
-> full path. Use an engagement code. See
-> [Known gaps](./security/gaps.md#your-folder-name).
+> **Name the folder after an engagement code, not the client.** Claude
+> Code puts a name built from its working directory into the system
+> prompt of every request, and OpenCode on the Messages API puts the full
+> path there. It is checked but not rewritten. With Claude Code the proxy
+> warns you and sends it; other agents are refused if client data is
+> found. So with Claude Code a folder called `acme-bank-pentest` sends
+> "acme bank" to the model, whatever your rules say. See
+> [Coverage and limits](./security/gaps.md#your-folder-name).
 
 ```bash
 mkdir ~/engagements/eng-2026-014
@@ -107,7 +108,17 @@ Block images (this also stops screenshots and pasted pictures)? [Y/n]
 For OpenCode (or Both, or Other) the wizard also asks whether to block
 video and audio, which only agents on the Chat Completions API can send.
 
-All default to block. Keep that unless you need the agent to read
+All default to block. After these comes the question about base64 (see
+[Base64](./rules.md#base64)), which defaults to yes:
+
+```text
+Config files, Kubernetes secrets and PowerShell commands often carry base64.
+When a piece is replaced, the model cannot read it directly, but it can still
+decode it with a shell command.
+Check base64 text for client data, and replace it if any is found? [Y/n]
+```
+
+Keep the media blocked unless you need the agent to read
 PDFs or screenshots, and then prefer extracting the text locally. You
 can change any of them later; see
 [Attachments, images, video and audio](./rules.md#attachments-images-video-and-audio).
@@ -140,13 +151,13 @@ say `~/clients/xyzcorp-pentest`, you would see:
 
 ```text
 WARNING: this folder's path ("/home/you/clients/xyzcorp-pentest") currently matches your own block-list pattern "(?i)XYZCorp":
-it WILL be sent unredacted on every request from here. Claude Code puts a name built from this path in its own system prompt, which this proxy never scans.
+it WILL be sent unredacted on every request from here. Claude Code puts a name built from this path in its own system prompt. It is checked but not rewritten, so the name is sent.
 Consider a different folder name.
 ```
 
-Renaming the folder is the only fix. For a folder set up only for
+Rename the folder to close this. For a folder set up only for
 OpenCode on Chat Completions this is a note rather than a warning, since
-OpenCode's path is scanned there.
+OpenCode's path is redacted there.
 
 ### 6. The agent's settings and the placeholder note
 
@@ -284,5 +295,5 @@ so turn it off again afterwards (see
 
 - [How redaction works](./concepts.md) for what's actually happening.
 - [Rules: what to redact](./rules.md) to add values mid-engagement.
-- [Known gaps](./security/gaps.md) before you trust it with real client
-  data. This is the important one.
+- [Coverage and limits](./security/gaps.md) before you use it with real
+  client data. This is the important one.

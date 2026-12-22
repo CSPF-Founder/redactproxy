@@ -193,7 +193,7 @@ Messages API, and the proxy warns at startup in a folder whose OpenCode
 uses it. Claude has no Chat Completions API to switch to; for OpenCode
 with Claude the warning says to keep client names out of `AGENTS.md`
 and the folder path instead. See
-[Known gaps](./security/gaps.md#the-messages-api-system-prompt).
+[Coverage and limits](./security/gaps.md#the-messages-api-system-prompt).
 
 ## The AGENTS.md note
 

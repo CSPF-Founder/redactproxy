@@ -284,6 +284,26 @@ anything else.
 Like every rule change they reach a running proxy within a couple of
 seconds.
 
+## Base64
+
+Text of 24 or more base64 characters is decoded and checked like any
+other text, with your block and allow entries. If it holds client data,
+the whole piece becomes one placeholder, and the original comes back byte
+for byte. The category is `encoded.base64`, and it is on by default, also
+for engagements set up with an older version:
+
+```bash
+redactproxy rules disable encoded.base64
+redactproxy rules enable encoded.base64
+```
+
+With it off, client data inside base64 is sent to the provider as it is.
+Placeholders made while it was on are still swapped back, and other
+detectors keep working, such as those for JWTs, private keys, and a
+password found by its label. The wizard asks about it after the media
+questions. What it does not cover is listed under
+[Encoded data](./security/gaps.md#encoded-data).
+
 ## Disabling a category for one run
 
 ```bash

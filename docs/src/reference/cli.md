@@ -7,6 +7,8 @@ redactproxy rules <subcommand>  show | validate | enable | disable | block | all
                                 attachments | images | video | audio
 redactproxy tokens <subcommand> show | remove, against already-minted tokens
 redactproxy memory [--write P]  print (or append) the placeholder note for CLAUDE.md or AGENTS.md
+redactproxy memory --update P   replace an older note in that file with the current one
+redactproxy check [file]        show a file, or typed text, as the provider would see it
 redactproxy version             print the build this binary was made from
 ```
 
@@ -39,7 +41,7 @@ every `rules` and `tokens` subcommand.
 | `--listen` | `127.0.0.1:8787` | address to listen on; loopback only unless `--allow-non-loopback` is given |
 | `--allow-non-loopback` | `false` | allow a non-loopback `--listen`; logs a warning; see below |
 | `--extended-ipv4-pool` | `false` | continue IPv4 placeholders in `240.0.0.0/8` after the 512 in `198.18.0.0/15` are used; see [Placeholder shapes](./placeholders.md) |
-| `--allow-unscanned-system` | `false` | send a Messages request whose system prompt holds something the proxy would redact, instead of refusing it; see [Known gaps](../security/gaps.md#the-messages-api-system-prompt) |
+| `--allow-unscanned-system` | `false` | send a Messages request whose system prompt holds something the proxy would redact, instead of refusing it; see [Coverage and limits](../security/gaps.md#the-messages-api-system-prompt) |
 | `--allow-host` | none | comma-separated DNS names clients may use to reach the proxy; see below |
 | `--upstream` | `upstream.txt`, else `https://api.anthropic.com` | the API base URL to proxy to |
 | `--disable` | none | comma-separated categories to disable for this run only |
@@ -195,11 +197,18 @@ the running proxy's own terminal instead. See
 redactproxy memory                       # print the snippet
 redactproxy memory --write ./CLAUDE.md   # append it for Claude Code
 redactproxy memory --write ./AGENTS.md   # or for OpenCode and most other agents
+redactproxy memory --update ./CLAUDE.md  # replace an older note with the current one
 ```
 
 Prints the note that explains placeholder shapes to the model.
 `--write` appends, creating the file if needed, and is idempotent: a
-file that already has the note is left unchanged.
+file that already has the note is left unchanged, and the command says
+so if that note is an older one.
+
+`--update` replaces only the note's own section and leaves the rest of
+the file as it is. If the section was edited by hand, it shows the
+difference and asks first; pressing Enter keeps yours. The wizard offers
+the same update.
 
 Put it in the engagement folder's own file, not a user-level one
 (`~/.claude/CLAUDE.md`, `~/.config/opencode/AGENTS.md`). See
@@ -210,6 +219,7 @@ Put it in the engagement folder's own file, not a user-level one
 ```bash
 redactproxy check scan.txt
 cat scan.txt | redactproxy check --diff
+redactproxy check                        # type or paste the text
 ```
 
 Prints a file, or stdin, as the provider would see it, then a count of
@@ -221,6 +231,15 @@ replaced. Nothing is sent anywhere.
 |---|---|---|
 | `--engagement`, `--data-dir` | this folder's | whose rules to use; in a folder without an engagement, the built-in detectors alone |
 | `--diff` | `false` | print only the lines that change, before and after; the "before" lines hold the real values |
+
+Without a file, paste the text into the terminal and press Ctrl-D to end
+it (on Windows, Ctrl-Z and then Enter). The result follows under "Would
+be sent:". A terminal takes at most 4,095 characters of one line (1,023
+on macOS) and drops the rest; `check` warns when a line may have been cut
+off. Save long lines to a file and check the file.
+
+Try it with a real-looking domain such as `acmebank.com`. Reserved
+documentation names are left as they are, and `check` says so.
 
 It works on a temporary token store, so it can run next to the proxy and
 uses up no placeholders; the placeholders it prints are not the ones the

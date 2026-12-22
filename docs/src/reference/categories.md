@@ -234,7 +234,7 @@ innocent text costs more than one that misses an edge case:
   regex. Use `rules block` for those.
 - **Names and prose**, which have no shape at all. Use `rules block`.
 
-See [Known gaps](../security/gaps.md) for the full picture.
+See [Coverage and limits](../security/gaps.md) for the full picture.
 
 ## Adding a detector
 

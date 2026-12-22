@@ -56,7 +56,7 @@ proxy that only the agent's own settings can close:
   leaves the top-level system prompt untouched. If the agent puts the
   working directory or project instructions there and they hold client
   data the proxy recognizes, the request is refused. See
-  [Known gaps](./security/gaps.md#the-messages-api-system-prompt).
+  [Coverage and limits](./security/gaps.md#the-messages-api-system-prompt).
 
 The proxy cannot see these settings, so it cannot warn about them the
 way it does for Claude Code and OpenCode. Check them before you send

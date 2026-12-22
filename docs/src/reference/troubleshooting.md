@@ -158,7 +158,7 @@ To have it redacted, run `redactproxy wizard` here and choose Chat Completions.
 
 Working as described. Re-run the wizard and choose Chat Completions, or
 keep client details out of `AGENTS.md` and the folder path. See
-[Known gaps](../security/gaps.md#the-messages-api-system-prompt).
+[Coverage and limits](../security/gaps.md#the-messages-api-system-prompt).
 
 ## `could not read this folder's OpenCode config`
 
@@ -189,16 +189,17 @@ to the upstream API unredacted..."
 
 Your working directory is named after the client. Claude Code puts a
 name built from its working directory, and OpenCode on the Messages API
-the full path, into a part of every request the proxy deliberately never
-scans, so that name reaches the model on every request regardless of
-your rules. The warning names the agent.
+the full path, into the system prompt of every request. It is checked but
+not rewritten. With Claude Code the proxy warns you and sends it, so the
+name reaches the model whatever your rules say; other agents are refused
+if client data is found. The warning names the agent.
 
 A folder set up only for OpenCode on Chat Completions gets an `INFO`
 note instead: its path is scanned, so the rule you added redacts it.
 
-There is no fix in the tool. Rename the folder to an engagement code and
-work from there. This is the most important entry in
-[Known gaps](../security/gaps.md).
+Rename the folder to an engagement code and work from there. This is the
+most important entry in
+[Coverage and limits](../security/gaps.md).
 
 ## The model keeps "correcting" the placeholder values
 
@@ -219,14 +220,16 @@ First establish which kind of gap it is:
 
 - **No detectable shape** (a client name, a codename, a project name):
   expected. Add it with `rules block`.
-- **Encoded** (base64, hex, an `xxd` dump): expected. Decode locally
-  first.
+- **Encoded** as hex, an `xxd` dump, compressed data, or base64 inside
+  base64: expected. Decode locally first. Base64 itself is checked; see
+  [Encoded data](../security/gaps.md#encoded-data) for the pieces that
+  are not.
 - **A bare apex domain on a `.do`/`.ai`/`.rs`/`.sh` TLD**: expected.
   Use `rules block --domain`.
 - **Your folder name**: see above.
 - **OpenCode on the Messages API**, and the value was in `AGENTS.md` or
   the folder path: expected; see
-  [Known gaps](../security/gaps.md#the-messages-api-system-prompt).
+  [Coverage and limits](../security/gaps.md#the-messages-api-system-prompt).
 - **Inside a PDF or an image you allowed**: expected. See
   [Attachments, images, video and audio](../rules.md#attachments-images-video-and-audio).
 - **Anything else**: this is a bug. Open an
@@ -243,8 +246,8 @@ Over-redaction. The proxy inspects text with no notion of code
 structure, so something merely domain-shaped (`config.live`) can get
 tokenized.
 
-It costs nothing operationally, since the real value is substituted back
-before anything executes. To stop it:
+Commands still work, because the real value is put back. The model may
+misread a hidden version number; fix it with `rules allow`:
 
 ```bash
 redactproxy rules allow "config.live"       # stop redacting it

@@ -26,7 +26,7 @@ placeholders.
 **Inbound.** Every placeholder in the reply is swapped back to its real
 value before the reply reaches the agent. The one exception is Messages
 API thinking blocks, which are signed and pass through as they are (see
-[Known gaps](./security/gaps.md#thinking-blocks)). So when the model writes a
+[Coverage and limits](./security/gaps.md#thinking-blocks)). So when the model writes a
 shell command against a placeholder hostname, the agent receives the
 real hostname and runs against real infrastructure.
 
@@ -117,7 +117,7 @@ non-identifying context:
 
 Every placeholder shape is documented in
 [Placeholder shapes](./reference/placeholders.md). All of them are
-structurally guaranteed never to collide with a real value: the fake
+built so that they cannot collide with a real value: the fake
 IPv4 range is RFC 2544 benchmarking space, fake phone numbers use the
 reserved 555-01XX exchange, fake credentials embed a `FAKE` marker in a
 position where real ones can only carry hex.
@@ -150,15 +150,17 @@ redacted values the model does. Only the field's type tags and the
 tool-call IDs it refers to are left as they are. The review's verdicts
 come back in `safeguard_results`, which the proxy returns unchanged.
 
-Deliberately not scanned:
+Checked or passed on, but not rewritten:
 
-- The top-level `system` field. It is mostly Claude Code's own prompt
+- The top-level `system` field. It is checked but not rewritten. With
+  Claude Code the proxy warns you and sends it; other agents are refused
+  if client data is found. It is mostly Claude Code's own prompt
   boilerplate, but it also carries the project-memory directory name
   behind the folder-name leak, and any system-prompt text of your own,
   such as a custom agent's prompt. It is left exactly as Claude Code sent
   it. OpenCode on the Messages API puts the working directory and the
   whole `AGENTS.md` there, so for OpenCode prefer Chat Completions. See
-  [Known gaps](./security/gaps.md#the-messages-api-system-prompt).
+  [Coverage and limits](./security/gaps.md#the-messages-api-system-prompt).
 - `thinking` and `redacted_thinking` blocks. The text and its signature
   together are a cryptographic proof the API validates on replay, so any
   edit makes the next request fail.
@@ -284,9 +286,10 @@ What follows from that:
   domain: caught. A client's name, a codename, a project name: not
   caught, because there is no shape to match. That is what
   [rules](./rules.md) are for, and why the wizard asks for names first.
-- **Encoded data passes straight through.** A `.env` piped through
-  `base64` doesn't look like anything to a regex. Decode it locally
-  first.
+- **Base64 is decoded and checked.** If the text inside holds client
+  data, the whole piece becomes one placeholder. Decode other formats
+  locally first: hex, compressed or encrypted data; see
+  [Encoded data](./security/gaps.md#encoded-data).
 - **False positives happen.** The proxy inspects text and has no notion
   of code structure, so something merely domain-shaped (`config.live`,
   where `.live` is a real suffix) can occasionally get tokenized. Method
