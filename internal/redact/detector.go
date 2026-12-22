@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -1028,6 +1029,9 @@ func (d ipv4Detector) Detect(text string) ([]Detection, error) {
 			if m[2] > 0 && strings.IndexByte("=~^@<>!", text[m[2]-1]) >= 0 {
 				continue // a version pin ("requests==2.31.0.*"), not a range
 			}
+			if m[1] < len(text) && text[m[1]] == '*' {
+				continue // the end of bold text ("**Fixed in 3.3.4.**")
+			}
 			addr, err := netip.ParseAddr(text[m[2]:m[3]] + ".1")
 			if err != nil || tokenstore.IsIPv4PlaceholderAddr(addr) || isReservedIP(addr) {
 				continue
@@ -1191,8 +1195,69 @@ var versionAfterRe = regexp.MustCompile(`(?i)^(?:[-.](?:RELEASE|SNAPSHOT|Final|G
 
 // isVersionNumber reports whether the dotted quad text[start:end] is
 // written as a version; see versionBeforeRe.
+//
+// A public address leads to its owner, so there the words are not enough:
+// the first number must also be one versions start with
+// (maxVersionMajor). It is no proof, as public addresses start low too,
+// but it hides "Version: 54.210.11.12".
 func isVersionNumber(text string, start, end int) bool {
-	return isVersionAt(text, start, end, 3)
+	if !isVersionAt(text, start, end, 3) {
+		return false
+	}
+	first, _, _ := strings.Cut(text[start:end], ".")
+	if n, _ := strconv.Atoi(first); n <= maxVersionMajor {
+		return true
+	}
+	addr, err := netip.ParseAddr(strings.TrimSuffix(text[start:end], ".*"))
+	return err == nil && addr.IsPrivate()
+}
+
+// maxVersionMajor is the highest first number a dotted quad is taken for
+// a version with: Oracle's reach 23, WebLogic's 14.
+const maxVersionMajor = 30
+
+// versionLooseBeforeRe and versionLooseAfterRe are the cues that people
+// also write about hosts ("scan 10.21.30.40 and later the rest", "prior
+// to 10.23.30.40 going live"). They count only on a line that names
+// software (see namesSoftware).
+var (
+	versionLooseBeforeRe = regexp.MustCompile(`(?i)\b(?:fixed in|prior to)[ \x{00A0}:="'` + "`" + `*>]*$`)
+	versionLooseAfterRe  = regexp.MustCompile(`(?i)^[ \x{00A0}]+(?:and|or)[ \x{00A0}]+(?:earlier|below|prior|later)\b`)
+	hostWorkRe           = regexp.MustCompile(`(?i)\b(?:hosts?|subnets?|ips?|address(?:es)?|scan\w*|nmap|ping\w*|pivot\w*|migrat\w*|going live|reach\w*)\b`)
+	productNameRe        = regexp.MustCompile(`\b[A-Z][A-Za-z0-9+_-]+`)
+	versionWordRe        = regexp.MustCompile(`(?i)\bversions?\b`)
+)
+
+// notProductNames are the capitalised words that open a sentence about a
+// host as easily as one about software.
+var notProductNames = map[string]bool{
+	"fixed": true, "prior": true, "upgrade": true, "update": true, "the": true, "this": true,
+	"in": true, "all": true, "any": true, "for": true, "from": true, "see": true, "use": true,
+	"if": true, "it": true, "is": true, "we": true, "please": true, "note": true, "then": true,
+	"check": true, "run": true, "test": true, "start": true, "stop": true, "todo": true, "ip": true,
+}
+
+// namesSoftware reports whether the line around text[start:end] speaks of
+// software, by a word for it or a product's name, and not of a host.
+func namesSoftware(text string, start, end int) bool {
+	lineStart := strings.LastIndexByte(text[:start], '\n') + 1
+	before := text[max(lineStart, start-160):start]
+	after := text[end:min(len(text), end+48)]
+	if i := strings.IndexByte(after, '\n'); i >= 0 {
+		after = after[:i]
+	}
+	if hostWorkRe.MatchString(before[max(0, len(before)-64):]) || hostWorkRe.MatchString(after) {
+		return versionWordRe.MatchString(before)
+	}
+	if versionSubjectRe.MatchString(before) || versionWordRe.MatchString(after) {
+		return true
+	}
+	for _, name := range productNameRe.FindAllString(before, -1) {
+		if !notProductNames[strings.ToLower(name)] {
+			return true
+		}
+	}
+	return false
 }
 
 // isVersionAt is isVersionNumber, following a range back at most depth
@@ -1200,6 +1265,10 @@ func isVersionNumber(text string, start, end int) bool {
 func isVersionAt(text string, start, end, depth int) bool {
 	lineStart := strings.LastIndexByte(text[:start], '\n') + 1
 	before := text[max(lineStart, start-64):start]
+	loose := versionLooseBeforeRe.MatchString(before) || versionLooseAfterRe.MatchString(text[end:])
+	if loose && !namesSoftware(text, start, end) {
+		return false
+	}
 	cue := versionBeforeRe.FindStringIndex(before)
 	weak := false
 	if cue == nil {
