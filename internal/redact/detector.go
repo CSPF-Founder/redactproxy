@@ -1003,6 +1003,26 @@ func (d ipv4Detector) Detect(text string) ([]Detection, error) {
 			PreserveIfUnknown: !d.redactVersions && isVersionNumber(text, loc[0], loc[1]),
 		})
 	}
+	if strings.Contains(text, ".3.6.1.2.1.") {
+		for _, m := range oidTableRe.FindAllStringSubmatchIndex(text, -1) {
+			for g := 2; g < len(m); g += 2 {
+				if m[g] < 0 {
+					continue
+				}
+				addr, err := netip.ParseAddr(text[m[g]:m[g+1]])
+				if err != nil || tokenstore.IsIPv4PlaceholderAddr(addr) || isReservedIP(addr) {
+					continue
+				}
+				b := addr.As4()
+				hostOctet := fmt.Sprintf("%d", b[3])
+				out = append(out, Detection{
+					Start: m[g], End: m[g+1],
+					Lookups: []lookup{{Real: fmt.Sprintf("%d.%d.%d", b[0], b[1], b[2]), Type: tokenstore.EntityIPNetwork}},
+					Format:  func(tokens []string) string { return tokens[0] + "." + hostOctet },
+				})
+			}
+		}
+	}
 	if strings.Contains(text, ".*") {
 		for _, m := range ipv4WildcardRe.FindAllStringSubmatchIndex(text, -1) {
 			if m[2] > 0 && strings.IndexByte("=~^@<>!", text[m[2]-1]) >= 0 {
@@ -1057,8 +1077,29 @@ var cloudHostIPRe = regexp.MustCompile(`\b(?:ec2|ip)-(\d{1,3}-\d{1,3}-\d{1,3}-\d
 // real addresses.
 func isOIDRun(text string, start, end int) bool {
 	parts, run := dottedRunParts(text, start, end)
-	return parts >= 6 && strings.HasPrefix(strings.TrimPrefix(run, "."), "1.3.")
+	if parts < 6 {
+		return false
+	}
+	if strings.HasPrefix(run, ".3.") {
+		// net-snmp's own form, "iso.3.6.1.2.1.1.1.0".
+		before := strings.TrimRight(text[:start], ".0123456789")
+		if strings.HasSuffix(before, "iso") {
+			return true
+		}
+	}
+	return strings.HasPrefix(strings.TrimPrefix(run, "."), "1.3.")
 }
+
+// oidTableRe finds the addresses in the row index of the MIB-2 tables
+// indexed by one, which snmpwalk prints as part of the OID:
+// ipAddrTable and ipRouteTable (address), ipNetToMediaTable (interface,
+// address), udpTable (address, port) and tcpConnTable (address, port,
+// address, port).
+var oidTableRe = func() *regexp.Regexp {
+	const ip = `(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})`
+	return regexp.MustCompile(`(?:^|[^\d.A-Za-z])(?:\.?1|iso)\.3\.6\.1\.2\.1\.(?:4\.2[01]\.1\.\d+|4\.22\.1\.\d+\.\d+|7\.5\.1\.\d+|6\.13\.1\.\d+)\.` +
+		ip + `(?:\.\d+(?:\.` + ip + `\.\d+)?)?\b`)
+}()
 
 // dottedRunParts counts the numbers in the run of digits and dots around
 // text[start:end]. An address is 4, or 5 when tcpdump appends the port
