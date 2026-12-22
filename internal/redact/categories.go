@@ -40,7 +40,7 @@ func DefaultCategorizedDetectors() []CategorizedDetector {
 		{intlPhoneDetector{}, "contact", "intl_phone", "Non-NANP international phone numbers."},
 		{jwtDetector, "secrets", "jwt", "JSON Web Tokens (JWTs)."},
 		{bearerDetector{}, "secrets", "bearer_token", "Opaque Bearer/API tokens and HTTP Basic credentials following an Authorization header."},
-		{pemKeyDetector{}, "secrets", "pem_key", "PEM-armored private key blocks."},
+		{pemKeyDetector{}, "secrets", "pem_key", "PEM-armored private key blocks, also with the end cut off, and the private lines of a PuTTY key file."},
 		{connStringDetector{}, "secrets", "connection_string", "Database/service connection strings with embedded credentials."},
 		{itsdangerousDetector{}, "secrets", "itsdangerous_token", "Flask itsdangerous-signed tokens (session/CSRF tokens)."},
 		{sessionCookieDetector{}, "secrets", "session_cookie", "Session cookie values after a well-known cookie name (JSESSIONID=, PHPSESSID=, connect.sid=, sessionid=, ..._session=)."},

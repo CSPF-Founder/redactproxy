@@ -38,7 +38,7 @@ of it applies depends on the agent:
 | Agent | Folder path in an unscanned part of the request? |
 |---|---|
 | Claude Code | Yes: a name built from it, in the `system` field |
-| OpenCode on the Messages API | Yes: the full path, in the `system` field |
+| OpenCode on the Messages API | Yes: the full path, in the `system` field; refused if it matches a rule |
 | OpenCode on Chat Completions | No: its system prompt is scanned like any message |
 | Another agent | Depends on the agent; assume yes on the Messages API |
 
@@ -111,8 +111,18 @@ and HTML forms of a space; see [Rules](../rules.md).
 
 On the Messages API the system prompt travels in its own top-level
 `system` field, and redactproxy never changes it. That keeps Claude
-Code's own prompt exactly as Claude Code sent it. Whatever else an agent
-puts there reaches the provider unredacted, whatever your rules say.
+Code's own prompt exactly as Claude Code sent it.
+
+The proxy does look at the field. When it holds something the proxy
+would redact elsewhere (a blocked name, a domain, an address, a key):
+
+- a request from Claude Code is sent as it is, and the proxy's console
+  warns once per value;
+- a request from any other agent is refused, unless the proxy was
+  started with `--allow-unscanned-system`.
+
+The check finds what redaction finds, no more: a client name that is in
+no rule and has no recognizable shape still goes out.
 
 **Claude Code.** Besides its own text, the field carries anything you
 add to the system prompt, as you wrote it:
@@ -128,8 +138,8 @@ scanned.
 
 **OpenCode.** On the Messages API, OpenCode puts the working directory
 and the whole `AGENTS.md` there, along with any other instruction files
-you configured. A client name in `AGENTS.md` or in the folder path goes
-out as written.
+you configured. A blocked client name in `AGENTS.md` or in the folder
+path gets every request refused until you take it out.
 
 **Use Chat Completions for OpenCode.** There the system prompt is an
 ordinary message and is scanned. It is the wizard's default and
@@ -139,8 +149,9 @@ OpenCode uses it:
 
 ```text
 WARNING: this folder's OpenCode uses the Anthropic Messages API (zai-coding-plan). Its
-system prompt, with the working directory and the whole AGENTS.md, goes to the
-provider unredacted. Run `redactproxy wizard` here and choose Chat Completions.
+system prompt, with the working directory and the whole AGENTS.md, is not redacted;
+a request with client data in it is blocked.
+To have it redacted, run `redactproxy wizard` here and choose Chat Completions.
 ```
 
 OpenCode with Claude has only the Messages API. In that setup keep
@@ -194,6 +205,13 @@ shell command and read the file back, so the decoded content gets a
 normal pass through redaction instead of arriving unprotected in the
 model's own output. See
 [the CLAUDE.md note](../claude-code.md#the-claudemd-note).
+
+Ordinary escaping is not encoding in this sense. Text inside a JSON
+string, a log line with `\n` written out, `%20`-style URL escapes and HTML
+entities are read through: `\n10.1.2.3`, `https:\/\/host` and
+`\"password\":\"...\"` are all detected. What is not: an address or a phone
+number with its own separators escaped (`2001%3Adb8%3A%3A1`), a `+` for a
+space, a defanged `10[.]1[.]2[.]3`, and UTF-16 text.
 
 ## The agent's non-proxied traffic
 
@@ -260,9 +278,11 @@ On Chat Completions:
   client. Descriptions and schema text are scanned.
 - **A `response_format` schema**, which is your client's own output
   schema, and the model name.
-- **The names of unrecognized fields whose value is a number, a boolean
-  or null.** The values cannot hold text, so such fields pass; an
-  unrecognized field with any other value blocks the request.
+- **The names of unrecognized fields that hold no text:** a number, a
+  boolean, null, or a list or object of only those. They pass; an
+  unrecognized field with a string anywhere in it blocks the request.
+- **A tool schema's `pattern`** and the other keywords that decide what
+  validates. Rewriting them would change which calls are valid.
 
 ## HTTP headers
 
@@ -288,7 +308,17 @@ misses an edge case.
 
 Add the client's apex domain with `rules block --domain` when it sits on
 one of those. Subdomains and URLs on such a TLD are still detected
-normally; only the bare apex form is excluded.
+normally; only the bare apex form is excluded. A name on `.ai` or `.in`
+is also detected before a colon or a query (`acme.in: 10.1.2.3`), where
+it is a host more often than a file.
+
+## A client's name at a vendor
+
+`acmecorp.sharepoint.com` becomes `acmecorp.tok....com`: subdomain labels
+are kept, and here the label is the client. The same goes for Slack
+workspaces, storage buckets and code hosting accounts. A
+`rules block "acmecorp"` entry covers them all. Adding only the domain
+`acmecorp.com` does not.
 
 ## Where rules do and don't reach back
 

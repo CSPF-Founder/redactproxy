@@ -166,8 +166,10 @@ WARNING: this folder's OpenCode can send data around this proxy. Run
 
 It also prints a note when web search is on, and a warning when the
 folder's OpenCode uses the Messages API. The check reads `opencode.json`
-and `opencode.jsonc` together, comments and all, the way OpenCode does.
-If one cannot be read, the proxy names it and says the OpenCode checks
+and `opencode.jsonc`, comments and all, in this folder, in the folders
+above it up to the repository's root, and in their `.opencode` folders,
+which win, as they do for OpenCode. It knows the key names of OpenCode 1
+and 2. Your user-level config is not read. If a file cannot be read, the proxy names it and says the OpenCode checks
 were skipped.
 
 ## The Messages API leaves the system prompt alone
@@ -179,9 +181,12 @@ sent it.
 
 OpenCode puts more there: the working directory and the whole
 `AGENTS.md` (and any other instruction files you configured). On the
-Messages API all of that reaches the provider unredacted, whatever your
-rules say. On Chat Completions the system prompt is an ordinary message
-and is scanned like everything else.
+Messages API the proxy does not redact any of that. It checks it, and
+refuses a request whose system prompt holds something it would redact, so
+a blocked client name in `AGENTS.md` or the folder path stops OpenCode
+with an error until you remove it. To send such requests anyway, start
+the proxy with `--allow-unscanned-system`. On Chat Completions the system
+prompt is an ordinary message and is redacted like everything else.
 
 So the wizard recommends Chat Completions and warns when you choose the
 Messages API, and the proxy warns at startup in a folder whose OpenCode
@@ -205,8 +210,8 @@ in the engagement folder's `AGENTS.md`, not the user-level
 `~/.config/opencode/AGENTS.md`, which loads for every OpenCode session on
 the machine.
 
-On the Messages API this file is part of the unscanned system prompt, so
-keep client names out of it.
+On the Messages API this file is part of the system prompt, which is not
+redacted, so keep client names out of it.
 
 ## Starting OpenCode
 

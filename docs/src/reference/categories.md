@@ -120,7 +120,7 @@ the same source. This page is that list, grouped.
 | `secrets.jwt` | JSON Web Tokens (JWTs). |
 | `secrets.password` | Plaintext passwords labeled by a password-like key (DB_PASSWORD=..., "password": "...", password: ...). |
 | `secrets.password_hash` | Password hashes (MD5/NTLM/SHA-1/SHA-256), only when labeled by a nearby keyword, in an LM:NT pair, after a pass-the-hash flag (-H, -hashes) after DOMAIN\user:, NetNTLMv1/v2 responses (user::DOMAIN:...), and crypt(3) hashes ($2b$, $1$, $5$, $6$, $y$, $argon2, $apr1$, $P$, $krb5tgs$, $DCC2$, MySQL, SQL Server). A cracked password written after a hash, as hashcat --show writes it (hash:password, an NT/MD5 hash alone on its line included), is replaced too. |
-| `secrets.pem_key` | PEM-armored private key blocks. |
+| `secrets.pem_key` | PEM-armored private key blocks, also with the end cut off, and the private lines of a PuTTY key file. |
 | `secrets.session_cookie` | Session cookie values after a well-known cookie name (JSESSIONID=, PHPSESSID=, connect.sid=, sessionid=, ..._session=). |
 | `secrets.vendor_keys` | Other vendor-prefixed keys: Google OAuth, Hugging Face, Shopify, PyPI, Databricks, Slack app, Telegram and Discord bot tokens, Microsoft Entra client secrets, and the signature of an Azure SAS URL. |
 
@@ -173,15 +173,24 @@ such as `Oracle 11.2.0.4` or `plugin before 3.5.2.5` has the shape of an
 IPv4 address, and vulnerability work depends on reading versions. Such a
 number stays readable when the words around it mark it as a version:
 
-- `version`, `ver`, `fixed in` or `prior to` before it;
+- `version` or `ver` before it;
 - a report label: `**Version:**`, `<version>`, `{"version": ...}`;
-- `and earlier`, `or below`, `and later` after it;
+- `fixed in` or `prior to` before it, or `and earlier`, `or below`,
+  `and later` after it, if the line also names software (`WebLogic prior
+  to 10.3.6.0`) and speaks of no host: `scan 10.21.30.40 and later` is
+  redacted;
 - a comparison (`<`, `<=`, `>=`, `~>`) right after a product name, as in
   `WebLogic <= 12.2.1.3`;
 - `before`, `through`, `up to`, `including`, `until` or a comparison, but
   only after a software word (`plugin`, `versions`, or CVE wording such
   as `affects`) and with no host word (`hosts`, `servers`, `subnet`,
   `via`, `pivot`) in between.
+
+A public address must also start with a number of 30 or lower to be
+taken for a version, since it leads to its owner: `Version: 54.210.11.12`
+is redacted. Public addresses can start low too, so if the client's own
+ranges do, add them with `rules block --regex '\b23\.45\.\d+\.\d+\b'`. A
+block entry always wins over this exception.
 
 An `==` and a table cell next to a `Version` column are not cues: an
 address there stays redacted.

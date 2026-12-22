@@ -151,8 +151,9 @@ hand from [Configuring OpenCode](../opencode.md).
 
 ```text
 WARNING: this folder's OpenCode uses the Anthropic Messages API (zai-coding-plan). Its
-system prompt, with the working directory and the whole AGENTS.md, goes to the
-provider unredacted. Run `redactproxy wizard` here and choose Chat Completions.
+system prompt, with the working directory and the whole AGENTS.md, is not redacted;
+a request with client data in it is blocked.
+To have it redacted, run `redactproxy wizard` here and choose Chat Completions.
 ```
 
 Working as described. Re-run the wizard and choose Chat Completions, or
@@ -328,6 +329,19 @@ which case it is:
   non-JSON body, which cannot be redacted.
 - **`request body is not valid JSON`** (400): the body is labelled or
   shaped as JSON but does not parse, so it cannot be scanned.
+
+### `the system prompt holds client data`
+
+The agent uses the Messages API and put something the proxy would redact
+into its system prompt, which the proxy never changes. The proxy's
+console lists what it found. For OpenCode it comes from `AGENTS.md` or
+the folder path:
+
+- take it out of `AGENTS.md`, or work in a folder with a neutral name;
+- if it is a false match, `redactproxy rules allow` it;
+- with z.ai, switch to Chat Completions, where the system prompt is
+  redacted like any message;
+- or start the proxy with `--allow-unscanned-system` to send it as it is.
 
 ## A request failed instead of going through
 

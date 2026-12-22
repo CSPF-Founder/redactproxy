@@ -726,6 +726,6 @@ func printManualClientGuide(c clientChoice, listen, upstream string, plan *zaiPl
 	fmt.Println("    search text, with real values, straight to its search service, not through the proxy")
 	fmt.Println("  - it uses the Anthropic Messages or OpenAI Chat Completions API: requests to other")
 	fmt.Println("    OpenAI APIs (Responses, legacy Completions, Embeddings) are refused")
-	fmt.Println("  - with the Messages API, the system prompt is sent unredacted: prefer Chat")
+	fmt.Println("  - with the Messages API, the system prompt is not redacted: prefer Chat")
 	fmt.Println("    Completions when the agent puts the working directory or project instructions there")
 }

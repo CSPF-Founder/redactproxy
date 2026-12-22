@@ -124,6 +124,12 @@ An allow entry does not undo a block entry it merely contains. With
 redacted inside it, because the block entry matches the substring. To
 keep `XYZCorp-lab`, make the block entry narrower.
 
+For a host with an address in its name, such as
+`10-20-30-40.mylab.internal`, the domain and the address are decided
+separately: allowing `mylab.internal` still replaces the address, and
+allowing the network `10.20.30` still replaces the domain. Allow that
+exact host to keep all of it.
+
 Allowing a host shows its domain. With `box.mylab.internal` allowed,
 the model can work out that the placeholder in `db.<placeholder>.internal`
 stands for `mylab`. Use host entries for your own infrastructure, not

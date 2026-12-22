@@ -22,7 +22,7 @@ Setting up your agent: NOT done automatically. Enter these values in it by hand.
     search text, with real values, straight to its search service, not through the proxy
   - it uses the Anthropic Messages or OpenAI Chat Completions API: requests to other
     OpenAI APIs (Responses, legacy Completions, Embeddings) are refused
-  - with the Messages API, the system prompt is sent unredacted: prefer Chat
+  - with the Messages API, the system prompt is not redacted: prefer Chat
     Completions when the agent puts the working directory or project instructions there
 ```
 
@@ -54,8 +54,8 @@ proxy that only the agent's own settings can close:
   forwarded, so an agent on the OpenAI Responses API does not work.
 - **Chat Completions where you can.** On the Messages API the proxy
   leaves the top-level system prompt untouched. If the agent puts the
-  working directory or project instructions there, they reach the
-  provider unredacted. See
+  working directory or project instructions there and they hold client
+  data the proxy recognizes, the request is refused. See
   [Known gaps](./security/gaps.md#the-messages-api-system-prompt).
 
 The proxy cannot see these settings, so it cannot warn about them the
