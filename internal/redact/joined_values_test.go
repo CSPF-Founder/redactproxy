@@ -5,6 +5,21 @@ import (
 	"testing"
 )
 
+func TestJoinedEmails(t *testing.T) {
+	gone := []string{"acmebank", "jane", "bob", "root"}
+	runLeakCases(t, []leakCase{
+		{"underscore, subdomain", "root@web.acmebank.com_root@web.acmebank.com", gone, nil},
+		{"underscore", "jane@acmebank.com_bob@acmebank.com", gone, nil},
+		{"hyphen", "jane@acmebank.com-bob@acmebank.com", gone, nil},
+		{"dot", "jane@acmebank.com.bob@acmebank.com", gone, nil},
+		{"two-part ending", "jane@acmebank.co.uk_bob@acmebank.co.uk", gone, nil},
+		{"three", "x jane@acmebank.com_bob@acmebank.com-root@mail.acmebank.com y", gone, []string{"x ", " y"}},
+		{"names with separators", "jane.a-b@acmebank.com_bob_c.d@acmebank.com", gone, nil},
+		{"file name", "mbox_jane@acmebank.com_2024.eml", []string{"acmebank", "jane"}, []string{"_2024.eml"}},
+		{"one after an address", "jane@acmebank.co.uk@bob@acmebank.com", gone, nil},
+	})
+}
+
 func TestJoinedURLs(t *testing.T) {
 	gone := []string{"acmebank", "10.4.5"}
 	runLeakCases(t, []leakCase{
@@ -20,7 +35,7 @@ func TestJoinedURLs(t *testing.T) {
 		{"upper case", "https://acmebank.comHTTPS://acmebank.com", gone, nil},
 	})
 	e, _ := newTestEngine(t)
-	for _, in := range []string{"https://acmebank.comhttps://github.com/x", "http://10.4.5.6http://github.com"} {
+	for _, in := range []string{"https://acmebank.comhttps://github.com/x", "http://10.4.5.6http://github.com", "jane@acmebank.com_x"} {
 		if found, err := e.Find(in); err != nil || len(found) == 0 {
 			t.Errorf("Find(%q) = %v, %v", in, found, err)
 		}
@@ -44,7 +59,7 @@ func TestDomainJoinedToUnderscore(t *testing.T) {
 
 func TestDetokenize_ManyPlaceholders(t *testing.T) {
 	e, _ := newTestEngine(t)
-	in := strings.Repeat("10.1.2.3 up\nweb.acmebank.com-x\n", 16000)
+	in := strings.Repeat("10.1.2.3 up\nweb.acmebank.com-jane@acmebank.com\n", 16000)
 	out, err := e.Tokenize(in)
 	if err != nil {
 		t.Fatal(err)

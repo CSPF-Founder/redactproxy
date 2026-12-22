@@ -324,18 +324,88 @@ func isHexDigit(c byte) bool {
 // scope for this fix.
 var emailUnicodeRe = regexp.MustCompile(`\b[A-Za-z0-9._%+\-]+@[\p{Latin}\p{N}](?:[\p{Latin}\p{N}-]{0,61}[\p{Latin}\p{N}])?(?:\.[\p{Latin}\p{N}](?:[\p{Latin}\p{N}-]{0,61}[\p{Latin}\p{N}])?)+\b`)
 
+// joinedEmailRe is what stands between the "@"s of two addresses with only
+// a "_", "-", "." or "+" between them.
+var joinedEmailRe = regexp.MustCompile(`@([\p{Latin}\p{N}.-]+\.[\p{Latin}\p{N}._+-]+)@`)
+
+// joinedEmailCuts returns where one address ends and the next begins in
+// "a@acme.com_b@acme.com": the offset of the character between them. Every
+// such character may also stand in a name or, but for "_" and "+", in a
+// host, so emailUnicodeRe cannot tell: the longest real domain decides.
+func joinedEmailCuts(s string) (cuts []int) {
+	if strings.Count(s, "@") < 2 {
+		return nil
+	}
+	for from := 0; from < len(s); {
+		m := joinedEmailRe.FindStringSubmatchIndex(s[from:])
+		if m == nil {
+			return cuts
+		}
+		start, end := from+m[2], from+m[3]
+		from = end // the second "@" may start the next pair
+		mid := strings.ToLower(s[start:end])
+		if len(mid) != end-start {
+			continue
+		}
+		isDomain := func(d string) bool {
+			if strings.ContainsAny(d, "_+") {
+				return false
+			}
+			_, _, ok := domainReplacement(d)
+			return ok
+		}
+		if isDomain(mid) {
+			continue // "a@acme.co.uk@": one address
+		}
+		for k := len(mid) - 2; k > 0; k-- {
+			if strings.IndexByte("_-.+", mid[k]) >= 0 && isDomain(mid[:k]) {
+				cuts = append(cuts, start+k)
+				break
+			}
+		}
+	}
+	return cuts
+}
+
+// emailNameStart moves the start of a match past what is not part of the
+// name: a URL escape ("%40jane@acme.com"), and, right after a letter or
+// digit, the separator. A placeholder there would be glued to it.
+func emailNameStart(s string, start, end int) int {
+	at := start
+	for at+3 < end && s[at] == '%' && isHexDigit(s[at+1]) && isHexDigit(s[at+2]) {
+		at += 3
+		if s[at-2:at] == "25" && at+2 < end && isHexDigit(s[at]) && isHexDigit(s[at+1]) {
+			at += 2
+		}
+	}
+	for at+1 < end && start > 0 && isAlnumByte(s[start-1]) && strings.IndexByte("._%+-", s[at]) >= 0 {
+		at++
+	}
+	if s[at] == '@' {
+		return start
+	}
+	return at
+}
+
 // findEmailCandidates mirrors findDomainCandidates for emailUnicodeRe --
 // same strip-for-detection/map-back-to-original mechanism -- but the
 // whole match IS the candidate (no separate capture group; emailUnicodeRe has none).
 func findEmailCandidates(text string) []domainCandidate {
 	stripped, offsets := stripInvisibleFormatChars(text)
-	matches := emailUnicodeRe.FindAllStringIndex(stripped, -1)
+	var matches [][]int
+	from := 0
+	for _, cut := range append(joinedEmailCuts(stripped), len(stripped)) {
+		for _, loc := range emailUnicodeRe.FindAllStringIndex(stripped[from:cut], -1) {
+			matches = append(matches, []int{from + loc[0], from + loc[1]})
+		}
+		from = min(cut+1, len(stripped))
+	}
 	if matches == nil {
 		return nil
 	}
 	out := make([]domainCandidate, 0, len(matches))
 	for _, loc := range matches {
-		start, end := loc[0], loc[1]
+		start, end := emailNameStart(stripped, loc[0], loc[1]), loc[1]
 		out = append(out, domainCandidate{
 			Clean:  stripped[start:end],
 			ToOrig: func(cleanOffset int) int { return mapCleanOffset(offsets, start, cleanOffset) },

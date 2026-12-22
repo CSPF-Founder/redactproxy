@@ -108,3 +108,28 @@ func TestTextStream_PlaceholderAfterPlaceholder(t *testing.T) {
 		}
 	}
 }
+
+// Two URLs, and two addresses, with nothing or a "_" between them.
+func TestTextStream_JoinedURLsAndEmails(t *testing.T) {
+	for _, real := range []string{
+		"https://portal.acmecorp-fixture.comhttp://10.4.5.6/x", "https://a.acmecorp-fixture.comhttps://b.acmecorp-fixture.comhttps://acmecorp-fixture.com",
+		"root@web.acmecorp-fixture.com_root@web.acmecorp-fixture.com", "scan_portal.acmecorp-fixture.com_80.txt",
+	} {
+		for _, size := range []int{1, 6, 1000} {
+			_, got := chatStreamCase(t, real, func(tok string) []string {
+				if strings.Contains(tok, "acmecorp") || strings.Contains(tok, "10.4.5") {
+					t.Fatalf("not replaced: %q", tok)
+				}
+				var frames []string
+				for i := 0; i < len(tok); i += size {
+					frames = append(frames, chatFrame(`{"content":`+jsonStr(tok[i:min(len(tok), i+size)])+`}`, ""))
+				}
+				return append(frames, chatFrame(`{}`, "stop"), "data: [DONE]\n\n")
+			})
+			text, _, _ := reassemble(t, got)
+			if text["content"] != real {
+				t.Errorf("%d at a time: got  %q\nwant %q", size, text["content"], real)
+			}
+		}
+	}
+}

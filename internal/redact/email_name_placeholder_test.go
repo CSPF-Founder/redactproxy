@@ -20,7 +20,8 @@ func TestEmailName_HoldsNoPlaceholder(t *testing.T) {
 // holds a placeholder: it would be restored to that placeholder.
 func TestGluedValues_Random(t *testing.T) {
 	parts := []string{"10.1.2.3", `10\.1\.2\.3`, "jane.roe@acmecorp-fixture.com", `jane\.roe@acmecorp-fixture\.com`, `portal\.acmecorp-fixture\.com`,
-		"web.acmecorp-fixture.com", b64("DB_HOST=10.20.30.40 and more"), "password=Winter#2024! ", "212-734-2196", "zorblax"}
+		"web.acmecorp-fixture.com", b64("DB_HOST=10.20.30.40 and more"), "password=Winter#2024! ", "212-734-2196", "zorblax",
+		"https://web.acmecorp-fixture.com", "http://10.1.2.3"}
 	glue := []string{"", "", "_", ".", `\.`, "-", " ", "@", "/", ":", "x", "1", "%40", `\n`}
 	r := rand.New(rand.NewSource(9))
 	for range 25 {
