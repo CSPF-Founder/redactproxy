@@ -607,8 +607,9 @@ func (e *Engine) domainBackstopPass(text string) (string, []string, error) {
 // pass. Group 1 is the name, group 2 the token. The "@" may also be
 // written encoded, as in a URL ("jdoe%40acme.com"; "%2540" when encoded
 // twice) or HTML ("jdoe&#64;acme.com"), where the email detector does
-// not see an address at all and only the domain gets replaced.
-var cutEmailLocalRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9._%+\-])([A-Za-z0-9._%+\-]*[A-Za-z0-9][A-Za-z0-9._%+\-]*?)(?:@|%(?:25)?40|&#0*64;|&#[xX]0*40;|&commat;)(` +
+// not see an address at all and only the domain gets replaced. The name
+// may have its dots escaped, as in a regex ("jane\.roe@acme\.com").
+var cutEmailLocalRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9._%+\-])((?:[A-Za-z0-9._%+\-]|\\{1,2}[.+])*[A-Za-z0-9](?:[A-Za-z0-9._%+\-]|\\{1,2}[.+])*?)(?:@|%(?:25)?40|&#0*64;|&#[xX]0*40;|&commat;)(` +
 	regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}|` +
 	regexp.QuoteMeta(tokenstore.TokenCustomBlockPrefix) + `[0-9a-f]{32})`)
 

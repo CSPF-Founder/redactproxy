@@ -181,6 +181,23 @@ var ownEmailLocalTokenRe = regexp.MustCompile(`^` + regexp.QuoteMeta(tokenstore.
 
 type emailDetector struct{}
 
+// escapedLocalRe is the front of an email name written with its dots
+// escaped, as in a regex ("jane\." in "jane\.roe@acme.com"), up to where
+// emailUnicodeRe's match starts.
+var escapedLocalRe = regexp.MustCompile(`[A-Za-z0-9_%+-][A-Za-z0-9._%+-]*(?:\\{1,2}[.+][A-Za-z0-9._%+-]*)*\\{1,2}[.+]?$`)
+
+// escapedLocalStart returns where the email name matched from start really
+// begins: earlier, if an escaped dot cut its front off. The name is stored
+// with its escapes, so it is restored as written.
+func escapedLocalStart(text string, start int) int {
+	before := text[max(0, start-100):start]
+	loc := escapedLocalRe.FindStringIndex(before)
+	if loc == nil || before[len(before)-1] == '\\' && text[start] != '.' && text[start] != '+' {
+		return start // no escape, or "\n" or a path
+	}
+	return start - len(before) + loc[0]
+}
+
 // An email is redacted as (local-part token) + "@" + (structure-
 // preserving domain reconstruction; see domainReplacement). The local
 // part is kept fully opaque even though subdomain labels aren't: a
@@ -232,7 +249,7 @@ func (emailDetector) Detect(text string) ([]Detection, error) {
 		// (rather than an artifact this detector is looking past) is
 		// never silently dropped from what a later detokenize restores;
 		// see domainCandidate's doc comment.
-		start := cand.ToOrig(0)
+		start := escapedLocalStart(text, cand.ToOrig(0))
 		end := cand.ToOrig(len(cand.Clean))
 		lowerOrigWhole := strings.ToLower(text[start:end])
 

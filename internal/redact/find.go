@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -10,6 +11,9 @@ type Found struct {
 	Type  string // the entity type: "domain", "ip_network", "custom_block", ...
 	Value string // as written in the text
 }
+
+// emailNameRe is an email's name, dots escaped or not, before its domain.
+var emailNameRe = regexp.MustCompile(`(?:[A-Za-z0-9._%+-]|\\{1,2}[.+])+@$`)
 
 // Find reports what Tokenize would replace in text, changing nothing and
 // minting nothing. It is for text the proxy must not rewrite but should
@@ -54,6 +58,9 @@ func (e *Engine) Find(text string) ([]Found, error) {
 				return nil, err
 			}
 			if len(in) > 0 {
+				if at := emailNameRe.FindStringIndex(text[max(0, loc[0]-100):loc[0]]); at != nil {
+					run = text[max(0, loc[0]-100)+at[0] : loc[1]] // "jane\.roe@" in front of it
+				}
 				out = append(out, Found{Type: in[0].Type, Value: run})
 			}
 		}
