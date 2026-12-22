@@ -2278,7 +2278,15 @@ func isPasswordPlaceholder(val string) bool {
 // be required to match each other exactly; over-matching a block whose
 // labels happen to differ is safe (still redacts real key material); it
 // just can't be expressed as a single precise regex.
-var pemKeyRe = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----`)
+//
+// The second form is a block with no END line, cut off by head, a page
+// limit or an agent's own truncation: the header lines and base64 lines
+// after BEGIN, each perhaps behind a line number.
+var pemKeyRe = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----` +
+	`|(?:(?:\s|\\[rn])+(?:\d+[ \t]*[→|:]?[ \t]*)?(?:(?:(?:Proc-Type|DEK-Info|Version|Comment): [^\r\n\\]*)|[A-Za-z0-9+/=]{16,}|\d+[→|:]?)?)+)`)
+
+// ppkKeyRe is the private half of a PuTTY key file.
+var ppkKeyRe = regexp.MustCompile(`\bPrivate-Lines: \d+\s+((?:[A-Za-z0-9+/=]{16,}\r?\n)*[A-Za-z0-9+/=]{16,})`)
 
 // pemKeyBodyRe finds key material: a run of 40+ base64 characters. A
 // real key's body is base64 in lines of 64, so every real block has one,
@@ -2321,6 +2329,9 @@ func (macDetector) Detect(text string) ([]Detection, error) {
 		// lowercase writing of the same address share one token instead
 		// of minting two. Detokenize is therefore not byte-identical to
 		// whatever case the original was written in.
+	for _, m := range ppkKeyRe.FindAllStringSubmatchIndex(text, -1) {
+		out = append(out, simpleDetection(m[2], m[3], text[m[2]:m[3]], tokenstore.EntityPEMKey))
+	}
 		lower := strings.ToLower(text[loc[0]:loc[1]])
 		switch lower {
 		case "ff:ff:ff:ff:ff:ff", "00:00:00:00:00:00":
