@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"flag"
 	"fmt"
 	"os"
@@ -63,13 +64,21 @@ placeholder:
    intended. Don't cancel, retry or second-guess a command over it. If a
    result looks wrong, check with Bash or Read: local files are ground
    truth.
-5. **Decode on disk, not in your reply.** For base64, hex, URL-encoding
-   and the like, write the encoded text to a file, decode it with Bash
-   (` + "`base64 -d`" + `, ` + "`xxd -r`" + `), and Read the result. Decoding it yourself
-   puts unredacted client data straight into your output.
+5. **Keep encoded data local.** Anything a command prints is sent to
+   the API, so don't print base64, hex or other encoded data. Decode
+   it in the same command and show only what you need, for example
+   ` + "`kubectl get secret x -o json | jq '.data | map_values(@base64d)'`" + `
+   or ` + "`base64 -d in.b64 > out.txt`" + `, then Read or grep the result. The
+   same goes for files: if one holds long encoded text, decode it with
+   Bash instead of reading it raw. If the decoded data is binary, save
+   it and inspect it with ` + "`file` or `strings`" + `. Never decode in your
+   reply. To send encoded data, encode it inside the command
+   (` + "`printf %s ... | base64`" + `), never by hand: base64 you write
+   yourself would hold the placeholder, not the real value.
 6. **Never try to recover a real value.** No encoding, splitting or
    other transformation to see behind a placeholder. It is a client
-   confidentiality boundary.
+   confidentiality boundary. Decoding a replaced base64 placeholder with
+   Bash, as in rule 5, is fine: the output is redacted like any other.
 
 Placeholder shapes:
 - Domains: ` + "`" + tokenstore.TokenDomainPrefix + "<16 hex>.<real suffix>`" + `, e.g. ` + "`" + tokenstore.TokenDomainPrefix + "1a2b3c4d5e6f7890.com`" + `
@@ -84,12 +93,18 @@ func runMemory(args []string) error {
 	fs := flag.NewFlagSet("redactproxy memory", flag.ExitOnError)
 	setUsage(fs)
 	write := fs.String("write", "", "write the snippet to this file instead of printing it (./CLAUDE.md for Claude Code, ./AGENTS.md for OpenCode and most other agents); appends to an existing file, and leaves a file that already has the note unchanged")
+	update := fs.String("update", "", "replace an older note in this file with the current one, leaving the rest of the file as it is; asks first if the note was edited by hand")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
+	if *update != "" {
+		return updateNoteFile(bufio.NewReader(os.Stdin), *update)
+	}
 	if *write == "" {
-		fmt.Print(claudeMemorySnippet)
+		if _, err := os.Stdout.WriteString(claudeMemorySnippet); err != nil {
+			return err
+		}
 		fmt.Fprintln(os.Stderr, "\n---")
 		fmt.Fprintln(os.Stderr, "Suggestion: add this to the engagement folder's own project file: ./CLAUDE.md for")
 		fmt.Fprintln(os.Stderr, "Claude Code, ./AGENTS.md for OpenCode and most other agents. Not a user-level one")
@@ -106,6 +121,11 @@ func runMemory(args []string) error {
 	wrote, err := appendClaudeMemoryIfAbsent(*write)
 	if err != nil {
 		return err
+	}
+	if note, err := readNote(*write); !wrote && err == nil && note.state != noteCurrent {
+		fmt.Printf("%s already has this note, but not the current text; left unchanged\n", *write)
+		fmt.Printf("to update it, run: redactproxy memory --update %s\n", *write)
+		return nil
 	}
 	if wrote {
 		fmt.Printf("appended the redactproxy memory snippet to %s\n", *write)

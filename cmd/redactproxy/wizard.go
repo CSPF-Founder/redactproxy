@@ -448,6 +448,9 @@ func offerClaudeMemory(r *bufio.Reader, cwd string) bool {
 // CLAUDE.md for Claude Code, AGENTS.md for OpenCode and most other agents.
 func offerMemoryNote(r *bufio.Reader, cwd, file string) bool {
 	path := filepath.Join(cwd, file)
+	if note, err := readNote(path); err == nil && note.state != noteAbsent {
+		return offerNoteUpdate(r, path, file, note)
+	}
 	if !promptYesNo(r, fmt.Sprintf("Add a note explaining the redaction placeholders to %s (%s)?", file, path), true) {
 		return false
 	}
@@ -1264,7 +1267,18 @@ func offerPromptReminder(r *bufio.Reader, settingsPath string, wroteSettings, pr
 		}
 		return
 	}
-	if data, err := os.ReadFile(settingsPath); err == nil && strings.Contains(string(data), promptReminderMarker) && !preAnswered {
+	data, err := os.ReadFile(settingsPath)
+	switch {
+	case err != nil || !strings.Contains(string(data), promptReminderMarker) || preAnswered:
+	case !strings.Contains(string(data), promptReminderText):
+		// This tool's own hook, with an earlier version's text.
+		if err := addPromptReminderHook(settingsPath); err != nil {
+			fmt.Printf("could not update the reminder hook in %s: %v\n", settingsPath, err)
+			return
+		}
+		fmt.Printf("updated the per-prompt reminder hook in %s\n", settingsPath)
+		return
+	default:
 		fmt.Println("the per-prompt placeholder reminder is already set up in this folder, left unchanged")
 		return
 	}
@@ -1293,7 +1307,7 @@ const promptReminderMarker = "[redactproxy]"
 // every prompt: the CLAUDE.md note's rules in one line. Deliberately
 // free of quote characters, since it is embedded in a shell command, and
 // of anything shaped like a real value.
-const promptReminderText = promptReminderMarker + " Reminder: strings such as tok followed by hex, 198.18.x.x addresses, and FAKE or tok- prefixed keys are placeholders for real client values. Copy each one exactly as last seen, treat it as the real thing, and do not comment on, decode or try to recover what is behind it. Full rules: the redactproxy section of CLAUDE.md."
+const promptReminderText = promptReminderMarker + " Reminder: strings such as tok followed by hex, 198.18.x.x addresses, and FAKE or tok- prefixed keys are placeholders for real client values. Copy each one exactly as last seen, treat it as the real thing, and do not comment on, decode or try to recover what is behind it. Decode base64 inside the command; do not print it. Full rules: the redactproxy section of CLAUDE.md."
 
 // addPromptReminderHook adds a UserPromptSubmit hook to the Claude Code
 // settings file at path that echoes promptReminderText. Claude Code
