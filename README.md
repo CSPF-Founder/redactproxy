@@ -7,8 +7,9 @@ provider over the Anthropic Messages API or the OpenAI Chat Completions
 API. It sits between the agent and the provider (Claude, z.ai, or
 another): on the way out it replaces real client data (domains, IPs,
 emails, credentials, and more) with stable fake values, and on the way
-back it puts the real ones in again. The model only ever sees the
-fakes. Your tool calls still run against real infrastructure.
+back it puts the real ones in again. The model works with the fakes, not
+the real values they replace. Your tool calls still run against real
+infrastructure.
 
 Built for pentest and consulting teams who want to use an AI coding
 agent on a live engagement without that client's data reaching the
@@ -31,6 +32,17 @@ short note about placeholders for `CLAUDE.md` or `AGENTS.md`. The proxy
 listens on loopback only, and refuses any other address
 unless you explicitly pass `--allow-non-loopback` (see [Listening beyond
 loopback](#listening-beyond-loopback)).
+
+- **Two-way:** commands run against the real targets, because real values
+  are put back before a tool runs
+- **Stable:** in one engagement, the same value always gets the same
+  placeholder
+- **Runs on your machine:** no telemetry, no sync, no cloud service
+- **Fails closed:** if redaction fails, the request is not sent
+- **Works with** Claude Code, OpenCode and other agents on the Anthropic
+  Messages or OpenAI Chat Completions API
+- **Built for pentest output:** nmap, Metasploit, Impacket and others
+- **Looks inside base64**
 
 ## How it works
 
@@ -62,6 +74,41 @@ with the others.
 "Token" here means a redaction placeholder, not the unit an LLM's
 context window is measured in.
 
+## What it protects
+
+- Domains, hostnames, IP and MAC addresses, emails and phone numbers
+- API keys for 25+ vendors, tokens, private keys, passwords and hashes
+- Client data inside base64, such as Kubernetes secrets, Terraform state
+  and PowerShell commands
+- Client names and codenames you add with `rules block`
+- PDFs, images, video and audio are blocked by default
+
+It is tested on realistic tool output, false-alarm cases and exact restore:
+see [How it is tested](https://cspf-founder.github.io/redactproxy/security/threat-model.html#how-it-is-tested).
+
+<a id="what-this-doesnt-protect"></a>
+
+## Before you start
+
+- Add client names and codenames with `rules block`, so the proxy knows
+  them.
+- Add client domains on endings that are also file types (`.ai`, `.sh`,
+  `.do`) with `rules block --domain`.
+- Name the folder after an engagement code, not the client: the agent
+  sends the folder path in its system prompt.
+- Keep client details out of custom agent prompts. With OpenCode, use
+  Chat Completions.
+- Let the wizard write the agent's settings.
+- Try it on sample data first with `redactproxy check`.
+
+What is covered, and what to handle yourself, is in
+[Coverage and limits](https://cspf-founder.github.io/redactproxy/security/gaps.html).
+
+Found something that isn't on that page? Please open an
+[issue](https://github.com/CSPF-Founder/redactproxy/issues), describing
+the shape of the value rather than the value itself.
+[SECURITY.md](SECURITY.md) covers what to report privately instead.
+
 > Before you point this at real client data: `--debug-level` anything
 > above `off` writes real client values to `debug.log` in plaintext.
 > Leave it off unless you are actively debugging, and never share that
@@ -72,14 +119,13 @@ context window is measured in.
 The full manual is in [`docs/`](docs/src/SUMMARY.md), published at
 <https://cspf-founder.github.io/redactproxy/>. The guides cover install
 and your first engagement, the `rules` and `tokens` commands, Claude
-Code and OpenCode configuration, providers, and the threat model with
-its known gaps. The
+Code and OpenCode configuration, providers, and the threat model. The
 reference section documents the CLI, every detector category, the
 placeholder shapes, and `rules.json`.
 
 Start with
 [Your first engagement](https://cspf-founder.github.io/redactproxy/quickstart.html).
-Read [Known gaps](https://cspf-founder.github.io/redactproxy/security/gaps.html)
+Read [Coverage and limits](https://cspf-founder.github.io/redactproxy/security/gaps.html)
 before you point this at real client data.
 
 ## Quick start
@@ -124,13 +170,13 @@ finishes by offering two things for this folder:
   Code or `AGENTS.md` for OpenCode;
 - the agent's settings: `.claude/settings.local.json` for Claude Code,
   `opencode.json` for OpenCode. They point the agent at the proxy and
-  close the agent's own channels that bypass it entirely (see [What this
-  doesn't protect](#what-this-doesnt-protect)).
+  close the agent's own channels that go around it (see [Coverage and
+  limits](https://cspf-founder.github.io/redactproxy/security/gaps.html#the-agents-non-proxied-traffic)).
 
 It also warns if the folder you run it in is named after the client.
-Claude Code puts a name built from that path into a part of every
-request the proxy never scans, so no rule can redact that copy (the
-other copies of the path are scanned).
+Claude Code puts a name built from that path into its system prompt. It
+is checked but not rewritten. With Claude Code the proxy warns you and
+sends it; other agents are refused if client data is found.
 
 Then, in the same folder:
 
@@ -195,6 +241,8 @@ redactproxy rules <subcommand>  show | validate | enable | disable | block | all
                                 attachments | images | video | audio
 redactproxy tokens <subcommand> show | remove, against already-minted tokens
 redactproxy memory [--write P]  print (or append) the placeholder note (CLAUDE.md, AGENTS.md)
+redactproxy memory --update P   replace an older note in that file with the current one
+redactproxy check [file]        show a file, or typed text, as the provider would see it
 redactproxy version             print the build this binary was made from
 ```
 
@@ -312,8 +360,8 @@ run against different providers side by side. See
 
 For OpenCode, prefer Chat Completions: on the Messages API OpenCode puts
 the working directory and the whole `AGENTS.md` into the system prompt,
-which the proxy leaves untouched. The wizard and the proxy both warn
-about it.
+which the proxy checks but does not rewrite: a request with client data
+in it is refused. The wizard and the proxy both say so.
 
 One proxy can serve Claude Code and OpenCode in the same folder at once.
 To run several engagements at once, start one `redactproxy` per
@@ -343,48 +391,6 @@ If that machine reaches the proxy by DNS name rather than by IP address,
 also list the name with `--allow-host`, for example
 `--allow-host buildbox.lan`. Requests addressed to any other name are
 refused.
-
-## What this doesn't protect
-
-Detection is regex-based and only ever sees request and response
-bodies. Known gaps:
-
-- PDFs, images, video and audio. The proxy can't redact inside them, so
-  each is blocked by default; allowing one sends it as it is. Extract
-  the text locally and have the agent read that.
-- The Messages API `system` field, which is never changed, so Claude
-  Code's own prompt goes out exactly as sent. Custom agent prompts,
-  output styles and `--append-system-prompt` travel in it, so keep
-  client details out of them. OpenCode on the Messages API puts the
-  working directory and `AGENTS.md` there; use Chat Completions.
-- Encoded data. A `.env` piped through `base64`, an `xxd` dump,
-  Terraform state: all of it goes straight through. Decode it locally
-  and look first.
-- Names and prose. Only recognizable shapes get detected, so client
-  names, codenames and similar need `rules block`.
-- Bare apex domains on file-extension TLDs (`.do`, `.ai`, `.rs`, `.sh`,
-  `.py` and friends), since `main.rs` and `logo.ai` are far more often
-  filenames. Use `rules block --domain` for those.
-- Your folder name. Claude Code puts a name derived from the working
-  directory in the `system` field, which is never scanned, so don't name
-  an engagement folder after the client. redactproxy warns about it but
-  can't fix it.
-- `thinking` blocks on the Messages API, which are signed by the API and so can't be
-  rewritten. If a real value leaks some other way, the model can
-  restate it there permanently. Start a new conversation.
-- HTTP headers, forwarded verbatim and never inspected.
-- The agent's own transcripts, which keep the real values you saw on
-  screen, same as terminal scrollback.
-- The agent's other traffic. Claude Code's feature flags and token
-  refresh don't go through `ANTHROPIC_BASE_URL` at all; OpenCode can
-  share sessions, use other providers, and run web searches that send
-  real values straight to a search service. The wizard's settings close
-  what config can close, and the proxy checks them at startup.
-
-Found one that isn't on this list? Please open an
-[issue](https://github.com/CSPF-Founder/redactproxy/issues), describing
-the shape of the value rather than the value itself.
-[SECURITY.md](SECURITY.md) covers what to report privately instead.
 
 ## Building and testing
 

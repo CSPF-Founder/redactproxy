@@ -9,8 +9,9 @@ provider over the Anthropic Messages API or the OpenAI Chat Completions
 API. It sits between the agent and the provider (Claude, z.ai, or
 another): on the way out it replaces real client data (domains, IPs,
 emails, credentials, and more) with stable fake values, and on the way
-back it puts the real ones in again. The model only ever sees the fakes.
-Your tool calls still run against real infrastructure.
+back it puts the real ones in again. The model works with the fakes, not the
+real values they replace. Your tool calls still run against real
+infrastructure.
 
 The proxy rewrites API traffic and nothing else: it adds no prompts and
 restricts no tools. The setup wizard is separate and optional. It points
@@ -22,6 +23,18 @@ loopback only, and refuses any other address unless you explicitly pass
 telemetry, no sync, and no backup: everything it stores stays on the
 machine you run it on.
 
+## What it protects
+
+- Domains, hostnames, IP and MAC addresses, emails and phone numbers
+- API keys for 25+ vendors, tokens, private keys, passwords and hashes
+- Client data inside base64, such as Kubernetes secrets, Terraform state
+  and PowerShell commands
+- Client names and codenames you add with `rules block`
+- PDFs, images, video and audio are blocked by default
+
+What is covered, and what to handle yourself, is in
+[Coverage and limits](./security/gaps.md).
+
 ## Who this manual is for
 
 Pentest and consulting teams who want to use an AI coding agent on a
@@ -32,8 +45,8 @@ live engagement without that client's data reaching the model provider.
 bad mapping mid-session, setting up Claude Code, OpenCode or another
 agent, pointing an engagement at a different provider.
 **Security** is the part worth reading before you point this at real
-client data: what it protects, what it does not, and why the debug log
-is dangerous. **Reference** holds the command line, the detector
+client data: what it covers, what to handle yourself, and how to treat
+the debug log, which holds real values. **Reference** holds the command line, the detector
 categories, the placeholder shapes, and the troubleshooting list.
 
 If you just want it running, start with [Install](./install.md).
