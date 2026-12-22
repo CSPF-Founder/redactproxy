@@ -9,13 +9,25 @@ import (
 	"time"
 )
 
+// slowLimit is far above what linear work on these inputs takes, and far
+// below what quadratic work does.
+func slowLimit() time.Duration {
+	if raceDetectorEnabled {
+		return 60 * time.Second
+	}
+	return 5 * time.Second
+}
+
+func timeOf(f func()) time.Duration {
+	start := time.Now()
+	f()
+	return time.Since(start)
+}
+
 // Each text repeats what one rule starts on and never finishes, so a rule
 // that scans ahead from every start takes time in the square of the length.
 func TestTokenize_RepeatedStartsStayFast(t *testing.T) {
-	limit := 5 * time.Second
-	if raceDetectorEnabled {
-		limit = 60 * time.Second
-	}
+	limit := slowLimit()
 	for _, s := range []string{
 		"-----BEGIN PRIVATE KEY-----\n",
 		`-----BEGIN PRIVATE KEY-----\n`,

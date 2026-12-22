@@ -256,7 +256,13 @@ func afterEscape(text string, i int) bool {
 // another one may follow it directly, as a shell prompt follows the output
 // of base64 -w0; its placeholder does end in one.
 func afterPlaceholder(text string, i int) bool {
-	return i > 0 && placeholderEndRe.MatchString(text[max(0, i-maxPlaceholderLen):i])
+	// Looked at before every placeholder, so the last byte rules most out:
+	// each ends in a letter or digit, but for a key block's "-----" and a
+	// machine account's "$".
+	if i == 0 || !isAlnumByte(text[i-1]) && text[i-1] != '-' && text[i-1] != '$' {
+		return false
+	}
+	return placeholderEndRe.MatchString(text[max(0, i-maxPlaceholderLen):i])
 }
 
 // maxPlaceholderLen is no less than the longest placeholder that ends in a
