@@ -126,8 +126,10 @@ would redact elsewhere (a blocked name, a domain, an address, a key):
 - a request from any other agent is refused, unless the proxy was
   started with `--allow-unscanned-system`.
 
-The check finds what redaction finds, no more: a client name that is in
-no rule and has no recognizable shape still goes out.
+The check finds what redaction finds, no more. It cannot spot a client
+name that has no block rule: with such a name in the system prompt, a
+request from any agent, OpenCode included, is sent as it is. Add the
+name with `rules block` before you start.
 
 **Claude Code.** Besides its own text, the field carries anything you
 add to the system prompt, as you wrote it:
@@ -386,6 +388,14 @@ The detector set covers the shapes that show up in pentest work and is
 tested against a realistic corpus (nmap, whois, dig, gobuster,
 Metasploit output) plus a corpus of false-positive traps. It is not a
 proof of coverage.
+
+An address joined to a `_`, as tools name their output files
+(`nmap_10.1.2.3.xml`, `10.1.2.3_scan.txt`), is replaced and restored like
+any other. Two kinds of name stay readable until their network has been
+seen elsewhere, because the number is nearly always a version: Debian and
+RPM packages (`foo_1.2.3.4_amd64.deb`) and `version_1.2.3.4`. An address
+joined to a letter (`host10.1.2.3`) or written with dashes
+(`scan_10-1-2-3.xml`) is not recognized.
 
 A password has no shape, so it is found by its label or by the tool that
 printed it; [Categories](../reference/categories.md) lists both. Not
