@@ -324,13 +324,13 @@ func (s *Store) MintAndRegisterSpan(reals []string, types []EntityType, buildSpa
 			if jerr != nil {
 				return jerr
 			}
-			if err := tx.Bucket(bucketRealToToken).Put([]byte(real), []byte(tok)); err != nil {
+			if err := tx.Bucket(bucketRealToToken).Put(keyOf(real), []byte(tok)); err != nil {
 				return err
 			}
 			if err := tx.Bucket(bucketTokenToReal).Put([]byte(tok), []byte(real)); err != nil {
 				return err
 			}
-			if err := tx.Bucket(bucketMeta).Put([]byte(real), metaBytes); err != nil {
+			if err := tx.Bucket(bucketMeta).Put(keyOf(real), metaBytes); err != nil {
 				return err
 			}
 			tokens[i] = tok

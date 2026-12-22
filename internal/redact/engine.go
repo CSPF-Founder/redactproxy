@@ -3,6 +3,7 @@ package redact
 import (
 	"cmp"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -40,6 +41,9 @@ type Engine struct {
 	// to invalidate stale entries around a live reload. Bumped by
 	// SetDetectors/SetAllowPatterns; read once per Tokenize call.
 	gen atomic.Uint64
+
+	logger          atomic.Pointer[slog.Logger] // nil: say nothing
+	base64CutLogged atomic.Bool
 }
 
 // New builds an Engine over store using the given detectors. Pass
@@ -215,7 +219,7 @@ func (e *Engine) tokenizeKept(text string) (string, []string, error) {
 		if ver == labelVer {
 			return cached, kept, nil
 		}
-		if !e.knownAddedSinceIn(text, ver) {
+		if !e.knownAddedSinceIn(text, ver) && !e.knownAddedInBase64(text, ver) {
 			e.cache.put(text, cached, kept, gen, labelVer)
 			return cached, kept, nil
 		}
@@ -575,8 +579,12 @@ func (e *Engine) mainPass(text string) (string, []string, []tokenstore.Span, err
 	if err != nil {
 		return "", nil, nil, err
 	}
-	dets = e.filterAlreadyTokenized(dets, text)
-	return e.applyDetectionsOpen(text, resolveOverlaps(dets))
+	dets, keptEncoded, err := e.addBase64(e.filterAlreadyTokenized(dets, text), text)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	result, kept, open, err := e.applyDetectionsOpen(text, resolveOverlaps(dets))
+	return result, append(kept, keptEncoded...), open, err
 }
 
 // domainBackstopPass replaces the operator's --domain values where they

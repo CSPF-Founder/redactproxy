@@ -74,6 +74,7 @@ func DefaultCategorizedDetectors() []CategorizedDetector {
 		{sendGridKeyDetector, "comms", "sendgrid", "SendGrid API keys."},
 		{npmTokenDetector, "packages", "npm", "npm access tokens."},
 		{vendorKeyDetector{}, "secrets", "vendor_keys", "Other vendor-prefixed keys: Google OAuth, Hugging Face, Shopify, PyPI, Databricks, Slack app, Telegram and Discord bot tokens, Microsoft Entra client secrets, and the signature of an Azure SAS URL."},
+		{base64Detector{}, CategoryEncoded, SubcategoryBase64, "Base64 text of 24 characters or more (also base64url, wrapped lines and PowerShell -EncodedCommand) that holds anything the other categories or your block entries would replace. The whole piece becomes one placeholder."},
 	}
 }
 
@@ -160,7 +161,11 @@ func AllCategoryInfo() []CategoryInfo {
 	detectors := DefaultCategorizedDetectors()
 	out := make([]CategoryInfo, 0, len(detectors)+len(builtinAllowlists))
 	for _, c := range detectors {
-		out = append(out, CategoryInfo{Category: c.Category, Subcategory: c.Subcategory, Description: c.Description})
+		info := CategoryInfo{Category: c.Category, Subcategory: c.Subcategory, Description: c.Description}
+		if _, ok := c.Detector.(base64Detector); ok {
+			info.Warning = "When disabled: " + Base64Warning
+		}
+		out = append(out, info)
 	}
 	out = append(out,
 		CategoryInfo{

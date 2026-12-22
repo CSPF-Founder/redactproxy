@@ -1,6 +1,7 @@
 package proxyserver
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 )
@@ -55,6 +56,30 @@ func TestTextStream_AddressInFileName(t *testing.T) {
 		text, _, _ := reassemble(t, got)
 		if text["content"] != want {
 			t.Errorf("got  %q\nwant %q", text["content"], want)
+		}
+	}
+}
+
+// A base64 text comes back byte for byte, its placeholder cut anywhere.
+func TestTextStream_Base64(t *testing.T) {
+	enc := base64.StdEncoding.EncodeToString([]byte("DB_HOST=10.20.30.40\nAPP_URL=https://portal.acmecorp-fixture.com/login\nMAIL=jane.roe@acmecorp-fixture.com\n"))
+	for name, run := range map[string]string{"one line": enc, "wrapped": enc[:76] + "\n" + enc[76:]} {
+		for _, size := range []int{1, 7} {
+			_, got := chatStreamCase(t, run, func(tok string) []string {
+				if !strings.HasPrefix(tok, "tok-blocked-") || strings.ContainsAny(tok, "\n ") {
+					t.Fatalf("%s: placeholder %q", name, tok)
+				}
+				s := "echo " + tok + " | base64 -d"
+				var frames []string
+				for i := 0; i < len(s); i += size {
+					frames = append(frames, chatFrame(`{"content":`+jsonStr(s[i:min(len(s), i+size)])+`}`, ""))
+				}
+				return append(frames, chatFrame(`{}`, "stop"), "data: [DONE]\n\n")
+			})
+			text, _, _ := reassemble(t, got)
+			if want := "echo " + run + " | base64 -d"; text["content"] != want {
+				t.Errorf("%s: got  %q\nwant %q", name, text["content"], want)
+			}
 		}
 	}
 }

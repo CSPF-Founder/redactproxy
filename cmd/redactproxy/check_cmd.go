@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -118,6 +119,7 @@ func checkText(text string, compiled *rules.Compiled, diff bool, out, info io.Wr
 
 	engine := redact.New(store, buildDetectors(compiled)...)
 	engine.SetAllowPatterns(effectiveAllowPatterns(compiled))
+	engine.SetLogger(slog.New(slog.NewTextHandler(os.Stderr, nil)))
 	sent, err := engine.Tokenize(text)
 	if err != nil {
 		return fmt.Errorf("the proxy would block this text: %w", err)

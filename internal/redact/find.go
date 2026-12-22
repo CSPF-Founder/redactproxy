@@ -21,10 +21,17 @@ var emailNameRe = regexp.MustCompile(`(?:[A-Za-z0-9._%+-]|\\{1,2}[.+])+@$`)
 // prompt. Values Tokenize leaves readable unless known (see
 // Detection.PreserveIfUnknown) count only when they are known.
 func (e *Engine) Find(text string) ([]Found, error) {
-	text = strings.ToValidUTF8(text, " ")
+	found, _, err := e.findIn(strings.ToValidUTF8(text, " "), nil, true)
+	return found, err
+}
+
+// findIn is Find for valid UTF-8. established holds values that count as
+// known though they are not in the store yet, encoded says to look inside
+// base64 too, and kept returns the values left out for not being known.
+func (e *Engine) findIn(text string, established map[string]bool, encoded bool) (out []Found, kept []string, err error) {
 	dets, err := e.allDetections(text)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var backstop []Detection
 	for _, d := range *e.detectors.Load() {
@@ -33,12 +40,25 @@ func (e *Engine) Find(text string) ([]Found, error) {
 		}
 	}
 	dets = append(dets, e.filterAllowed(backstop, text)...)
-	dets = resolveOverlaps(e.filterAlreadyTokenized(dets, text))
-	var out []Found
+	dets = e.filterAlreadyTokenized(dets, text)
+	if encoded {
+		hits, unknown, err := e.findBase64(text, dets)
+		if err != nil {
+			return nil, nil, err
+		}
+		kept = unknown
+		for _, h := range hits {
+			for _, s := range h.run.spans()[:1] {
+				out = append(out, Found{Type: h.first.Type + " in base64", Value: text[s[0]:s[1]]})
+			}
+		}
+	}
+	dets = resolveOverlaps(dets)
 	var spans [][2]int
 	for _, d := range dets {
 		if d.PreserveIfUnknown {
-			if _, known := e.store.LookupToken(d.Lookups[0].Real); !known {
+			if _, known := e.store.LookupToken(d.Lookups[0].Real); !known && !established[d.Lookups[0].Real] {
+				kept = append(kept, d.Lookups[0].Real)
 				continue
 			}
 		}
@@ -53,10 +73,11 @@ func (e *Engine) Find(text string) ([]Found, error) {
 				continue
 			}
 			plain, _ := splitDotEscapes(run)
-			in, err := e.Find(plain)
+			in, unknown, err := e.findIn(plain, established, false)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
+			kept = append(kept, unknown...)
 			if len(in) > 0 {
 				if at := emailNameRe.FindStringIndex(text[max(0, loc[0]-100):loc[0]]); at != nil {
 					run = text[max(0, loc[0]-100)+at[0] : loc[1]] // "jane\.roe@" in front of it
@@ -65,5 +86,5 @@ func (e *Engine) Find(text string) ([]Found, error) {
 			}
 		}
 	}
-	return out, nil
+	return out, kept, nil
 }

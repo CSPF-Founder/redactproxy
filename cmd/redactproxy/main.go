@@ -434,6 +434,7 @@ func runProxy(args []string) error {
 	engine := redact.New(store, buildDetectors(compiled)...)
 	engine.SetAllowPatterns(effectiveAllowPatterns(compiled))
 	engine.SetDebugLogger(debugLogger)
+	engine.SetLogger(logger)
 	logRulesState(logger, "loaded", nil, compiled)
 
 	if cwd, err := os.Getwd(); err == nil {

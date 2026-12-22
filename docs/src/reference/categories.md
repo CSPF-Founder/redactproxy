@@ -1,6 +1,6 @@
 # Detector categories
 
-There are 49 detector categories. Each can be enabled or disabled per
+There are 50 detector categories. Each can be enabled or disabled per
 engagement:
 
 ```bash
@@ -79,6 +79,12 @@ the same source. This page is that list, grouped.
 | `contact.email` | Email addresses. Off, an address at a redacted domain still has its name replaced. |
 | `contact.intl_phone` | Non-NANP international phone numbers. |
 | `contact.phone` | NANP-shaped (US/Canada) phone numbers, without separators only when written with +1 (+14155550100). |
+
+### `encoded`
+
+| Category | Detects |
+|---|---|
+| `encoded.base64` | Base64 text of 24 characters or more (also base64url, wrapped lines and PowerShell -EncodedCommand) that holds anything the other categories or your block entries would replace. The whole piece becomes one placeholder. |
 
 ### `india_pii`
 

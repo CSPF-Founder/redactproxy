@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
 )
@@ -114,7 +115,7 @@ func printTokens(store *tokenstore.Store, engagement, path string) error {
 		for _, e := range group {
 			// Stored in UTC; shown in this machine's time zone, as the
 			// log lines are.
-			fmt.Printf("  %-40s -> %s  (first seen %s)\n", e.Real, e.Token, e.FirstSeen.Local().Format("2006-01-02 15:04:05 MST"))
+			fmt.Printf("  %-40s -> %s  (first seen %s)\n", shownValue(e.Real), e.Token, e.FirstSeen.Local().Format("2006-01-02 15:04:05 MST"))
 		}
 		total += len(group)
 	}
@@ -153,7 +154,14 @@ func tokensRemove(args []string) error {
 // phrase to suggest running to see what's currently stored, phrased
 // differently depending on which path is calling (the full CLI command
 // vs. the console's bare "show").
+//
+// real may also be the placeholder, for a value too long to type.
 func removeToken(store *tokenstore.Store, real, showHint string) error {
+	if _, ok := store.LookupToken(real); !ok {
+		if behind, ok := store.LookupReal(real); ok {
+			real = behind
+		}
+	}
 	removed, err := store.Delete(real)
 	if err != nil {
 		return err
@@ -161,10 +169,22 @@ func removeToken(store *tokenstore.Store, real, showHint string) error {
 	if !removed {
 		return fmt.Errorf("no mapping found for %q; run `%s` to see what's currently stored", real, showHint)
 	}
+	real = shownValue(real)
 	fmt.Printf("removed mapping for %q\n", real)
 	fmt.Println("this only forgets that one past mapping, it does NOT stop future redaction. If the value")
 	fmt.Println("shows up again it gets caught and tokenized again, this time as a NEW, different token,")
 	fmt.Printf("since tokens aren't derived from the value itself. To stop %q being redacted at all,\n", real)
 	fmt.Printf("use `redactproxy rules allow %q` instead, or as well.\n", real)
 	return nil
+}
+
+// shownValue is a stored value as a list prints it: one line, and a long
+// one, such as a file sent as base64, cut short.
+func shownValue(real string) string {
+	const limit = 200
+	if len(real) <= limit && !strings.ContainsAny(real, "\r\n") {
+		return real
+	}
+	short := strings.NewReplacer("\r", `\r`, "\n", `\n`).Replace(strings.ToValidUTF8(real[:min(len(real), 60)], ""))
+	return fmt.Sprintf("%s... (%d characters)", short, utf8.RuneCountInString(real))
 }
