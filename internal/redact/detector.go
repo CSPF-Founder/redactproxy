@@ -2582,6 +2582,7 @@ func passwordValueSpan(text string, pos int) (start, end int, ok bool) {
 		for end < len(text) && end-start <= maxPasswordBytes && !strings.ContainsRune(" \t\r\n\"'`,;&)}]<>", rune(text[end])) {
 			end++
 		}
+		end = valueEnd(text, start, end)
 	}
 	val := text[start:end]
 	n := utf8.RuneCountInString(val)
@@ -2981,7 +2982,7 @@ func (connStringDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
 
 	for _, m := range connStringURLRe.FindAllStringSubmatchIndex(text, -1) {
-		credStart, credEnd := m[4], m[5] // group 2: "user:pass@host[:port]"
+		credStart, credEnd := m[4], valueEnd(text, m[4], m[5]) // group 2: "user:pass@host[:port]"
 		val := text[credStart:credEnd]
 		if strings.Contains(val, tokenstore.TokenConnStringMarker) {
 			continue // already a token
@@ -2990,7 +2991,7 @@ func (connStringDetector) Detect(text string) ([]Detection, error) {
 	}
 
 	for _, m := range adoPasswordRe.FindAllStringSubmatchIndex(text, -1) {
-		valStart, valEnd := m[2], m[3]
+		valStart, valEnd := m[2], valueEnd(text, m[2], m[3])
 		val := text[valStart:valEnd]
 		if strings.Contains(val, tokenstore.TokenConnStringMarker) {
 			continue // already a token

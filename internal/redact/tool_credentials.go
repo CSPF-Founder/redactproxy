@@ -42,16 +42,44 @@ func isLiteralPassword(val string) bool {
 		(val[0] != '{' || val[len(val)-1] != '}') && !strings.HasPrefix(val, "#{")
 }
 
-// writtenEscapeRe is a line break, tab, quote or color code written as an
-// escape. In JSON or a log line it ends a value just as the character
-// itself would.
-var writtenEscapeRe = regexp.MustCompile(`\\{1,4}(?:[nrt"]|u001[bB]|x1[bB]|033)`)
+// writtenEndRe is what may end an unquoted value in escaped text: a line
+// break or tab written out (group 1), once or twice escaped, or a color
+// code or quote.
+var writtenEndRe = regexp.MustCompile(`(\\{1,4}(?:r\\{1,4}n|[nrt]))|\\{1,4}(?:["']|(?:u001[bB]|x1[bB]|033|e)\[)`)
 
-// unescapedEnd returns end, or the offset of the first written escape
-// between start and end.
-func unescapedEnd(text string, start, end int) int {
-	if loc := writtenEscapeRe.FindStringIndex(text[start:end]); loc != nil {
-		return start + loc[0]
+// newKeyRe is the start of the next line of a config or log: "DB_HOST=",
+// "- user:", "\"host\":".
+var newKeyRe = regexp.MustCompile(`^[ \t]*(?:- )?["']?[A-Za-z_][\w.-]*["']?[ \t]*[:=]`)
+
+// valueEnd returns where the unquoted secret text[start:end] ends in
+// escaped text, where a line break is a "\n" and the closing quote a "\"
+// and a quote. A backslash can be part of a password ("Win\ter2025!"), so
+// an "\n", "\r" or "\t" only ends it before a new key, another escape or
+// the end, or if what stands before it is a password by itself. What is
+// stored must be the password alone, or it is not known when it comes up
+// without its label.
+func valueEnd(text string, start, end int) int {
+	for from := start; from < end; {
+		m := writtenEndRe.FindStringSubmatchIndex(text[from:end])
+		if m == nil {
+			break
+		}
+		at, next := from+m[0], from+m[1]
+		if m[2] < 0 {
+			end = at
+			break
+		}
+		rest, before := text[next:min(len(text), next+80)], text[start:at]
+		tab := text[next-1] == 't'
+		ends := next >= end || rest[0] == '\\' || newKeyRe.MatchString(rest)
+		if ends && (!tab || len(before) >= 4 && !passwordCodeIdentRe.MatchString(before)) || knownValueEligible(before) {
+			end = at
+			break
+		}
+		from = next
+	}
+	for end > start && text[end-1] == '\\' {
+		end--
 	}
 	return end
 }
@@ -63,6 +91,9 @@ func unescapedEnd(text string, start, end int) int {
 // failed try, which often holds a password that works elsewhere.
 var loginLineRe = regexp.MustCompile(`\[[+-]\][ \t]+[\w.-]{1,64}\\{1,4}[^\s:\\]{1,64}:([^\s\x1b]+)`)
 
+// closingQuoteRe is the end of the JSON string the line stands in.
+var closingQuoteRe = regexp.MustCompile(`"[,}\])]*$`)
+
 var ntHashOnlyRe = regexp.MustCompile(`^(?:[0-9a-fA-F]{32}:)?[0-9a-fA-F]{32}$`)
 
 func loginLinePasswords(text string) (out [][2]int) {
@@ -70,7 +101,10 @@ func loginLinePasswords(text string) (out [][2]int) {
 		return nil
 	}
 	for _, m := range loginLineRe.FindAllStringSubmatchIndex(text, -1) {
-		end := unescapedEnd(text, m[2], m[3])
+		end := valueEnd(text, m[2], m[3])
+		if loc := closingQuoteRe.FindStringIndex(text[m[2]:end]); loc != nil {
+			end = m[2] + loc[0]
+		}
 		if v := text[m[2]:end]; isLiteralPassword(v) && !ntHashOnlyRe.MatchString(v) { // hashDetector has the hashes
 			out = append(out, [2]int{m[2], end})
 		}
@@ -130,7 +164,7 @@ func shellWord(text string, pos int) (start, end int, quoted bool) {
 	if n < 0 {
 		n = len(text) - pos
 	}
-	return pos, unescapedEnd(text, pos, pos+n), false
+	return pos, valueEnd(text, pos, pos+n), false
 }
 
 // --- Impacket target ---
@@ -228,7 +262,7 @@ func impacketTargetPasswords(text string) (out [][2]int) {
 				val, rest = val[:n], val[n+1:]
 			}
 			if !quote {
-				val = val[:unescapedEnd(val, 0, len(val))]
+				val = val[:valueEnd(val, 0, len(val))]
 			}
 			// The password may hold an "@" itself: the last one ends it,
 			// which may stand after the quote ('user:pass'@host).
