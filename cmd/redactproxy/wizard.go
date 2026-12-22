@@ -201,9 +201,6 @@ func runWizard(args []string) error {
 	warnWizardCWDLeak(cwd, path, cwdLeakAgent(client.claudeCode(),
 		client.openCode() && (newUpstream == "" || zai && plan != nil && plan.messages),
 		client == clientOpenCode && zai && plan != nil && !plan.messages))
-	if zai && currentUpstream == zaiLegacyUpstreamURL && !client.claudeCode() {
-		migrateLegacyZAIClaudeBaseURL(cwd, *listen)
-	}
 
 	var wroteMemory, wroteSettings, wroteOpenCode, openCodeKeySaved, wroteAgents bool
 	if client.claudeCode() {
@@ -218,6 +215,13 @@ func runWizard(args []string) error {
 		// The per-prompt reminder is a Claude Code hook; OpenCode has no
 		// simple equivalent, so it is offered for Claude Code only.
 		offerPromptReminder(reader, filepath.Join(cwd, ".claude", "settings.local.json"), wroteSettings, *promptReminder)
+	}
+	// An older z.ai folder moving to the bare host: the same provider and
+	// key, so Claude Code's settings follow along if the step above did not
+	// rewrite them.
+	sameZAI := zai && currentUpstream == zaiLegacyUpstreamURL
+	if sameZAI && !wroteSettings {
+		migrateLegacyZAIClaudeBaseURL(cwd, *listen)
 	}
 	openCodeManual := false
 	if client.openCode() {
@@ -259,7 +263,7 @@ func runWizard(args []string) error {
 	}
 
 	if err := saveUpstreamAfterAgents(upstreamPath, currentUpstream, newUpstream, cwd, *listen,
-		client.claudeCode() && !wroteSettings, client.openCode() && !wroteOpenCode); err != nil {
+		client.claudeCode() && !wroteSettings && !sameZAI, client.openCode() && !wroteOpenCode); err != nil {
 		return err
 	}
 
