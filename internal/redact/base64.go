@@ -160,8 +160,8 @@ func (r base64Run) spans() [][2]int {
 // was decoded. It reads the text once; each run is decoded at most a few
 // times over, and one that is no text is given up after its first bytes.
 func base64Texts(text string, found func(run base64Run, decoded string, cut bool)) {
-	try := func(r base64Run) bool {
-		decoded, cut, ok := decodeBase64Run(text, r)
+	try := func(r base64Run, nearly bool) bool {
+		decoded, cut, ok := decodeBase64Run(text, r, nearly)
 		if ok {
 			found(r, decoded, cut)
 		}
@@ -191,14 +191,16 @@ func base64Texts(text string, found func(run base64Run, decoded string, cut bool
 		}
 		run := wrappedRun(text, first)
 		last := run.pieces[len(run.pieces)-1]
-		if try(run) {
+		if try(run, false) {
 			i = last.end
 			continue
 		}
 		if n := len(run.pieces); n > 1 {
 			i = last.end
-			// The last line may be an ordinary word after the base64.
-			if !last.padded && try(base64Run{run.pieces[:n-1], run.numbered}) {
+			// The last line may be an ordinary word after the base64, unless
+			// it decodes to nearly text as well.
+			_, _, more := decodeBase64Run(text, base64Run{pieces: run.pieces[n-1:]}, true)
+			if !last.padded && !more && try(base64Run{run.pieces[:n-1], run.numbered}, false) {
 				i = last.start
 				continue
 			}
@@ -213,7 +215,7 @@ func base64Texts(text string, found func(run base64Run, decoded string, cut bool
 				}
 				long++
 				r := base64Run{pieces: []base64Piece{p}}
-				if decoded, cut, ok := decodeBase64Run(text, r); ok {
+				if decoded, cut, ok := decodeBase64Run(text, r, false); ok {
 					texts = append(texts, base64Hit{run: r, decoded: decoded, cut: cut})
 				}
 			}
@@ -221,12 +223,17 @@ func base64Texts(text string, found func(run base64Run, decoded string, cut bool
 				for _, h := range texts {
 					found(h.run, h.decoded, h.cut)
 				}
+			} else {
+				try(run, true)
 			}
 			continue
 		}
 		if part, ok := joinedBase64(text, first); ok {
-			try(base64Run{pieces: []base64Piece{part}})
+			if try(base64Run{pieces: []base64Piece{part}}, false) {
+				continue
+			}
 		}
+		try(run, true)
 	}
 }
 
@@ -314,8 +321,8 @@ func wrappedRun(text string, first base64Piece) base64Run {
 }
 
 // decodeBase64Run decodes run, or its first part if it is very long. ok is
-// false unless the result is text.
-func decodeBase64Run(text string, run base64Run) (decoded string, cut, ok bool) {
+// false unless the result is text or, with nearly set, all but text.
+func decodeBase64Run(text string, run base64Run, nearly bool) (decoded string, cut, ok bool) {
 	size := 0
 	for _, p := range run.pieces {
 		size += p.n
@@ -334,18 +341,22 @@ func decodeBase64Run(text string, run base64Run) (decoded string, cut, ok bool) 
 	}
 	const probe = 64
 	fill(probe + 4)
-	offset := -1
-	for skip := range 4 {
+	offset, tries := -1, 4
+	if nearly {
+		tries = 8
+	}
+	for n := range tries {
+		skip := n % 4
 		// A run cut at the front, or glued to a character before it, starts
 		// inside a group of four.
 		if skip > 0 && size < 40 {
-			break
+			continue
 		}
 		head := chars[min(skip, len(chars)):]
 		if len(head) > probe {
 			head = head[:probe]
 		}
-		if _, good := textFromBase64(head, true); good {
+		if _, good := textFromBase64(head, true, n >= 4); good {
 			offset = skip
 			break
 		}
@@ -359,7 +370,7 @@ func decodeBase64Run(text string, run base64Run) (decoded string, cut, ok bool) 
 	if cut = size-offset > maxBase64Chars; cut {
 		chars = chars[:min(len(chars), maxBase64Chars)]
 	}
-	decoded, ok = textFromBase64(chars, cut)
+	decoded, ok = textFromBase64(chars, cut, nearly)
 	return decoded, cut, ok
 }
 
@@ -367,7 +378,9 @@ func decodeBase64Run(text string, run base64Run) (decoded string, cut, ok bool) 
 // UTF-8, or the UTF-16LE that PowerShell's -EncodedCommand takes. A
 // character cut in two at the end is dropped if partial is set or the run
 // itself is cut off there.
-func textFromBase64(chars []byte, partial bool) (string, bool) {
+//
+// With nearly set a few other bytes are accepted too; see nearlyText.
+func textFromBase64(chars []byte, partial, nearly bool) (string, bool) {
 	rest := len(chars) % 4
 	if rest == 1 {
 		chars = chars[:len(chars)-1] // cut inside a group
@@ -381,7 +394,49 @@ func textFromBase64(chars []byte, partial bool) (string, bool) {
 	if s, ok := plainText(data, partial || rest != 0); ok {
 		return s, true
 	}
-	return utf16Text(data)
+	if s, ok := utf16Text(data); ok || !nearly {
+		return s, ok
+	}
+	return nearlyText(data)
+}
+
+// nearlyText accepts data that is text but for a few bytes, at most one in
+// eight: a Windows-1252 or Latin-1 "é", a stray control character, or the
+// NULs between the entries of /proc/self/environ, which become line
+// breaks. Images, archives and certificates are far from that.
+func nearlyText(data []byte) (string, bool) {
+	var b strings.Builder
+	b.Grow(len(data))
+	odd := 0
+	for i := 0; i < len(data); {
+		c := data[i]
+		r, size := rune(c), 1
+		switch {
+		case c == 0:
+			odd++
+			r = '\n'
+		case isControl(uint16(c)):
+			odd++
+			r = ' '
+		case c >= utf8.RuneSelf:
+			if r, size = utf8.DecodeRune(data[i:]); size == 1 {
+				odd++
+				r = windows1252(c)
+			}
+		}
+		b.WriteRune(r)
+		i += size
+	}
+	return b.String(), len(data) > 0 && 8*odd <= len(data)
+}
+
+// windows1252 is the character byte c, 0x80 or above, stands for in
+// Windows-1252, which is Latin-1 from 0xA0 on.
+func windows1252(c byte) rune {
+	if c >= 0xa0 {
+		return rune(c)
+	}
+	return []rune("€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ")[c-0x80]
 }
 
 func plainText(data []byte, partial bool) (string, bool) {
