@@ -396,6 +396,11 @@ func IsIPv4PlaceholderAddr(addr netip.Addr) bool {
 	return (b[0] == 198 && (b[1] == 18 || b[1] == 19)) || b[0] == 240
 }
 
+// ErrIPv4Exhausted is returned when every IPv4 network placeholder is in
+// use; the proxy tells the client, since only a restart with a larger
+// pool lets the engagement continue.
+var ErrIPv4Exhausted = errors.New("exhausted the IPv4 network token space")
+
 // nextIPNetwork mints a fake /24-network token; see ipNetworkToken for
 // the ranges, used in order, and limit for how far into them this store
 // may go. Real value key (chosen by the caller, redact.ipv4Detector) is
@@ -406,11 +411,6 @@ func IsIPv4PlaceholderAddr(addr netip.Addr) bool {
 // A refused mint returns an error from inside the caller's transaction,
 // which rolls the counter increment back, so the next network gets the
 // very next slot once the limit is raised.
-// ErrIPv4Exhausted is returned when every IPv4 network placeholder is in
-// use; the proxy tells the client, since only a restart with a larger
-// pool lets the engagement continue.
-var ErrIPv4Exhausted = errors.New("exhausted the IPv4 network token space")
-
 func nextIPNetwork(tx *bolt.Tx, existingTokens map[string]string, limit uint32) (string, error) {
 	b := tx.Bucket(bucketCounters)
 	n, err := incrementCounter(b, counterKeyIPNetwork)

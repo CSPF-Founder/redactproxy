@@ -1075,16 +1075,6 @@ func debugLogPathFor(dataDir, engagement string) (string, error) {
 	return filepath.Join(dir, "debug.log"), nil
 }
 
-// upstreamPathFor returns where this engagement's persisted --upstream
-// override (if any) lives. Same directory as tokens.db/rules.json: an
-// engagement talking to a non-Anthropic provider (e.g. z.ai) needs that
-// choice to survive across `redactproxy` invocations without retyping
-// --upstream every time, the same way rules.json survives without
-// retyping --disable. Holds only the bare base URL, never a credential;
-// the provider's own auth token is a Claude Code concern (it's sent as
-// a header Claude Code already attaches, forwarded through untouched by
-// buildUpstreamRequest) and lives in .claude/settings.local.json's env
-// block instead, written by offerProjectSettings.
 // knownCategoryName reports whether name is a category ("cloud") or a
 // category.subcategory ("cloud.aws") that exists, the same names
 // `rules disable` accepts.
@@ -1111,6 +1101,16 @@ func checkUpstreamPlaceholder(u *url.URL, fromFile bool, upstreamPath string) er
 	return fmt.Errorf("--upstream %s is the wizard's placeholder, not a provider URL", u.Redacted())
 }
 
+// upstreamPathFor returns where this engagement's persisted --upstream
+// override (if any) lives. Same directory as tokens.db/rules.json: an
+// engagement talking to a non-Anthropic provider (e.g. z.ai) needs that
+// choice to survive across `redactproxy` invocations without retyping
+// --upstream every time, the same way rules.json survives without
+// retyping --disable. Holds only the bare base URL, never a credential;
+// the provider's own auth token is a Claude Code concern (it's sent as
+// a header Claude Code already attaches, forwarded through untouched by
+// buildUpstreamRequest) and lives in .claude/settings.local.json's env
+// block instead, written by offerProjectSettings.
 func upstreamPathFor(dataDir, engagement string) (string, error) {
 	dir, err := engagementDir(dataDir, engagement)
 	if err != nil {

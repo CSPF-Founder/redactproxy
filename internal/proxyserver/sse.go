@@ -462,9 +462,6 @@ func indexOf(evt map[string]any) int {
 	return -1
 }
 
-// readSSEFrame reads one SSE frame (a run of "event:"/"data:" lines
-// terminated by a blank line) from r. ok is false only on a clean EOF
-// with no partial frame pending.
 // logSSEReadError logs a failed read of an upstream stream. A read
 // canceled because the client hung up is the client's choice, not a
 // fault, so it is logged at debug level; anything else is an error.
@@ -498,6 +495,9 @@ func (s *Server) abortBrokenStream(w io.Writer, flusher http.Flusher, err error,
 	panic(http.ErrAbortHandler)
 }
 
+// readSSEFrame reads one SSE frame (a run of "event:"/"data:" lines
+// terminated by a blank line) from r. ok is false only on a clean EOF
+// with no partial frame pending.
 func readSSEFrame(r *bufio.Reader) (event, data string, ok bool, err error) {
 	var dataLines []string
 	sawAnyField := false
