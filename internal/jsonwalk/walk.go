@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -519,7 +520,7 @@ func apply(raw []byte, paths []string, inputPaths []string, tf func(string) (str
 		changes = append(changes, change{start: start, end: end, newVal: newVal})
 	}
 	for _, ip := range inputPaths {
-		r := root.Get(ip)
+		r := get(ip)
 		newRaw, err := redactValue(r, tf)
 		if err != nil {
 			return nil, fmt.Errorf("transform %s: %w", ip, err)
@@ -558,54 +559,91 @@ func apply(raw []byte, paths []string, inputPaths []string, tf func(string) (str
 }
 
 // newSubtreeGetter returns a lookup equivalent to root.Get(path), with
-// absolute byte offsets in Index, that resolves each path's first two
-// segments ("messages.12", "safeguards.0", "requests.3") once and looks
-// the rest up inside that subtree.
-//
-// gjson.Get walks the document from the top for every call, so a path
-// near the end of a large body re-reads everything before it. For one
-// body that cost is paths x body size: the auto-mode "safeguards" field
-// adds a few hundred string paths per request and sits after the whole
-// conversation, so measured on a 20-turn session's real requests it
-// nearly doubled the time spent redacting. With the prefix cached, each
-// lookup reads only its own message or field.
-//
-// Any result it cannot vouch for is left for apply's own check, which
-// compares the bytes at the reported offset with the value and falls
-// back to the slow per-path implementation on a mismatch, so this can
-// only ever make apply faster, not wrong.
+// Index an offset into raw, that is fast for many paths in one document.
+// root.Get reads the document from its start for every path, so looking
+// up each message of a long conversation took time in the square of its
+// length. Here each array on the way is read once, and its elements kept.
 func newSubtreeGetter(raw []byte, root gjson.Result) func(path string) gjson.Result {
-	prefixes := map[string]gjson.Result{}
-	return func(path string) gjson.Result {
-		first := strings.IndexByte(path, '.')
-		second := -1
-		if first >= 0 {
-			if i := strings.IndexByte(path[first+1:], '.'); i >= 0 {
-				second = first + 1 + i
+	// subtree is a value on the way to a path, with raw's offset of it.
+	type subtree struct {
+		v     gjson.Result
+		elems []gjson.Result // of an array, once one was asked for
+	}
+	// placed sets r's offset, if the bytes confirm one. gjson reports a
+	// nested result's offset relative to the whole document (it adds the
+	// parent's own); an older version reported it relative to the parent.
+	placed := func(r gjson.Result, parent int) (gjson.Result, bool) {
+		if r.Raw == "" {
+			return r, false
+		}
+		if matchesAt(raw, r.Index, r.Raw) {
+			return r, true
+		}
+		if matchesAt(raw, parent+r.Index, r.Raw) {
+			r.Index += parent
+			return r, true
+		}
+		return r, false
+	}
+	known := map[string]*subtree{}
+	// find returns the value at a path of plain keys and array positions,
+	// or nil if there is none or its offset is not certain.
+	var find func(path string) *subtree
+	find = func(path string) *subtree {
+		if n, ok := known[path]; ok {
+			return n
+		}
+		known[path] = nil
+		var r gjson.Result
+		at := 0
+		dot := strings.LastIndexByte(path, '.')
+		if dot < 0 {
+			r = root.Get(path)
+		} else {
+			parent := find(path[:dot])
+			if parent == nil {
+				return nil
+			}
+			key := path[dot+1:]
+			at = parent.v.Index
+			if n, err := strconv.Atoi(key); err == nil && parent.v.IsArray() && strconv.Itoa(n) == key {
+				if parent.elems == nil {
+					parent.v.ForEach(func(_, e gjson.Result) bool {
+						parent.elems = append(parent.elems, e)
+						return true
+					})
+				}
+				if n < 0 || n >= len(parent.elems) {
+					return nil
+				}
+				r = parent.elems[n]
+			} else {
+				r = parent.v.Get(key)
 			}
 		}
-		if second < 0 || strings.ContainsAny(path[:second], `\*?|#@`) {
+		if r, ok := placed(r, at); ok {
+			known[path] = &subtree{v: r}
+		}
+		return known[path]
+	}
+	return func(path string) gjson.Result {
+		// The part before the first key with a character that gjson reads
+		// in its own way is looked up here, the rest by gjson.
+		plain := len(path)
+		if i := strings.IndexAny(path, `\*?|#@!{}[]()=<>%"'`+"`"); i >= 0 {
+			plain = strings.LastIndexByte(path[:i], '.')
+		}
+		if plain <= 0 {
 			return root.Get(path)
 		}
-		prefix, rest := path[:second], path[second+1:]
-		base, ok := prefixes[prefix]
-		if !ok {
-			base = root.Get(prefix)
-			prefixes[prefix] = base
-		}
-		if base.Index <= 0 || base.Index+len(base.Raw) > len(raw) {
+		n := find(path[:plain])
+		if n == nil {
 			return root.Get(path)
 		}
-		r := base.Get(rest)
-		// gjson reports a nested result's offset relative to the whole
-		// document (it adds the parent's own offset); an older version
-		// reported it relative to the parent. Accept whichever the bytes
-		// confirm, and otherwise take the slow lookup.
-		if matchesAt(raw, r.Index, r.Raw) {
-			return r
+		if plain == len(path) {
+			return n.v
 		}
-		if matchesAt(raw, base.Index+r.Index, r.Raw) {
-			r.Index += base.Index
+		if r, ok := placed(n.v.Get(path[plain+1:]), n.v.Index); ok {
 			return r
 		}
 		return root.Get(path)

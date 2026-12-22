@@ -50,7 +50,7 @@ func tokenizeNamed(doc string, field FieldTransform) (string, error) {
 		if nv, err = field(name, orig); err != nil || nv == orig {
 			return err == nil
 		}
-		if !matchesAt([]byte(doc), v.Index, v.Raw) {
+		if v.Index <= 0 || !strings.HasPrefix(doc[min(v.Index, len(doc)):], v.Raw) {
 			err = shapeErrorf("a tool call argument could not be located for redaction")
 			return false
 		}
