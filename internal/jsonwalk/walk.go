@@ -92,8 +92,28 @@ func Tokenize(raw []byte, tf func(string) (string, error)) ([]byte, error) {
 	if unknownType != "" {
 		return nil, shapeErrorf("request body contains an unrecognized content block type %q; blocking rather than risking unredacted content reaching the model", unknownType)
 	}
-	return apply(raw, paths, inputPaths, protectSystemReminders(tf))
+	// Claude Code writes its reminders into user messages. Inside a tool's
+	// result or a tool call's input nothing vouches for the tag: a web
+	// page or a file on a target can hold one, so those are scanned whole.
+	var own, tool []string
+	for _, p := range paths {
+		if toolResultPathRe.MatchString(p) {
+			tool = append(tool, p)
+		} else {
+			own = append(own, p)
+		}
+	}
+	out, err := apply(raw, own, nil, protectSystemReminders(tf))
+	if err != nil {
+		return nil, err
+	}
+	// The first pass only replaced values, so these paths still hold.
+	return apply(out, tool, inputPaths, tf)
 }
+
+// toolResultPathRe matches the path of a string inside a content block's
+// own content: a tool result's.
+var toolResultPathRe = regexp.MustCompile(`(?:^|\.)messages\.\d+\.content\.\d+\.content(?:\.|$)`)
 
 // ShapeError is a request refused for its shape: invalid JSON or UTF-8,
 // a duplicate key, or a field or block type a walker does not know. Its

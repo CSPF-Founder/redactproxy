@@ -99,7 +99,8 @@ func TokenizeChat(raw []byte, tf func(string) (string, error)) ([]byte, error) {
 	if problem != "" {
 		return nil, shapeErrorf("chat completions request %s; blocking rather than risking unredacted content reaching the model", problem)
 	}
-	tf = protectSystemReminders(tf)
+	// No protectSystemReminders here: that exemption is for text Claude
+	// Code writes, and Claude Code does not speak this API.
 	out, err := apply(raw, c.text, c.objects, tf)
 	if err != nil {
 		return nil, err
