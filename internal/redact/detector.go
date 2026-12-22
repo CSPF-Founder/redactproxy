@@ -2338,6 +2338,11 @@ func (passwordDetector) Detect(text string) ([]Detection, error) {
 		}
 		out = append(out, simpleDetection(start, end, text[start:end], tokenstore.EntityPassword))
 	}
+	for _, find := range unlabelledPasswords {
+		for _, s := range find(text) {
+			out = append(out, simpleDetection(s[0], s[1], text[s[0]:s[1]], tokenstore.EntityPassword))
+		}
+	}
 	return out, nil
 }
 
