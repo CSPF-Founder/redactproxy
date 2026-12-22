@@ -92,16 +92,22 @@ func (k *knownValues) current(store *tokenstore.Store) (*regexp.Regexp, map[stri
 	for v, t := range values {
 		add(v, t)
 	}
-	// A connection string is stored as "user:pass@host": its login and its
-	// password are repeated without the host.
+	// A connection string is stored as "user:pass@host", and its password
+	// is repeated without the rest. The whole login is looked for only when
+	// the password is too weak for that ("root:root"): with both, a text
+	// sent with the password's placeholder in it would change later to the
+	// login's, and the provider's prompt cache would miss.
 	for v, t := range values {
 		if t != tokenstore.EntityConnString {
 			continue
 		}
 		login := v[:max(0, strings.LastIndexByte(v, '@'))]
 		if _, pass, ok := strings.Cut(login, ":"); ok {
-			add(login, t)
-			add(pass, tokenstore.EntityPassword)
+			if knownValueEligible(pass) {
+				add(pass, tokenstore.EntityPassword)
+			} else {
+				add(login, t)
+			}
 		}
 	}
 	// Longest first, so a value that contains another wins the match.
