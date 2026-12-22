@@ -1508,8 +1508,11 @@ func (ipv6Detector) Detect(text string) ([]Detection, error) {
 // (555) 867-5309) and the whois-style "+1.4155551234" format: a country
 // code, a single dot, then the remaining digits with no further
 // separators, which is how registrars commonly report registrant phone
-// numbers. After a ")" the separator is optional: "(555)867-5309".
-var phoneRe = regexp.MustCompile(`\b(?:\+1[-.\s]?)?\(?(?:\d{3}\)[-.\s]?|\d{3}[-.\s])\d{3}[-.\s]\d{4}\b|\+\d{1,3}\.\d{6,14}\b`)
+// numbers. After a ")" the separator is optional: "(555)867-5309". A
+// number with no separators at all counts only as "+1" and ten digits
+// that can be a US number ("+14155550100"), and not after a letter or
+// digit, where the "+" is a sum.
+var phoneRe = regexp.MustCompile(`\b(?:\+1[-.\s]?)?\(?(?:\d{3}\)[-.\s]?|\d{3}[-.\s])\d{3}[-.\s]\d{4}\b|\+\d{1,3}\.\d{6,14}\b|\+1[2-9]\d{2}[2-9]\d{6}\b`)
 
 type phoneDetector struct{}
 
@@ -1523,6 +1526,10 @@ func (phoneDetector) Detect(text string) ([]Detection, error) {
 			loc[0]--
 		}
 		val := text[loc[0]:loc[1]]
+		if len(val) == 12 && strings.HasPrefix(val, "+1") && loc[0] > 0 && isAlnumByte(text[loc[0]-1]) &&
+			strings.Trim(val[1:], "0123456789") == "" {
+			continue // "x+14152670137"
+		}
 		normalized := strings.ReplaceAll(strings.ReplaceAll(val, ".", "-"), " ", "-")
 		if strings.Contains(normalized, tokenstore.TokenPhonePrefix) {
 			continue // already a token

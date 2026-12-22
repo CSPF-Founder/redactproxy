@@ -78,7 +78,7 @@ the same source. This page is that list, grouped.
 |---|---|
 | `contact.email` | Email addresses. Off, an address at a redacted domain still has its name replaced. |
 | `contact.intl_phone` | Non-NANP international phone numbers. |
-| `contact.phone` | NANP-shaped (US/Canada) phone numbers. |
+| `contact.phone` | NANP-shaped (US/Canada) phone numbers, without separators only when written with +1 (+14155550100). |
 
 ### `india_pii`
 

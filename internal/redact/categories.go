@@ -36,7 +36,7 @@ func DefaultCategorizedDetectors() []CategorizedDetector {
 		{ipv4Detector{}, "network", "ipv4", "IPv4 addresses."},
 		{ipv6Detector{}, "network", "ipv6", "IPv6 addresses."},
 		{macDetector{}, "network", "mac", "MAC addresses."},
-		{phoneDetector{}, "contact", "phone", "NANP-shaped (US/Canada) phone numbers."},
+		{phoneDetector{}, "contact", "phone", "NANP-shaped (US/Canada) phone numbers, without separators only when written with +1 (+14155550100)."},
 		{intlPhoneDetector{}, "contact", "intl_phone", "Non-NANP international phone numbers."},
 		{jwtDetector, "secrets", "jwt", "JSON Web Tokens (JWTs)."},
 		{bearerDetector{}, "secrets", "bearer_token", "Opaque Bearer/API tokens and HTTP Basic credentials following an Authorization header."},
