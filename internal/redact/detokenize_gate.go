@@ -245,10 +245,34 @@ func replaceSpans(text string, spans []tokenSpan, repl func(string) string) stri
 }
 
 // afterEscape reports whether text[:i] ends in an escape, whose last
-// letter or digit is not part of the token after it.
+// letter or digit is not part of the token after it, or in a placeholder,
+// likewise.
 func afterEscape(text string, i int) bool {
-	return afterPercentEscape(text, i) || afterColorCode(text, i) || afterWrittenEscape(text, i)
+	return afterPercentEscape(text, i) || afterColorCode(text, i) || afterWrittenEscape(text, i) || afterPlaceholder(text, i)
 }
+
+// afterPlaceholder reports whether text[:i] ends in a whole placeholder. A
+// value need not end in a letter or digit ("...==", "Winter2024!"), so
+// another one may follow it directly, as a shell prompt follows the output
+// of base64 -w0; its placeholder does end in one.
+func afterPlaceholder(text string, i int) bool {
+	return i > 0 && placeholderEndRe.MatchString(text[max(0, i-maxPlaceholderLen):i])
+}
+
+// maxPlaceholderLen is no less than the longest placeholder that ends in a
+// letter or digit; TestPlaceholderEnd checks it.
+const maxPlaceholderLen = 200
+
+// placeholderEndRe matches a self-contained placeholder at the end of a
+// text. The other kinds (domain, address, email) stand for values that end
+// where a word does, so nothing follows them directly.
+var placeholderEndRe = func() *regexp.Regexp {
+	alts := make([]string, len(tokenPatternCores))
+	for i, c := range tokenPatternCores {
+		alts[i] = "(?:" + c.re.String() + ")"
+	}
+	return regexp.MustCompile("(?:" + strings.Join(alts, "|") + ")$")
+}()
 
 // writtenEscapeEndRe matches a backslash escape written out as text
 // ("\n", "\u003e", "\x1b[31m") at the end, as unescapedView decodes it.

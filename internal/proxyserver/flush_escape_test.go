@@ -83,3 +83,28 @@ func TestTextStream_Base64(t *testing.T) {
 		}
 	}
 }
+
+// A shell prompt right after the output of base64 -w0: two placeholders
+// with nothing between them, cut anywhere.
+func TestTextStream_PlaceholderAfterPlaceholder(t *testing.T) {
+	enc := base64.StdEncoding.EncodeToString([]byte("DB_HOST=10.20.30.40 and more"))
+	for _, next := range []string{"root@web.acmecorp-fixture.com:~#", "10.1.2.3 $", enc} {
+		real := enc + next
+		for _, size := range []int{1, 5, 1000} {
+			_, got := chatStreamCase(t, real, func(tok string) []string {
+				if strings.Contains(tok, "acmecorp") || strings.Contains(tok, enc) {
+					t.Fatalf("not replaced: %q", tok)
+				}
+				var frames []string
+				for i := 0; i < len(tok); i += size {
+					frames = append(frames, chatFrame(`{"content":`+jsonStr(tok[i:min(len(tok), i+size)])+`}`, ""))
+				}
+				return append(frames, chatFrame(`{}`, "stop"), "data: [DONE]\n\n")
+			})
+			text, _, _ := reassemble(t, got)
+			if text["content"] != real {
+				t.Errorf("%d at a time: got  %q\nwant %q", size, text["content"], real)
+			}
+		}
+	}
+}

@@ -106,7 +106,13 @@ func detokenizeEquivalenceTexts(n int) []string {
 // checking the boundary in code finds exactly the spans the old
 // boundary-prefixed regexes found.
 func TestDetokenize_CoreMatchingEqualsRegex(t *testing.T) {
-	checkDetokenizeEquivalence(t, detokenizeEquivalenceTexts(10000))
+	// The regexes know no boundary between two placeholders; see
+	// TestDetokenize_PlaceholderAfterPlaceholder for those texts.
+	texts := slices.DeleteFunc(detokenizeEquivalenceTexts(10000), placeholdersTouch)
+	if len(texts) < 7000 {
+		t.Fatalf("only %d texts left to compare", len(texts))
+	}
+	checkDetokenizeEquivalence(t, texts)
 }
 
 func checkDetokenizeEquivalence(t *testing.T, texts []string) {
@@ -134,6 +140,19 @@ func checkDetokenizeEquivalence(t *testing.T, texts []string) {
 			}
 		}
 	}
+}
+
+var anyPlaceholderRe = regexp.MustCompile(strings.TrimSuffix(placeholderEndRe.String(), "$"))
+
+// placeholdersTouch reports whether a placeholder in s is followed by a
+// letter or digit directly.
+func placeholdersTouch(s string) bool {
+	for _, loc := range anyPlaceholderRe.FindAllStringIndex(s, -1) {
+		if loc[1] < len(s) && isAlnumByte(s[loc[1]]) {
+			return true
+		}
+	}
+	return false
 }
 
 func wholeSpans(re *regexp.Regexp, text string) [][2]int {
