@@ -1,6 +1,9 @@
 package redact
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Found is one value Find reports.
 type Found struct {
@@ -28,6 +31,7 @@ func (e *Engine) Find(text string) ([]Found, error) {
 	dets = append(dets, e.filterAllowed(backstop, text)...)
 	dets = resolveOverlaps(e.filterAlreadyTokenized(dets, text))
 	var out []Found
+	var spans [][2]int
 	for _, d := range dets {
 		if d.PreserveIfUnknown {
 			if _, known := e.store.LookupToken(d.Lookups[0].Real); !known {
@@ -35,6 +39,24 @@ func (e *Engine) Find(text string) ([]Found, error) {
 			}
 		}
 		out = append(out, Found{Type: string(d.Lookups[0].Type), Value: text[d.Start:d.End]})
+		spans = append(spans, [2]int{d.Start, d.End})
+	}
+	// Names with escaped dots, which Tokenize handles in a pass of its own.
+	if strings.Contains(text, `\.`) {
+		for _, loc := range escapedDotsRe.FindAllStringIndex(text, -1) {
+			run := text[loc[0]:loc[1]]
+			if strings.IndexByte(run, '\\') < 0 || slices.ContainsFunc(spans, func(s [2]int) bool { return s[0] < loc[1] && loc[0] < s[1] }) {
+				continue
+			}
+			plain, _ := splitDotEscapes(run)
+			in, err := e.Find(plain)
+			if err != nil {
+				return nil, err
+			}
+			if len(in) > 0 {
+				out = append(out, Found{Type: in[0].Type, Value: run})
+			}
+		}
 	}
 	return out, nil
 }
