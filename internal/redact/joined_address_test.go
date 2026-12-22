@@ -61,3 +61,16 @@ func TestFileNamedAfterAddress(t *testing.T) {
 		{"a real host, joined", "x_10.1.2.3.acmecorp-fixture.com", []string{"10.1.2", "acmecorp"}, nil},
 	})
 }
+
+func TestAddressAndPortInFileName(t *testing.T) {
+	gone := []string{"10.1.2"}
+	runLeakCases(t, []leakCase{
+		{"high port", "scan_10.1.2.3.8080.txt", gone, []string{"scan_", ".3.8080.txt"}},
+		{"common port", "nmap_10.1.2.3.443.xml", gone, []string{"nmap_", ".3.443.xml"}},
+		{"ssh", "log_10.1.2.3.22", gone, []string{".3.22"}},
+		{"two hosts", "tcpdump_10.1.2.3.51000_10.1.2.9.80.pcap", gone, []string{".3.51000_", ".9.80.pcap"}},
+		{"a name before", "portal.10.1.2.3.sh", gone, []string{"portal.", ".3.sh"}},
+		{"names before, joined", "run_a.portal.10.1.2.3.sh", gone, nil},
+	})
+	runLeakCases(t, same("nmap_10.1.2.3.4.5", "nmap_10.1.2.3.4", "nmap_10.1.2.3.443.1", "nmap_10.1.2.3.70000", "nmap_10.1.2.3.0443"))
+}

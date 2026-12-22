@@ -418,8 +418,8 @@ func (d domainDetector) Detect(text string) ([]Detection, error) {
 			labelCount := strings.Count(repl.registrable, ".") + 1
 			registrableOrigCase := lastNLabels(candidate, labelCount)
 			registrable := strings.ToLower(text[cand.ToOrig(len(candidate)-len(registrableOrigCase)):end])
-			if name, ok := strings.CutSuffix(strings.ToLower(candidate), "."+parts.suffix); ok && isDottedQuad(name) {
-				continue // "10.1.2.3.sh": a file named after an address, which ipv4Detector replaces
+			if name, ok := strings.CutSuffix(strings.ToLower(candidate), "."+parts.suffix); ok && isDottedQuad(lastNLabels(name, 4)) {
+				continue // "10.1.2.3.sh", "portal.10.1.2.3.sh": a file named after an address, which ipv4Detector replaces
 			}
 			if !d.forceAsDomain[registrable] && looksLikeBareFilename(text, matchStart, end, parts) {
 				continue
@@ -1176,7 +1176,7 @@ func (d ipv4Detector) joinedAddresses(text string) (out []Detection) {
 		if before == '.' || isAlnumByte(before) || !wildcard && isAlnumByte(after) {
 			continue // part of a longer number or name: "S15.10.2.13_A1"
 		}
-		if after == '.' && end+1 < len(text) && '0' <= text[end+1] && text[end+1] <= '9' {
+		if after == '.' && end+1 < len(text) && '0' <= text[end+1] && text[end+1] <= '9' && (wildcard || !isPortSuffix(text[end+1:])) {
 			continue // "nmap_10.1.2.3.4.5"
 		}
 		network, host := text[m[2]:m[3]], text[m[4]:m[5]]
@@ -1196,6 +1196,25 @@ func (d ipv4Detector) joinedAddresses(text string) (out []Detection) {
 		})
 	}
 	return out
+}
+
+// commonPorts are the ports up to 255 that turn up in scan file names; a
+// number that small could also be part of a longer version.
+var commonPorts = map[int]bool{21: true, 22: true, 23: true, 25: true, 53: true, 80: true, 88: true, 110: true, 111: true, 135: true, 137: true, 139: true, 143: true, 161: true, 179: true}
+
+// isPortSuffix reports whether s, what follows an address and a ".",
+// starts with a port and no further number: "8080.txt", "443".
+func isPortSuffix(s string) bool {
+	n := 0
+	for n < len(s) && '0' <= s[n] && s[n] <= '9' {
+		n++
+	}
+	port, err := strconv.Atoi(s[:n])
+	if err != nil || s[0] == '0' || port > 65535 || port <= 255 && !commonPorts[port] {
+		return false
+	}
+	rest := s[n:]
+	return rest == "" || !isAlnumByte(rest[0]) && (rest[0] != '.' || len(rest) < 2 || rest[1] < '0' || rest[1] > '9')
 }
 
 // packageFileRe is the rest of a Debian or RPM package's file name after
