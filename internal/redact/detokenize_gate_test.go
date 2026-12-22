@@ -125,7 +125,7 @@ func checkDetokenizeEquivalence(t *testing.T, texts []string) {
 			{"credential", oldSpans(combinedTokenPatternRe, s), got},
 			{"domain", oldSpans(domainTokenRe, s), newSpans(coreMatches(domainTokenCore, s))},
 			{"email", oldSpans(emailLocalTokenRe, s), newSpans(coreMatches(emailLocalTokenCore, s))},
-			{"ipv4", wholeSpans(ipNetworkTokenRe, s), newSpans(ipv4Matches(s))},
+			{"ipv4", ipv4ReferenceSpans(s), newSpans(ipv4Matches(s))},
 		} {
 			if !slices.Equal(c.old, c.new_) {
 				if bad++; bad <= 5 {
@@ -142,6 +142,22 @@ func wholeSpans(re *regexp.Regexp, text string) [][2]int {
 		out = append(out, [2]int{m[0], m[1]})
 	}
 	return out
+}
+
+// ipv4ReferenceSpans is what ipNetworkTokenCores must match, as one
+// pattern with its boundaries in it. The one after a placeholder may be
+// the one before the next, so each search starts at the end of the last
+// placeholder.
+func ipv4ReferenceSpans(text string) (out [][2]int) {
+	re := regexp.MustCompile(`(?:^|[^A-Za-z0-9])(` + ipNetworkTokenRe.String() + `)(?:$|[^A-Za-z0-9])`)
+	for pos := 0; ; {
+		m := re.FindStringSubmatchIndex(text[pos:])
+		if m == nil {
+			return out
+		}
+		out = append(out, [2]int{pos + m[2], pos + m[3]})
+		pos += m[3]
+	}
 }
 
 func ipv4Matches(text string) []tokenSpan {

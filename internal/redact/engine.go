@@ -1049,9 +1049,12 @@ var intlPhoneTokenRe = regexp.MustCompile(`\+\d{1,3}-` + regexp.QuoteMeta(tokens
 // Group 1 is the network token as stored, in any of its three ranges
 // (see tokenstore.ipNetworkToken): "198.18.<n>", "198.19.<n>" or
 // "240.<a>.<b>". Group 2 is the host octet.
-var ipNetworkTokenRe = regexp.MustCompile(`\b((?:` +
+//
+// It has no boundary of its own: it takes apart what ipNetworkTokenCores,
+// which check for one, have matched.
+var ipNetworkTokenRe = regexp.MustCompile(`((?:` +
 	regexp.QuoteMeta(tokenstore.TokenIPNetworkPrefix) + `|` + regexp.QuoteMeta(tokenstore.TokenIPNetworkPrefix2) + `)\d{1,3}|` +
-	regexp.QuoteMeta(tokenstore.TokenIPNetworkOverflowPrefix) + `\d{1,3}\.\d{1,3})\.(\d{1,3})\b`)
+	regexp.QuoteMeta(tokenstore.TokenIPNetworkOverflowPrefix) + `\d{1,3}\.\d{1,3})\.(\d{1,3})`)
 
 // ipv6TokenCandidateRe finds anything starting with the fixed IPv6 token
 // prefix and greedily consumes the rest of a plausible address. Unlike
@@ -1316,7 +1319,7 @@ func (e *Engine) detokenizeIPv4Tokens(text string, dbg *debuglog.Logger) string 
 // form ipv4WildcardRe's detections take ("198.18.0.*").
 var ipNetworkWildcardCore = boundaryCore{re: regexp.MustCompile(`(?:` +
 	regexp.QuoteMeta(tokenstore.TokenIPNetworkPrefix) + `|` + regexp.QuoteMeta(tokenstore.TokenIPNetworkPrefix2) + `)\d{1,3}\.\*|` +
-	regexp.QuoteMeta(tokenstore.TokenIPNetworkOverflowPrefix) + `\d{1,3}\.\d{1,3}\.\*`), word: true}
+	regexp.QuoteMeta(tokenstore.TokenIPNetworkOverflowPrefix) + `\d{1,3}\.\d{1,3}\.\*`), boundary: true}
 
 // detokenizeIPv4Wildcards restores a network placeholder written as a
 // wildcard range to the real network, keeping the ".*".
@@ -1336,11 +1339,12 @@ func (e *Engine) detokenizeIPv4Wildcards(text string, dbg *debuglog.Logger) stri
 
 // ipNetworkTokenCores match what ipNetworkTokenRe matches, one placeholder
 // range each, so Go's matcher can jump to the fixed start; see
-// boundaryCore.
+// boundaryCore. A "_" on either side is a boundary: the placeholder may
+// stand in a file name ("nmap_198.18.0.3.xml", "198.18.0.3_scan.txt").
 var ipNetworkTokenCores = []boundaryCore{
-	{re: regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenIPNetworkPrefix) + `\d{1,3}\.\d{1,3}\b`), word: true},
-	{re: regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenIPNetworkPrefix2) + `\d{1,3}\.\d{1,3}\b`), word: true},
-	{re: regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenIPNetworkOverflowPrefix) + `\d{1,3}\.\d{1,3}\.\d{1,3}\b`), word: true},
+	{re: regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenIPNetworkPrefix) + `\d{1,3}\.\d{1,3}`), boundary: true, end: true},
+	{re: regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenIPNetworkPrefix2) + `\d{1,3}\.\d{1,3}`), boundary: true, end: true},
+	{re: regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenIPNetworkOverflowPrefix) + `\d{1,3}\.\d{1,3}\.\d{1,3}`), boundary: true, end: true},
 }
 
 // ipNetworkDashedTokenRe is ipNetworkTokenRe with dashes for dots: an

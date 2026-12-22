@@ -118,11 +118,12 @@ func tokenPatternMask(text string) uint64 {
 // a boundary (start of text, or a character other than an ASCII letter or
 // digit) must come before it. word is the zero-width form, a leading \b:
 // the character before must not be an ASCII letter, digit or "_", and is
-// not part of the match.
+// not part of the match. end asks for the same as boundary after the core.
 type boundaryCore struct {
 	re       *regexp.Regexp
 	boundary bool
 	word     bool
+	end      bool
 }
 
 func splitBoundary(pattern string) boundaryCore {
@@ -165,6 +166,9 @@ func (c boundaryCore) candidates(text string, idx int, out []tokenSpan) []tokenS
 		start, end := pos+loc[0], pos+loc[1]
 		pos = start + 1
 		if end == start {
+			continue
+		}
+		if c.end && end < len(text) && isAlnumByte(text[end]) {
 			continue
 		}
 		from := start

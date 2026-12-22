@@ -401,6 +401,9 @@ func (d domainDetector) Detect(text string) ([]Detection, error) {
 			labelCount := strings.Count(repl.registrable, ".") + 1
 			registrableOrigCase := lastNLabels(candidate, labelCount)
 			registrable := strings.ToLower(text[cand.ToOrig(len(candidate)-len(registrableOrigCase)):end])
+			if name, ok := strings.CutSuffix(strings.ToLower(candidate), "."+parts.suffix); ok && isDottedQuad(name) {
+				continue // "10.1.2.3.sh": a file named after an address, which ipv4Detector replaces
+			}
 			if !d.forceAsDomain[registrable] && looksLikeBareFilename(text, matchStart, end, parts) {
 				continue
 			}
@@ -447,6 +450,11 @@ func (d domainDetector) Detect(text string) ([]Detection, error) {
 		}
 	}
 	return out, nil
+}
+
+func isDottedQuad(s string) bool {
+	addr, err := netip.ParseAddr(s)
+	return err == nil && addr.Is4()
 }
 
 // Host names often carry an IPv4 address in a subdomain label: EC2's
@@ -1040,6 +1048,9 @@ func (d ipv4Detector) Detect(text string) ([]Detection, error) {
 		if run.around(text, loc[0], loc[1]); run.isOID(text) {
 			continue // part of an SNMP OID ("1.3.6.1.4.1.311"), not an address
 		}
+		if run.start < loc[0] && run.start > 0 && text[run.start-1] == '_' {
+			continue // "_10.1.2.3.4.5": \b passed over the "10", so the match starts at the second number
+		}
 
 		// Tokenize the /24 network (first three octets), preserve the
 		// host octet: two real addresses in the same /24 (e.g.
@@ -1060,6 +1071,7 @@ func (d ipv4Detector) Detect(text string) ([]Detection, error) {
 			PreserveIfUnknown: !d.redactVersions && isVersionNumber(text, loc[0], loc[1]),
 		})
 	}
+	out = append(out, d.joinedAddresses(text)...)
 	if strings.Contains(text, ".3.6.1.2.1.") {
 		for _, m := range oidTableRe.FindAllStringSubmatchIndex(text, -1) {
 			for g := 2; g < len(m); g += 2 {
@@ -1116,6 +1128,76 @@ func (d ipv4Detector) Detect(text string) ([]Detection, error) {
 		})
 	}
 	return out, nil
+}
+
+// joinedIPv4Re is an address, or a /24 as a wildcard, whatever stands
+// around it; joinedAddresses looks at that.
+var joinedIPv4Re = regexp.MustCompile(`(\d{1,3}(?:\.\d{1,3}){2})\.(\d{1,3}|\*)`)
+
+// joinedAddresses finds the addresses joined to a "_", as tools name
+// their output files: "nmap_10.1.2.3.xml", "10.1.2.3_scan.txt",
+// "nmap_10.1.2.*". "_" is a word character, so ipv4Re's \b does not see
+// them. A package or version named the same way ("foo_1.2.3.4_amd64.deb",
+// "version_10.3.6.0") stays readable unless its network is a known one.
+func (d ipv4Detector) joinedAddresses(text string) (out []Detection) {
+	if !strings.Contains(text, "_") {
+		return nil
+	}
+	for _, m := range joinedIPv4Re.FindAllStringSubmatchIndex(text, -1) {
+		start, end := m[0], m[1]
+		wildcard := text[end-1] == '*'
+		before, after := byte(0), byte(0)
+		if start > 0 {
+			before = text[start-1]
+		}
+		if end < len(text) {
+			after = text[end]
+		}
+		if before != '_' && (after != '_' || wildcard) {
+			continue // ipv4Re and ipv4WildcardRe see these
+		}
+		if before == '.' || isAlnumByte(before) || !wildcard && isAlnumByte(after) {
+			continue // part of a longer number or name: "S15.10.2.13_A1"
+		}
+		if after == '.' && end+1 < len(text) && '0' <= text[end+1] && text[end+1] <= '9' {
+			continue // "nmap_10.1.2.3.4.5"
+		}
+		network, host := text[m[2]:m[3]], text[m[4]:m[5]]
+		lookup4 := network + "." + host
+		if wildcard {
+			lookup4 = network + ".1"
+		}
+		addr, err := netip.ParseAddr(lookup4)
+		if err != nil || tokenstore.IsIPv4PlaceholderAddr(addr) || isReservedIP(addr) {
+			continue
+		}
+		out = append(out, Detection{
+			Start: start, End: end,
+			Lookups:           []lookup{{Real: network, Type: tokenstore.EntityIPNetwork}},
+			Format:            func(tokens []string) string { return tokens[0] + "." + host },
+			PreserveIfUnknown: !d.redactVersions && isJoinedVersion(text, start, end),
+		})
+	}
+	return out
+}
+
+// packageFileRe is the rest of a Debian or RPM package's file name after
+// its version ("-1build1_amd64.deb"). Not other file types: a payload is
+// named after its address as easily ("shell_10.1.2.3.exe").
+var packageFileRe = regexp.MustCompile(`^[\w.+~:%-]*\.(?:u?deb|ddeb|rpm|dsc|changes|(?:orig|debian)\.tar)(?:$|[^\w-])`)
+
+// joinedVersionRe is a word for a version, joined to it.
+var joinedVersionRe = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:v|ver|version|release|firmware|fw)_$`)
+
+// isJoinedVersion reports whether the dotted quad text[start:end], joined
+// to a "_", is the version in a package's or program's name.
+func isJoinedVersion(text string, start, end int) bool {
+	if packageFileRe.MatchString(text[end:min(len(text), end+100)]) {
+		return true
+	}
+	first, _, _ := strings.Cut(text[start:end], ".")
+	n, _ := strconv.Atoi(first)
+	return n <= maxVersionMajor && joinedVersionRe.MatchString(text[max(0, start-12):start])
 }
 
 // ipv4WildcardRe is a /24 written as a wildcard ("nmap 10.20.30.*").

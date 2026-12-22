@@ -33,3 +33,28 @@ func TestTextStream_EscapesAndLongRuns(t *testing.T) {
 		}
 	}
 }
+
+// An address placeholder joined to a "_" in a file name, cut anywhere.
+func TestTextStream_AddressInFileName(t *testing.T) {
+	const ip = "10.1.2.3"
+	for _, shape := range []string{"nmap_IP.xml", "IP_nmap.txt", "nmap_IP_full.xml", "open nmap_IP.xml, then IP_b", `nmap_10\.1.2\.3\.xml`} {
+		var want string
+		_, got := chatStreamCase(t, ip, func(tok string) []string {
+			s := strings.ReplaceAll(shape, "IP", tok)
+			want = strings.ReplaceAll(shape, "IP", ip)
+			if strings.Contains(shape, `\`) {
+				p := strings.Split(tok, ".")
+				s = "nmap_" + p[0] + `\.` + p[1] + "." + p[2] + `\.` + p[3] + `\.xml`
+			}
+			var frames []string
+			for _, r := range s {
+				frames = append(frames, chatFrame(`{"content":`+jsonStr(string(r))+`}`, ""))
+			}
+			return append(frames, chatFrame(`{}`, "stop"), "data: [DONE]\n\n")
+		})
+		text, _, _ := reassemble(t, got)
+		if text["content"] != want {
+			t.Errorf("got  %q\nwant %q", text["content"], want)
+		}
+	}
+}
