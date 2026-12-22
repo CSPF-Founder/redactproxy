@@ -21,7 +21,7 @@
 # Security
 
 - [Threat model](./security/threat-model.md)
-- [Known gaps](./security/gaps.md)
+- [Coverage and limits](./security/gaps.md)
 - [Debug logging](./security/debug-logging.md)
 
 # Reference
