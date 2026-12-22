@@ -126,6 +126,7 @@ func runWizard(args []string) error {
 	fmt.Println()
 	client := offerClientChoice(reader)
 	media := offerMediaSettings(reader, path, client)
+	checkBase64 := offerBase64Check(reader, path)
 
 	if err := rules.WithLock(path, func() error {
 		cfg, err := rules.Load(path)
@@ -140,6 +141,7 @@ func runWizard(args []string) error {
 		warnDroppedCategories(dropped)
 		total = addNewBlockEntries(cfg, newEntries)
 		attachmentsChanged := media.apply(cfg)
+		attachmentsChanged = setBase64Check(cfg, checkBase64) || attachmentsChanged
 
 		if total == 0 && !categoriesChanged && !attachmentsChanged {
 			fmt.Println("no entries added, nothing to save")
@@ -154,7 +156,7 @@ func runWizard(args []string) error {
 		if total > 0 {
 			fmt.Printf("\nsaved %d new entr%s to %s\n", total, plural(total), path)
 		} else if attachmentsChanged {
-			fmt.Printf("\nsaved the media settings to %s\n", path)
+			fmt.Printf("\nsaved the settings to %s\n", path)
 		} else {
 			fmt.Printf("\nsaved %s (categories initialized, no block entries added)\n", path)
 		}
@@ -371,6 +373,47 @@ func offerMediaSettings(r *bufio.Reader, path string, client clientChoice) (m me
 		m.audio = pick(promptYesNo(r, "Block audio (recordings and voice clips)?", rules.MediaBlocked(cfg.Audio)))
 	}
 	return m
+}
+
+const base64Category = redact.CategoryEncoded + "." + redact.SubcategoryBase64
+
+// offerBase64Check asks whether to look inside base64. The default is the
+// engagement's current setting (on for a new one). It returns nil, and
+// asks nothing, if that could not be read.
+func offerBase64Check(r *bufio.Reader, path string) *bool {
+	cfg, err := rules.Load(path)
+	if err != nil {
+		return nil // offerMediaSettings has said so
+	}
+	compiled, err := cfg.Compile()
+	if err != nil {
+		return nil
+	}
+	fmt.Println()
+	fmt.Println("Config files, Kubernetes secrets and PowerShell commands often carry base64.")
+	fmt.Println("When a piece is replaced, the model cannot read it directly, but it can still")
+	fmt.Println("decode it with a shell command.")
+	on := promptYesNo(r, "Check base64 text for client data, and replace it if any is found?",
+		!compiled.Disabled[redact.CategoryEncoded] && !compiled.Disabled[base64Category])
+	if !on {
+		fmt.Println("WARNING: " + redact.Base64Warning)
+	}
+	return &on
+}
+
+// setBase64Check stores the answer in cfg and reports whether it changed
+// anything.
+func setBase64Check(cfg *rules.Config, on *bool) bool {
+	if on == nil {
+		return false
+	}
+	state := cfg.Categories[base64Category]
+	if state.Enabled == *on {
+		return false
+	}
+	state.Enabled = *on
+	cfg.Categories[base64Category] = state
+	return true
 }
 
 // warnWizardCWDLeak warns if the folder's path matches a block rule and
