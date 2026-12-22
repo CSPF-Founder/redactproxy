@@ -1825,7 +1825,7 @@ var djangoSecretKeyRe = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_])(?:django_)?secr
 // ("_myapp_session"). Flask's "session" cookie holds a signed token that
 // jwtDetector or itsdangerousDetector already claim; such values are
 // left to them, as bearerDetector does with JWTs.
-var sessionCookieRe = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_.])(?:jsessionid(?:sso)?|phpsessid|s?sess[0-9a-f]{32}|asp\.net_sessionid|aspsessionid[a-z]{8}|connect\.sid|sails\.sid|[a-z0-9_]*_session(?:[_-]?id)?|_?session(?:[_-]?(?:id|token))?|sessid|\.aspnetcore\.(?:session|cookies)|wordpress_(?:logged_in|sec)_[0-9a-f]+)(?:=|\t|["'][ \t]*:[ \t]*["'])([A-Za-z0-9%._~+/=!-]{16,})`)
+var sessionCookieRe = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_.])(?:jsessionid(?:sso)?|phpsessid|s?sess[0-9a-f]{32}|asp\.net_sessionid|aspsessionid[a-z]{8}|connect\.sid|sails\.sid|[a-z0-9_]*_session(?:[_-]?id)?|_?session(?:[_-]?(?:id|token))?|sessid|\.aspxauth|\.aspnetcore\.(?:session|cookies)|wordpress_(?:logged_in|sec)_[0-9a-f]+)(?:=|\t|["'][ \t]*:[ \t]*["'])([A-Za-z0-9%._~+/=!-]{16,})`)
 
 // sessionCookieHARRe is the same names in a HAR export or a browser's
 // cookie JSON, where the name is a value: {"name": "JSESSIONID",
@@ -1837,7 +1837,7 @@ var sessionCookieRe = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_.])(?:jsessionid(
 // ASP.NET Core's .AspNetCore.Session/.Cookies, WordPress's
 // wordpress_logged_in_<hash>, and session_token; a value may hold "!"
 // (WebLogic appends "!<server id>" to its JSESSIONID).
-var sessionCookieHARRe = regexp.MustCompile(`(?i)"(?:name|key)"[ \t]*:[ \t]*"(?:jsessionid(?:sso)?|phpsessid|s?sess[0-9a-f]{32}|asp\.net_sessionid|aspsessionid[a-z]{8}|connect\.sid|sails\.sid|[a-z0-9_]*_session(?:[_-]?id)?|_?session(?:[_-]?(?:id|token))?|sessid|\.aspnetcore\.(?:session|cookies)|wordpress_(?:logged_in|sec)_[0-9a-f]+)"[^{}]{0,400}?"value"[ \t]*:[ \t]*"([A-Za-z0-9%._~+/=!-]{16,})"`)
+var sessionCookieHARRe = regexp.MustCompile(`(?i)"(?:name|key)"[ \t]*:[ \t]*"(?:jsessionid(?:sso)?|phpsessid|s?sess[0-9a-f]{32}|asp\.net_sessionid|aspsessionid[a-z]{8}|connect\.sid|sails\.sid|[a-z0-9_]*_session(?:[_-]?id)?|_?session(?:[_-]?(?:id|token))?|sessid|\.aspxauth|\.aspnetcore\.(?:session|cookies)|wordpress_(?:logged_in|sec)_[0-9a-f]+)"[^{}]{0,400}?"value"[ \t]*:[ \t]*"([A-Za-z0-9%._~+/=!-]{16,})"`)
 
 // slugRe matches a lower-case name of words joined by "-" or "_"
 // ("wpscan-2024-12-13-scan01", "pentest_2024_run_0001"): a label a tool
@@ -2030,7 +2030,20 @@ var (
 var cryptHashRe = regexp.MustCompile(`\$2[abxy]?\$\d{2}\$[./A-Za-z0-9]{53}` +
 	`|\$[156]\$(?:rounds=\d+\$)?[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9]{22,86}` +
 	`|\$y\$[./A-Za-z0-9]+\$[./A-Za-z0-9]+\$[./A-Za-z0-9]{43}` +
+	`|\$apr1\$[./A-Za-z0-9]{1,8}\$[./A-Za-z0-9]{22}` + // Apache htpasswd
+	`|\$[PH]\$[./A-Za-z0-9]{31}` + // phpass: WordPress, phpBB
+	`|\$krb5(?:tgs|asrep|pa)\$[^\s'"]{30,}` + // Kerberoast, AS-REP roast
 	`|\$argon2(?:id|i|d)\$v=\d+\$m=\d+,t=\d+,p=\d+\$[A-Za-z0-9+/]+\$[A-Za-z0-9+/]+`)
+
+// dcc2HashRe is a cached domain login, "$DCC2$10240#user#<hash>"; the
+// user name stays. mysqlHashRe is MySQL's "*" + 40 upper-case hex after a
+// ":", a "'" or a table's "|". mssqlHashRe is SQL Server's: a version,
+// a 4-byte salt and a SHA-1 (2005) or SHA-512 (2012).
+var (
+	dcc2HashRe  = regexp.MustCompile(`\$DCC2\$\d+#[^#\s]+#([0-9a-fA-F]{32})\b`)
+	mssqlHashRe = regexp.MustCompile(`\b(0x0100[0-9A-Fa-f]{48}|0x0200[0-9A-Fa-f]{136})\b`)
+	mysqlHashRe = regexp.MustCompile(`[:'"|][ \t]*(\*[0-9A-F]{40})\b`)
+)
 
 type hashDetector struct{}
 
@@ -2042,6 +2055,11 @@ func (hashDetector) Detect(text string) ([]Detection, error) {
 			return // already a token
 		}
 		out = append(out, simpleDetection(start, end, val, tokenstore.EntityPasswordHash))
+	}
+	for _, re := range []*regexp.Regexp{dcc2HashRe, mysqlHashRe, mssqlHashRe} {
+		for _, m := range re.FindAllStringSubmatchIndex(text, -1) {
+			claim(m[2], m[3])
+		}
 	}
 	for _, m := range hashKeywordRe.FindAllStringSubmatchIndex(text, -1) {
 		claim(m[2], m[3])
@@ -2311,6 +2329,9 @@ func (pemKeyDetector) Detect(text string) ([]Detection, error) {
 		}
 		out = append(out, simpleDetection(loc[0], loc[1], val, tokenstore.EntityPEMKey))
 	}
+	for _, m := range ppkKeyRe.FindAllStringSubmatchIndex(text, -1) {
+		out = append(out, simpleDetection(m[2], m[3], text[m[2]:m[3]], tokenstore.EntityPEMKey))
+	}
 	return out, nil
 }
 
@@ -2329,9 +2350,6 @@ func (macDetector) Detect(text string) ([]Detection, error) {
 		// lowercase writing of the same address share one token instead
 		// of minting two. Detokenize is therefore not byte-identical to
 		// whatever case the original was written in.
-	for _, m := range ppkKeyRe.FindAllStringSubmatchIndex(text, -1) {
-		out = append(out, simpleDetection(m[2], m[3], text[m[2]:m[3]], tokenstore.EntityPEMKey))
-	}
 		lower := strings.ToLower(text[loc[0]:loc[1]])
 		switch lower {
 		case "ff:ff:ff:ff:ff:ff", "00:00:00:00:00:00":
