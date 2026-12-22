@@ -806,13 +806,27 @@ func looksLikeBareFilename(text string, start, end int, parts domainParts) bool 
 		case '/':
 			return false
 		case ':':
+			if companyTLDs[parts.suffix] && !buildInputNames[strings.ToLower(text[start:end])] {
+				return grepLineRe.MatchString(text[end+1:])
+			}
 			return looksLikeFileColon(text[end+1:])
 		case '?':
-			return queryParamRe.MatchString(text[end+1:])
+			return !companyTLDs[parts.suffix] && queryParamRe.MatchString(text[end+1:])
 		}
 	}
 	return true
 }
+
+// companyTLDs are the filenameCollisionTLDs far more often a company's
+// domain than a file, once something follows the name: tools print
+// "acme.in: 10.1.2.3" and "acme.ai: up" for a host. The others stay
+// files there, as compilers, linkers and "file" print them ("main.cc: In
+// function", "libssl.so: cannot open", "deploy.sh: line 3").
+var companyTLDs = map[string]bool{"in": true, "ai": true}
+
+// buildInputNames are the autotools inputs "<name>.in" that show up in
+// build output with a ":" after them.
+var buildInputNames = map[string]bool{"configure.in": true, "makefile.in": true, "manifest.in": true, "config.in": true}
 
 // queryParamRe matches the start of a query string, "name=". A host is
 // not written "acme.do?q=1" without a scheme or a "/" first; a Struts
