@@ -80,6 +80,7 @@ type Server struct {
 	blockImages      atomic.Bool
 	blockVideo       atomic.Bool
 	blockAudio       atomic.Bool
+	system           systemCheck
 }
 
 // SetBlockVideo sets whether a request carrying a video is refused (see
@@ -123,6 +124,9 @@ type Config struct {
 	// on top of "localhost" and any IP literal, which are always
 	// accepted; see Server.browserOriginProblem.
 	AllowedHosts []string
+	// AllowUnscannedSystem sends a Messages request's system prompt on even
+	// when it holds something the proxy would redact; see checkSystem.
+	AllowUnscannedSystem bool
 }
 
 // errUpstreamRedirect refuses a redirect from the provider. A model API
@@ -180,6 +184,7 @@ func New(cfg Config) *Server {
 
 	return &Server{
 		allowedHosts: allowedHosts,
+		system:       systemCheck{allow: cfg.AllowUnscannedSystem},
 		upstream:     cfg.Upstream,
 		engine:       cfg.Engine,
 		maxBodyBytes: maxBody,
@@ -266,6 +271,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !looksLikeJSON(r.Header.Get("Content-Type")) && !startsLikeJSON(reqBody) {
 			s.logger.Warn("request blocked: body is not JSON", "content_type", r.Header.Get("Content-Type"), "path", r.URL.Path)
 			writeAPIError(w, http.StatusUnsupportedMediaType, "invalid_request_error", "blocked by the local proxy: the request body is not JSON, so it cannot be redacted")
+			return
+		}
+		if !chat && !s.checkSystem(w, r, reqBody) {
 			return
 		}
 		tokenize := jsonwalk.TokenizeWith

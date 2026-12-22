@@ -168,10 +168,11 @@ func offerOpenCodeAPI(r *bufio.Reader) (messages bool) {
 // as sent. Another agent can put the working directory and its project
 // instructions there; OpenCode puts both, with the whole AGENTS.md.
 func printMessagesSystemWarning(agent string) {
-	fmt.Printf("WARNING: with the Messages API, %s's system prompt goes to the provider\n", agent)
-	fmt.Println("unredacted: this proxy never changes that part of a Messages request. OpenCode")
-	fmt.Println("puts the working directory and the whole AGENTS.md there, so a client name in")
-	fmt.Println("either reaches the provider. Chat Completions has no such gap.")
+	fmt.Printf("WARNING: with the Messages API, %s's system prompt is not redacted: this\n", agent)
+	fmt.Println("proxy never changes that part of a Messages request. OpenCode puts the working")
+	fmt.Println("directory and the whole AGENTS.md there, so a client name in either gets the")
+	fmt.Println("request blocked (or sent, if the proxy runs with --allow-unscanned-system).")
+	fmt.Println("Chat Completions has no such gap.")
 }
 
 // offerZAIPlan asks which kind of z.ai key will be used, as z.ai's own
@@ -362,10 +363,10 @@ func printOpenCodeClaudeNotes() {
 	fmt.Printf("OpenCode will use %s, and %s for titles and summaries.\n", openCodeClaudeModel, openCodeClaudeSmallModel)
 	fmt.Printf("NOTE: these model names were current on %s; edit model and small_model in\n", openCodeClaudeModelsOn)
 	fmt.Println("opencode.json to use others.")
-	fmt.Println("WARNING: with Claude, OpenCode uses the Messages API, so its system prompt goes to")
-	fmt.Println("Anthropic unredacted: this proxy never changes that part of a Messages request.")
-	fmt.Println("OpenCode puts the working directory and the whole AGENTS.md there, so keep client")
-	fmt.Println("names out of both.")
+	fmt.Println("WARNING: with Claude, OpenCode uses the Messages API, whose system prompt this")
+	fmt.Println("proxy never changes. OpenCode puts the working directory and the whole AGENTS.md")
+	fmt.Println("there, so keep client names out of both: a request with one in it is blocked")
+	fmt.Println("(or sent, if the proxy runs with --allow-unscanned-system).")
 }
 
 // openCodeSpec is what writeOpenCodeConfig writes for one provider.

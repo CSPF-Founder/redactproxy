@@ -205,6 +205,7 @@ func runProxy(args []string) error {
 		allowNonLoop   = fs.Bool("allow-non-loopback", false, "allow --listen on a non-loopback address (a LAN IP, 0.0.0.0, the bare \":8787\" shorthand). The proxy has no authentication: anyone who can reach the port can use it and get this engagement's REAL values back in responses. Logs a warning at startup. Only for a network you fully control")
 		allowHost      = fs.String("allow-host", "", "comma-separated DNS names clients may use to reach this proxy, e.g. buildbox.lan. Requests addressed to localhost or to any IP address are always accepted; any other Host is refused as a possible browser DNS-rebinding attack, whatever --listen is. Needed only when a client reaches the proxy by such a name, usually another machine with --allow-non-loopback")
 		extendedIPv4   = fs.Bool("extended-ipv4-pool", false, "allow fake IPv4 networks from 240.0.0.0/8 (part of the reserved class E space) once the default pool is used up. By default each distinct real /24 gets a placeholder from 198.18.0.0/15, which holds 512; after that a request naming a new network is blocked. With this flag placeholders continue as 240.x.x.x, for 65,536 more networks. Placeholders already issued keep working either way")
+		allowSystem    = fs.Bool("allow-unscanned-system", false, "send a Messages request whose system prompt holds something this proxy would redact. The proxy never changes that field, so by default such a request is blocked, unless it comes from Claude Code, which only gets a warning. OpenCode puts the folder path and AGENTS.md there")
 		engagementFlag = fs.String("engagement", "", "engagement name; each engagement gets its own persistent token store. Remembered per-folder after the first explicit use (see .redactproxy-engagement), so you don't have to repeat it on every run from the same folder.")
 		dataDir        = fs.String("data-dir", "", "base directory for engagement data (default: $HOME/.redactproxy)")
 		upstream       = fs.String("upstream", "", "the real API base URL to proxy to (default: https://api.anthropic.com, or whatever 'redactproxy wizard' saved for this engagement in upstream.txt under its data dir)")
@@ -444,6 +445,8 @@ func runProxy(args []string) error {
 		Logger:        logger,
 		DebugLogger:   debugLogger,
 		AllowedHosts:  splitHostList(*allowHost),
+
+		AllowUnscannedSystem: *allowSystem,
 	})
 	proxy.SetBlockAttachments(compiled.BlockAttachments)
 	proxy.SetBlockImages(compiled.BlockImages)
@@ -577,12 +580,17 @@ func runProxy(args []string) error {
 		}
 		if ids := openCodeMessagesProviders(ln.Addr().String()); len(ids) > 0 {
 			fmt.Fprintf(os.Stderr, "WARNING: this folder's OpenCode uses the Anthropic Messages API (%s). Its\n", strings.Join(ids, ", "))
-			fmt.Fprintln(os.Stderr, "system prompt, with the working directory and the whole AGENTS.md, goes to the")
+			fmt.Fprintln(os.Stderr, "system prompt, with the working directory and the whole AGENTS.md, is not redacted;")
+			if *allowSystem {
+				fmt.Fprintln(os.Stderr, "with --allow-unscanned-system it is sent whatever it holds.")
+			} else {
+				fmt.Fprintln(os.Stderr, "a request with client data in it is blocked.")
+			}
 			if slices.Equal(ids, []string{openCodeAnthropicProvider}) {
 				// Claude has no Chat Completions API to switch to.
-				fmt.Fprintln(os.Stderr, "provider unredacted. Keep client names out of AGENTS.md and the folder path.")
+				fmt.Fprintln(os.Stderr, "Keep client names out of AGENTS.md and the folder path.")
 			} else {
-				fmt.Fprintln(os.Stderr, "provider unredacted. Run `redactproxy wizard` here and choose Chat Completions.")
+				fmt.Fprintln(os.Stderr, "To have it redacted, run `redactproxy wizard` here and choose Chat Completions.")
 			}
 		}
 	}
@@ -909,6 +917,11 @@ func cwdLeakLogger(logger *slog.Logger, addr string) func(matched, pattern strin
 		agent := cwdLeakAgent(projectAlreadyConfiguredFor(addr), messages, openCode && !messages)
 		if agent == "" {
 			logger.Info("current directory matches a block-list pattern. This folder's OpenCode uses Chat Completions, which scans the path, so it is redacted there; Claude Code run in this folder would send it unredacted",
+				"cwd", matched, "matched_pattern", pattern)
+			return
+		}
+		if agent == "OpenCode" {
+			logger.Warn("current directory matches a block-list pattern. "+cwdLeakReason(agent)+" So this folder's OpenCode requests are blocked, or sent with the path in them under --allow-unscanned-system. Use a differently-named folder",
 				"cwd", matched, "matched_pattern", pattern)
 			return
 		}

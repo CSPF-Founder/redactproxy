@@ -928,6 +928,33 @@ var knownMessagesFields = map[string]bool{
 	"stop_sequence": true, "usage": true,
 }
 
+// SystemText returns the text of a Messages request's system prompt, or of
+// each request's in a batch, one part per line. The walker leaves this
+// field as it is; the proxy looks at it (see checkSystem there).
+func SystemText(raw []byte) string {
+	var b strings.Builder
+	var add func(v gjson.Result)
+	add = func(v gjson.Result) {
+		switch {
+		case v.Type == gjson.String:
+			b.WriteString(v.String())
+			b.WriteByte('\n')
+		case v.IsObject() || v.IsArray():
+			v.ForEach(func(_, child gjson.Result) bool {
+				add(child)
+				return true
+			})
+		}
+	}
+	root := gjson.ParseBytes(raw)
+	add(root.Get("system"))
+	root.Get("requests").ForEach(func(_, req gjson.Result) bool {
+		add(req.Get("params.system"))
+		return true
+	})
+	return b.String()
+}
+
 // collectAllStrings appends the path of every string leaf under v.
 // Object keys are left as they are.
 func collectAllStrings(v gjson.Result, path string, out *[]string) {

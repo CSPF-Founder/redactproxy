@@ -1,0 +1,40 @@
+package redact
+
+import "strings"
+
+// Found is one value Find reports.
+type Found struct {
+	Type  string // the entity type: "domain", "ip_network", "custom_block", ...
+	Value string // as written in the text
+}
+
+// Find reports what Tokenize would replace in text, changing nothing and
+// minting nothing. It is for text the proxy must not rewrite but should
+// not send with client data in it; see the proxy's check of the system
+// prompt. Values Tokenize leaves readable unless known (see
+// Detection.PreserveIfUnknown) count only when they are known.
+func (e *Engine) Find(text string) ([]Found, error) {
+	text = strings.ToValidUTF8(text, " ")
+	dets, err := e.allDetections(text)
+	if err != nil {
+		return nil, err
+	}
+	var backstop []Detection
+	for _, d := range *e.detectors.Load() {
+		if b, ok := d.(domainBackstop); ok {
+			backstop = append(backstop, b.backstopDetections(text)...)
+		}
+	}
+	dets = append(dets, e.filterAllowed(backstop, text)...)
+	dets = resolveOverlaps(e.filterAlreadyTokenized(dets, text))
+	var out []Found
+	for _, d := range dets {
+		if d.PreserveIfUnknown {
+			if _, known := e.store.LookupToken(d.Lookups[0].Real); !known {
+				continue
+			}
+		}
+		out = append(out, Found{Type: string(d.Lookups[0].Type), Value: text[d.Start:d.End]})
+	}
+	return out, nil
+}
