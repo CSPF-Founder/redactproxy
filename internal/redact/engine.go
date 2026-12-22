@@ -1079,18 +1079,57 @@ func (e *Engine) Detokenize(text string) string {
 	return e.detokenizeText(text)
 }
 
-// escapedDotsRe finds a dotted name written with its dots escaped, as in
-// a regex or sed pattern ("portal\.acme\.com", "10\.20\.30\.40"), or
-// escaped twice inside a JSON string. The detectors need plain dots, so
-// such a name went out as written.
-var escapedDotsRe = regexp.MustCompile(`[A-Za-z0-9-]+(?:\\{1,2}\.[A-Za-z0-9-]+)+`)
+// escapedDotsRe finds a dotted name, for one written with its dots
+// escaped, as in a regex or sed pattern ("portal\.acme\.com",
+// "10\.20\.30\.40"), or escaped twice inside a JSON string. Hand-written
+// patterns often miss a dot ("10\.20.30\.40"), so each may be escaped or
+// not; a match with none escaped is no concern of this pass. The
+// detectors need plain dots, so such a name went out as written.
+var escapedDotsRe = regexp.MustCompile(`[A-Za-z0-9-]+(?:\\{0,2}\.[A-Za-z0-9-]+)+`)
+
+// splitDotEscapes returns name with plain dots, and what stood before
+// each dot: "", "\" or "\\".
+func splitDotEscapes(name string) (plain string, escapes []string) {
+	var b strings.Builder
+	from := 0
+	for i := 0; i < len(name); i++ {
+		if name[i] == '.' {
+			label := strings.TrimRight(name[from:i], `\`)
+			escapes = append(escapes, name[from+len(label):i])
+			b.WriteString(label)
+			b.WriteByte('.')
+			from = i + 1
+		}
+	}
+	b.WriteString(name[from:])
+	return b.String(), escapes
+}
+
+// joinDotEscapes is the reverse: name with escapes put back before its
+// dots, in order. A name that now has another number of dots takes them
+// only if they are all alike; otherwise ok is false.
+func joinDotEscapes(name string, escapes []string) (escaped string, ok bool) {
+	if strings.Count(name, ".") != len(escapes) {
+		for _, esc := range escapes {
+			if esc != escapes[0] {
+				return "", false
+			}
+		}
+		return strings.ReplaceAll(name, ".", escapes[0]+"."), true
+	}
+	var b strings.Builder
+	for _, esc := range escapes {
+		label, rest, _ := strings.Cut(name, ".")
+		b.WriteString(label + esc + ".")
+		name = rest
+	}
+	b.WriteString(name)
+	return b.String(), true
+}
 
 // tokenizeEscapedDots tokenizes each escapedDotsRe run with its dots
-// unescaped, then escapes the result's dots the same way, the mirror of
-// detokenizeEscapedDots. It runs on the main pass's output, so a run may
-// already hold placeholders; one is changed only if the result restores
-// to what the run itself restores to, ASCII case aside: a domain comes
-// back in lower case, as it does written with plain dots. It also
+// unescaped, then escapes the result's dots the same way. detokenizing
+// it (see detokenizeEscapedDots) gives the original back. It also
 // returns the kept values of the runs it tokenized (see anyKnownNow). An
 // error means a value was found that could not be replaced; the caller
 // must block the text, as for the same value written with plain dots.
@@ -1098,15 +1137,10 @@ func (e *Engine) tokenizeEscapedDots(text string) (string, []string, error) {
 	var kept []string
 	var firstErr error
 	out := escapedDotsRe.ReplaceAllStringFunc(text, func(m string) string {
-		esc := m[strings.IndexByte(m, '\\'):]
-		esc = esc[:strings.IndexByte(esc, '.')]
-		plain := strings.ReplaceAll(m, esc+".", ".")
-		if strings.Contains(plain, "\\") {
-			return m // mixed escaping; leave it
-		}
-		if firstErr != nil {
+		if firstErr != nil || strings.IndexByte(m, '\\') < 0 {
 			return m
 		}
+		plain, escapes := splitDotEscapes(m)
 		out, k, err := e.tokenizeKept(plain)
 		if err != nil {
 			firstErr = err
@@ -1115,8 +1149,8 @@ func (e *Engine) tokenizeEscapedDots(text string) (string, []string, error) {
 		if out == plain {
 			return m
 		}
-		escaped := strings.ReplaceAll(out, ".", esc+".")
-		if real := e.Detokenize(m); !strings.EqualFold(e.Detokenize(escaped), real) {
+		escaped, ok := joinDotEscapes(out, escapes)
+		if real := e.Detokenize(m); !ok || !strings.EqualFold(e.Detokenize(escaped), real) {
 			// Something in it was found but would not come back the same
 			// this way. Replace the run as one opaque value, which does.
 			whole, _, err := e.applyDetections(m, []Detection{simpleDetection(0, len(m), real, tokenstore.EntityCustomBlock)})
@@ -1135,28 +1169,31 @@ func (e *Engine) tokenizeEscapedDots(text string) (string, []string, error) {
 	return out, kept, nil
 }
 
-// escapedDotRunRe finds a domain or IPv4 placeholder written with its
+// escapedDotRunCore finds a domain or IPv4 placeholder written with its
 // dots escaped, as a model writes it in a regex or sed pattern
 // ("tok<hex>\.com", "198\.18\.0\.40"), or escaped twice inside a JSON
 // string. The plain passes would restore "tok<hex>" alone and leave the
-// echoed "\.com" after the real domain ("acme.com\.com").
-var escapedDotRunRe = regexp.MustCompile(`\b(?:` + regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}|198|240)((?:\\{1,2}\.[A-Za-z0-9-]+)+)`)
+// echoed "\.com" after the real domain ("acme.com\.com"). As in
+// escapedDotsRe, not every dot need be escaped. Bounded, as no
+// placeholder's name has more labels.
+var escapedDotRunCore = boundaryCore{re: regexp.MustCompile(`(?:` + regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}|198|240)(?:\\{0,2}\.[A-Za-z0-9-]+){1,12}`), boundary: true}
 
-// detokenizeEscapedDots restores each escapedDotRunRe run with its dots
+// detokenizeEscapedDots restores each escapedDotRunCore run with its dots
 // unescaped, then escapes the restored value's dots the same way.
 func (e *Engine) detokenizeEscapedDots(text string) string {
-	return escapedDotRunRe.ReplaceAllStringFunc(text, func(m string) string {
-		esc := m[strings.IndexByte(m, '\\'):]
-		esc = esc[:strings.IndexByte(esc, '.')]
-		plain := strings.ReplaceAll(m, esc+".", ".")
-		if strings.Contains(plain, "\\") {
-			return m // mixed escaping; leave it
+	return replaceSpans(text, coreMatches(escapedDotRunCore, text), func(m string) string {
+		if strings.IndexByte(m, '\\') < 0 {
+			return m
 		}
+		plain, escapes := splitDotEscapes(m)
 		restored := e.detokenizeText(plain)
 		if restored == plain {
 			return m
 		}
-		return strings.ReplaceAll(restored, ".", esc+".")
+		if escaped, ok := joinDotEscapes(restored, escapes); ok {
+			return escaped
+		}
+		return m
 	})
 }
 
@@ -1216,7 +1253,7 @@ func (e *Engine) KeepWholeSpans(buf []byte, n int) int {
 	// Placeholders written another way than registered: with escaped dots
 	// ("198\.18\.0\.40", where an email's local part is then on its own)
 	// or as a wildcard ("198.18.0.*").
-	for _, re := range []*regexp.Regexp{escapedDotRunRe, ipNetworkWildcardCore.re, emailLocalTokenCore.re} {
+	for _, re := range []*regexp.Regexp{escapedDotRunCore.re, ipNetworkWildcardCore.re, emailLocalTokenCore.re} {
 		for _, loc := range re.FindAllIndex(buf, -1) {
 			if loc[0] < n && n < loc[1] {
 				n = loc[0]
