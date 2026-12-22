@@ -1031,6 +1031,9 @@ var methodNameTLDs = map[string]bool{
 // ansiIPv4Re is an address directly after a terminal color code.
 var ansiIPv4Re = regexp.MustCompile(`\x1b\[[0-9;]*m((?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3})\b`)
 
+// ipv4SchemeRe is an address with the next URL right behind it.
+var ipv4SchemeRe = regexp.MustCompile(`\b((?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3})(?:` + urlSchemes + `)://`)
+
 var ipv4Re = regexp.MustCompile(`\b(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}\b`)
 
 // ipv4Detector's redactVersions turns off the version exception (see
@@ -1046,6 +1049,12 @@ func (d ipv4Detector) Detect(text string) ([]Detection, error) {
 		// "\x1b[31m10.0.0.5": the "m" ending a terminal color code is a
 		// word character, so ipv4Re's \b does not see the address.
 		for _, m := range ansiIPv4Re.FindAllStringSubmatchIndex(text, -1) {
+			locs = append(locs, []int{m[2], m[3]})
+		}
+	}
+	if strings.Contains(text, "://") {
+		// "http://10.4.5.6http://10.4.5.7": no boundary before the second.
+		for _, m := range ipv4SchemeRe.FindAllStringSubmatchIndex(text, -1) {
 			locs = append(locs, []int{m[2], m[3]})
 		}
 	}

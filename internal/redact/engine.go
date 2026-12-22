@@ -1592,7 +1592,7 @@ func (e *Engine) detokenizeDomainTokens(text string, dbg *debuglog.Logger) strin
 				// with a digit: "tok….com-subs.txt" and "tok….com1" are
 				// the suffix followed by something else.
 				if after := text[end:]; strings.HasPrefix(after, echoed) &&
-					(len(after) == len(echoed) || !isASCIILetter(after[len(echoed)])) {
+					(len(after) == len(echoed) || !isASCIILetter(after[len(echoed)]) || startsWithScheme(after[len(echoed):])) {
 					end += len(echoed)
 				}
 			}

@@ -128,6 +128,31 @@ type domainCandidate struct {
 	ToOrig func(cleanOffset int) int
 }
 
+// urlSchemes are the schemes that end a host written right before them,
+// longer ones first where one starts with another.
+const urlSchemes = `https?|ftps?|sftp|ssh|ldaps?|smb|wss?|rdp|vnc|telnet|file|git|svn|nfs|mysql|mssql|postgres(?:ql)?|mongodb|rediss?|amqps?|mqtt|jdbc|imaps?|smtps?|rtsp|sips?|tcp|udp`
+
+var (
+	schemeAtEndRe   = regexp.MustCompile(`(?i)^(.*?[^.])(?:` + urlSchemes + `)$`)
+	schemeAtStartRe = regexp.MustCompile(`(?i)^(?:` + urlSchemes + `)(?::|%(?:25)?3A)`)
+)
+
+// startsWithScheme reports whether s starts with a URL's scheme and ":".
+func startsWithScheme(s string) bool {
+	return schemeAtStartRe.MatchString(s[:min(len(s), 16)])
+}
+
+// beforeScheme returns the length of host without the scheme of the URL
+// that follows it: "acme.comhttps", with "://" after it, is a host and the
+// start of the next URL, with nothing between them.
+func beforeScheme(host string) int {
+	dot := strings.LastIndexByte(host, '.')
+	if m := schemeAtEndRe.FindStringSubmatchIndex(host[dot+1:]); m != nil {
+		return dot + 1 + m[3]
+	}
+	return len(host)
+}
+
 // domainLabelUnicodeRe finds every domain-shaped span in text. It is
 // THE domain-candidate pattern (findDomainCandidates is the only way
 // domainDetector ever sees a candidate); there is deliberately no
@@ -214,6 +239,9 @@ func findDomainCandidates(text string) []domainCandidate {
 			continue // no capture (shouldn't happen -- domainLabelUnicodeRe always captures on match)
 		}
 		groupStart = skipPercentEscape(stripped, groupStart, groupEnd)
+		if strings.HasPrefix(stripped[groupEnd:], "://") {
+			groupEnd = groupStart + beforeScheme(stripped[groupStart:groupEnd])
+		}
 		out = append(out, domainCandidate{
 			Clean:  stripped[groupStart:groupEnd],
 			ToOrig: func(cleanOffset int) int { return mapCleanOffset(offsets, groupStart, cleanOffset) },

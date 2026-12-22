@@ -168,7 +168,7 @@ func (c boundaryCore) candidates(text string, idx int, out []tokenSpan) []tokenS
 		if end == start {
 			continue
 		}
-		if c.end && end < len(text) && isAlnumByte(text[end]) {
+		if c.end && end < len(text) && isAlnumByte(text[end]) && !startsWithScheme(text[end:]) {
 			continue
 		}
 		from := start
