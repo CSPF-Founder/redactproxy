@@ -648,23 +648,69 @@ func (e *Engine) cutEmailLocalPass(text string) (string, error) {
 	var dets []Detection
 	for _, m := range matches {
 		start, end := m[2], m[3]
-		local := strings.ToLower(text[start:end])
-		if ownEmailLocalTokenRe.MatchString(local) {
+		if start > 0 && text[start-1] == '\\' {
+			switch text[start] {
+			case '.', '+':
+				continue // the "\.com" of the address before ("a@b\.com@c"), not a name
+			case 'n', 'r', 't':
+				start++ // the letter of a written line break or tab
+			}
+			if start == end {
+				continue
+			}
+		}
+		local := text[start:end]
+		if ownEmailLocalTokenRe.MatchString(strings.ToLower(local)) {
 			continue // already a token
+		}
+		if orig := e.Detokenize(local); orig != local {
+			// The name runs on from another value, already replaced:
+			// "198.18.0.3_jane.roe@". What is stored must hold no
+			// placeholder, so it is all put back and replaced as one.
+			if !e.leavesWords(local) {
+				continue // nothing but placeholders
+			}
+			local = orig
+		} else {
+			local = strings.ToLower(local)
 		}
 		real, ok := e.store.LookupReal(text[m[4]:m[5]])
 		if !ok {
 			continue // not one of this store's tokens
 		}
-		dets = append(dets, simpleDetection(start, end, local+"@"+strings.ToLower(real), tokenstore.EntityEmailLocal))
+		dets = append(dets, simpleDetection(start, end, local+"@"+strings.ToLower(strings.ReplaceAll(real, "@", " ")), tokenstore.EntityEmailLocal))
 	}
 	dets = e.filterAllowed(dets, text)
-	dets = e.filterAlreadyTokenized(dets, text)
 	if len(dets) == 0 {
 		return text, nil
 	}
 	result, _, err := e.applyDetections(text, dets)
 	return result, err
+}
+
+// leavesWords reports whether s holds a letter or digit outside the
+// placeholders in it.
+func (e *Engine) leavesWords(s string) bool {
+	covered := make([]bool, len(s))
+	mark := func(start, end int) {
+		for i := start; i < end; i++ {
+			covered[i] = true
+		}
+	}
+	for _, sp := range e.store.AlreadyTokenizedSpans(s) {
+		mark(sp.Start, sp.End)
+	}
+	for _, sp := range coreMatches(escapedDotRunCore, s) {
+		if run := s[sp.start:sp.end]; e.Detokenize(run) != run {
+			mark(sp.start, sp.end)
+		}
+	}
+	for i := range len(s) {
+		if !covered[i] && isAlnumByte(s[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 // collectDetections runs every active detector concurrently, one
