@@ -19,7 +19,7 @@ func TestCheckText(t *testing.T) {
 	}
 	const text = "plain line\nhost 10.20.30.40 of Zorblax\n10.20.30.41 too\nend\n"
 	var out, info strings.Builder
-	if err := checkText(text, compiled, false, &out, &info); err != nil {
+	if _, err := checkText(text, compiled, false, &out, &info); err != nil {
 		t.Fatal(err)
 	}
 	if s := out.String(); strings.Contains(s, "10.20.30") || strings.Contains(s, "Zorblax") || !strings.HasPrefix(s, "plain line\n") || !strings.HasSuffix(s, "end\n") {
@@ -29,14 +29,14 @@ func TestCheckText(t *testing.T) {
 		t.Errorf("info = %q", s)
 	}
 	out.Reset()
-	if err := checkText(text, compiled, true, &out, &info); err != nil {
+	if _, err := checkText(text, compiled, true, &out, &info); err != nil {
 		t.Fatal(err)
 	}
 	if s := out.String(); strings.Count(s, "\n") != 4 || !strings.Contains(s, "    2 - host 10.20.30.40 of Zorblax\n") || strings.Contains(s, "plain") {
 		t.Errorf("diff = %q", s)
 	}
 	info.Reset()
-	if err := checkText("nothing here", compiled, false, &out, &info); err != nil || !strings.Contains(info.String(), "Nothing would be replaced") {
+	if _, err := checkText("nothing here", compiled, false, &out, &info); err != nil || !strings.Contains(info.String(), "Nothing would be replaced") {
 		t.Errorf("info = %q, %v", info.String(), err)
 	}
 	if left, _ := os.ReadDir(tmp); len(left) != 0 {

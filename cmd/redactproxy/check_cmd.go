@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -42,7 +44,7 @@ func runCheck(args []string) error {
 	if err != nil {
 		return err
 	}
-	in := io.Reader(os.Stdin)
+	in, typed := io.Reader(os.Stdin), false
 	if name := fs.Arg(0); name != "" && name != "-" {
 		f, err := os.Open(name)
 		if err != nil {
@@ -51,11 +53,26 @@ func runCheck(args []string) error {
 		defer func() { _ = f.Close() }() // read side
 		in = f
 	} else if stdinIsTerminal() {
-		fmt.Fprintln(os.Stderr, "reading from the terminal; end with Ctrl-D")
+		typed = true
+		if runtime.GOOS == "windows" {
+			fmt.Fprintln(os.Stderr, "Paste the text, then press Ctrl-Z and Enter")
+		} else {
+			fmt.Fprintln(os.Stderr, "Paste the text, then press Ctrl-D")
+			in = &typedReader{in: os.Stdin}
+		}
 	}
 	data, err := io.ReadAll(io.LimitReader(in, maxCheckBytes+1))
 	if err != nil {
 		return err
+	}
+	if typed {
+		if len(data) > 0 && data[len(data)-1] != '\n' {
+			fmt.Fprintln(os.Stderr) // the cursor still stands behind the typed text
+		}
+		// Before the checks below: a cut can split a character.
+		if longestLine(string(data)) >= terminalLineLimit() {
+			fmt.Fprintln(os.Stderr, "This line may have been cut off by the terminal. Save the text to a file and run: redactproxy check <file>")
+		}
 	}
 	if len(data) > maxCheckBytes {
 		return fmt.Errorf("the text is over %d MiB", maxCheckBytes>>20)
@@ -63,7 +80,79 @@ func runCheck(args []string) error {
 	if !utf8.Valid(data) {
 		return errors.New("the text is not valid UTF-8; an agent would not send it as it is, so there is nothing to compare")
 	}
-	return checkText(string(data), cfg, *diff, os.Stdout, os.Stderr)
+	text := string(data)
+	if !typed {
+		_, err := checkText(text, cfg, *diff, os.Stdout, os.Stderr)
+		return err
+	}
+	fmt.Fprintln(os.Stderr, "Would be sent:")
+	replaced, err := checkText(text, cfg, *diff, os.Stdout, os.Stderr)
+	if err == nil && !replaced {
+		printReservedHint(text)
+	}
+	return err
+}
+
+// typedReader reads what is typed into a terminal. The terminal hands over
+// a line when Enter is pressed, or what there is of one at Ctrl-D: only a
+// Ctrl-D on an empty line is an end of file. So text without a line break
+// at its end means Ctrl-D, and is the end as well.
+type typedReader struct {
+	in   io.Reader
+	left []byte
+	done bool
+}
+
+func (r *typedReader) Read(p []byte) (int, error) {
+	if len(r.left) == 0 {
+		if r.done {
+			return 0, io.EOF
+		}
+		// Larger than any terminal line, so a long one comes whole and is
+		// not taken for the end.
+		buf := make([]byte, 64<<10)
+		n, err := r.in.Read(buf)
+		if n == 0 || err != nil {
+			return 0, err
+		}
+		r.left = buf[:n]
+		r.done = buf[n-1] != '\n'
+	}
+	n := copy(p, r.left)
+	r.left = r.left[n:]
+	return n, nil
+}
+
+// terminalLineLimit is how many characters of one line a terminal takes.
+// It drops the rest without a word.
+func terminalLineLimit() int {
+	if runtime.GOOS == "darwin" {
+		return 1023
+	}
+	return 4095
+}
+
+func longestLine(text string) int {
+	longest := 0
+	for line := range strings.SplitSeq(text, "\n") {
+		longest = max(longest, len(line))
+	}
+	return longest
+}
+
+var (
+	reservedNameRe = regexp.MustCompile(`(?i)\bexample\.(?:com|net|org)\b`)
+	reservedIPRe   = regexp.MustCompile(`\b(?:192\.0\.2|198\.51\.100|203\.0\.113)\.\d{1,3}\b`)
+)
+
+// printReservedHint explains why a text tried out with a documentation
+// name or address comes back unchanged.
+func printReservedHint(text string) {
+	if name := reservedNameRe.FindString(text); name != "" {
+		fmt.Fprintf(os.Stderr, "%s is a reserved documentation name, so it is left as it is. Try a real-looking domain such as acmebank.com.\n", strings.ToLower(name))
+	} else if ip := reservedIPRe.FindString(text); ip != "" {
+		fmt.Fprintf(os.Stderr, "%s is a reserved documentation address, so it is left as it is. Try a real-looking address such as 10.20.30.40.\n", ip)
+	}
 }
 
 // checkRules returns the rules of the engagement named, or of this
@@ -103,16 +192,18 @@ func checkRules(explicit, dataDir string) (*rules.Compiled, error) {
 	return compiled, nil
 }
 
-func checkText(text string, compiled *rules.Compiled, diff bool, out, info io.Writer) (err error) {
+// checkText writes text as it would be sent to out and a summary to info,
+// and reports whether anything was replaced.
+func checkText(text string, compiled *rules.Compiled, diff bool, out, info io.Writer) (replaced bool, err error) {
 	dir, err := os.MkdirTemp("", "redactproxy-check-") // readable by its owner only
 	if err != nil {
-		return err
+		return false, err
 	}
 	// It holds the real values found, so failing to remove it is an error.
 	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
 	store, err := tokenstore.Open(filepath.Join(dir, "tokens.db"))
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { err = errors.Join(err, store.Close()) }()
 	store.SetExtendedIPv4Pool(true)
@@ -122,7 +213,7 @@ func checkText(text string, compiled *rules.Compiled, diff bool, out, info io.Wr
 	engine.SetLogger(slog.New(slog.NewTextHandler(os.Stderr, nil)))
 	sent, err := engine.Tokenize(text)
 	if err != nil {
-		return fmt.Errorf("the proxy would block this text: %w", err)
+		return false, fmt.Errorf("the proxy would block this text: %w", err)
 	}
 
 	w := bufio.NewWriter(out)
@@ -132,12 +223,12 @@ func checkText(text string, compiled *rules.Compiled, diff bool, out, info io.Wr
 		_, _ = w.WriteString(sent) // Flush reports a failed write
 	}
 	if err := w.Flush(); err != nil {
-		return err
+		return false, err
 	}
 
 	entries, err := store.List()
 	if err != nil {
-		return err
+		return false, err
 	}
 	counts := map[string]int{}
 	for _, e := range entries {
@@ -159,7 +250,7 @@ func checkText(text string, compiled *rules.Compiled, diff bool, out, info io.Wr
 	}
 	_, _ = fmt.Fprintln(info, "Read the text for client data that is still there: only what a detector or a rule")
 	_, _ = fmt.Fprintln(info, "finds is replaced. The placeholders differ from the ones a running proxy uses.")
-	return nil
+	return len(types) > 0, nil
 }
 
 // writeChangedLines prints each line of text that differs in sent. A value
