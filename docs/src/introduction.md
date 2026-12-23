@@ -7,7 +7,7 @@ redactproxy is a local, two-way redaction proxy for AI coding agents:
 [OpenCode](https://opencode.ai), or any other agent that talks to its
 provider over the Anthropic Messages API or the OpenAI Chat Completions
 API. It sits between the agent and the provider (Claude, z.ai, or
-another): on the way out it replaces real client data (domains, IPs,
+another): on the way out it replaces sensitive data (domains, IPs,
 emails, credentials, and more) with stable fake values, and on the way
 back it puts the real ones in again. The model works with the fakes, not the
 real values they replace. Your tool calls still run against real
@@ -37,8 +37,9 @@ What is covered, and what to handle yourself, is in
 
 ## Who this manual is for
 
-Pentest and consulting teams who want to use an AI coding agent on a
-live engagement without that client's data reaching the model provider.
+Pentesters, consultants and anyone doing sensitive work who wants to use
+an AI coding agent without client or internal data reaching the model
+provider.
 
 **Getting started** takes you from install to a working engagement.
 **Running an engagement** covers the day-to-day: adding rules, fixing a
