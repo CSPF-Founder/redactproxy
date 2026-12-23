@@ -13,9 +13,18 @@ import (
 // below what quadratic work does.
 func slowLimit() time.Duration {
 	if raceDetectorEnabled {
-		return 60 * time.Second
+		return 20 * time.Second
 	}
 	return 5 * time.Second
+}
+
+// scaled is how often to repeat a text: n times, or far less with the race
+// detector on, which looks for races and not for time.
+func scaled(n int) int {
+	if raceDetectorEnabled {
+		return n / 20
+	}
+	return n
 }
 
 func timeOf(f func()) time.Duration {
@@ -44,11 +53,11 @@ func TestTokenize_RepeatedStartsStayFast(t *testing.T) {
 		"define('X_KEY', ", "machine a login b password ", "curl -u ", "mysql -p", `net use \\h `, "snmpwalk -c ", "smbclient -U a%", "*:*:*:a:",
 		"otpauth://a?", "DC=a,", "DC=acmebank,DC=com,", "a[.]", "tok0123456789abcdef[.]", "TOK0123456789ABCDEF.", "00-50-56-", "0050.56a1.", "System.IO.", "xfreerdp /p:", "a.lan ",
 	} {
-		texts = append(texts, strings.Repeat(s, 4000))
+		texts = append(texts, strings.Repeat(s, scaled(4000)))
 	}
 	// One long run between two "@", with a place to cut at every other byte.
 	for _, s := range []string{"a.", "a-", "a_"} {
-		texts = append(texts, "x@"+strings.Repeat(s, 80000)+"c@d.com")
+		texts = append(texts, "x@"+strings.Repeat(s, scaled(80000))+"c@d.com")
 	}
 	for _, in := range texts {
 		e, _ := newTestEngine(t)

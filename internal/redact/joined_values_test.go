@@ -59,7 +59,7 @@ func TestDomainJoinedToUnderscore(t *testing.T) {
 
 func TestDetokenize_ManyPlaceholders(t *testing.T) {
 	e, _ := newTestEngine(t)
-	in := strings.Repeat("10.1.2.3 up\nweb.acmebank.com-jane@acmebank.com\n", 16000)
+	in := strings.Repeat("10.1.2.3 up\nweb.acmebank.com-jane@acmebank.com\n", scaled(16000))
 	out, err := e.Tokenize(in)
 	if err != nil {
 		t.Fatal(err)
