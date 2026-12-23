@@ -15,7 +15,17 @@ import (
 func TestServer_WaitsForSlot(t *testing.T) {
 	var mu sync.Mutex
 	now, most := 0, 0
-	base := testProxy(t, func(w http.ResponseWriter, _ *http.Request) {
+	base := testProxy(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Gives-Up") != "" {
+			// Never answered, and not counted: once its client is gone the
+			// slot is free, while this handler may still be running.
+			_, _ = io.Copy(io.Discard, r.Body) // or the server does not see it leave
+			select {
+			case <-r.Context().Done():
+			case <-time.After(10 * time.Second):
+			}
+			return
+		}
 		mu.Lock()
 		now++
 		most = max(most, now)
@@ -26,9 +36,12 @@ func TestServer_WaitsForSlot(t *testing.T) {
 		mu.Unlock()
 		_, _ = io.WriteString(w, `{}`)
 	}, 3)
-	post := func(ctx context.Context) (int, error) {
+	post := func(ctx context.Context, header ...string) (int, error) {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/messages", strings.NewReader(`{"messages":[]}`))
 		req.Header.Set("Content-Type", "application/json")
+		for _, h := range header {
+			req.Header.Set(h, "1")
+		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			return 0, err
@@ -48,7 +61,7 @@ func TestServer_WaitsForSlot(t *testing.T) {
 	defer cancel()
 	time.Sleep(10 * time.Millisecond)
 	start := time.Now()
-	if _, err := post(ctx); err == nil {
+	if _, err := post(ctx, "X-Gives-Up"); err == nil {
 		t.Error("the request that gave up was answered")
 	}
 	if took := time.Since(start); took > 2*time.Second {
