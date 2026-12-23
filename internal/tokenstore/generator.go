@@ -260,7 +260,13 @@ var randomTokenShapes = map[EntityType]func() string{
 	EntityPEMKey:       func() string { return TokenPEMKeyBeginMarker + randomHex(24) + TokenPEMKeyEndMarker },
 	EntityPasswordHash: func() string { return TokenPasswordHashPrefix + randomHex(24) },
 	EntityMAC: func() string {
-		return fmt.Sprintf("%s%s:%s:%s", TokenMACPrefix, randomHex(1), randomHex(1), randomHex(1))
+		// With at least one letter, so that the placeholder can show the
+		// letter case the address was written in.
+		h := randomHex(3)
+		for !strings.ContainsAny(h, "abcdef") {
+			h = randomHex(3)
+		}
+		return TokenMACPrefix + h[0:2] + ":" + h[2:4] + ":" + h[4:6]
 	},
 	EntityAadhaar:         func() string { return TokenAadhaarPrefix + randomDigits(4) + " " + randomDigits(4) },
 	EntityPAN:             func() string { return TokenPANPrefix + randomDigits(4) + randomUpperLetter() },

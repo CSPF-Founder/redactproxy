@@ -1255,6 +1255,27 @@ func (e *Engine) detokenizeEscapedDots(text string) string {
 	})
 }
 
+// macTokenCore is a MAC placeholder in any of the forms macDetector writes,
+// and in either letter case.
+var macTokenCore = boundaryCore{re: regexp.MustCompile(`(?i)02(?::00:00:[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}|-00-00-[0-9a-f]{2}-[0-9a-f]{2}-[0-9a-f]{2}|00\.00[0-9a-f]{2}\.[0-9a-f]{4})`), boundary: true, end: true}
+
+// detokenizeMACs restores MAC addresses, written as the placeholder is.
+func (e *Engine) detokenizeMACs(text string, dbg *debuglog.Logger) string {
+	if !strings.Contains(text, "02:00:00:") && !strings.Contains(text, "02-00-00-") && !strings.Contains(text, "0200.00") {
+		return text
+	}
+	return replaceSpans(text, coreMatches(macTokenCore, text), func(m string) string {
+		mac, _ := canonicalMAC(m)
+		real, ok := e.store.LookupReal(mac)
+		if !ok {
+			return m
+		}
+		real = writeMACLike(real, m)
+		dbg.Replacement("detokenize", "mac", real, m)
+		return real
+	})
+}
+
 func (e *Engine) detokenizeText(text string) string {
 	dbg := e.debug.Load()
 	text = e.detokenizeDomainTokens(text, dbg)
@@ -1264,6 +1285,7 @@ func (e *Engine) detokenizeText(text string) string {
 	text = e.detokenizeDashedIPv4Tokens(text, dbg)
 	text = e.detokenizeIPv6Tokens(text, dbg)
 	text = e.detokenizeIntlPhoneTokens(text, dbg)
+	text = e.detokenizeMACs(text, dbg)
 	mask := tokenPatternMask(text) // see detokenize_gate.go
 	if mask == 0 {
 		return text

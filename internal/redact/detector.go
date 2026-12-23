@@ -2809,24 +2809,84 @@ type macDetector struct{}
 
 func (macDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
+	add := func(start, end int, needsCue bool) {
+		written := text[start:end]
+		mac, ok := canonicalMAC(written)
+		if !ok || strings.HasPrefix(mac, tokenstore.TokenMACPrefix) {
+			return // broadcast, all zeros, or a token already
+		}
+		d := Detection{
+			Start: start, End: end,
+			// All spellings of one address share a token, which is
+			// written the way the address was; see detokenizeMACs.
+			Lookups:           []lookup{{Real: mac, Type: tokenstore.EntityMAC}},
+			PreserveIfUnknown: needsCue && !macCueRe.MatchString(lineAround(text, start, end, 80)),
+		}
+		if written != mac {
+			d.Format = func(tokens []string) string { return writeMACLike(tokens[0], written) }
+		}
+		out = append(out, d)
+	}
 	for _, loc := range macRe.FindAllStringIndex(text, -1) {
-		// Stored (and later restored) lowercased, the same dedup-by-
-		// canonical-form tradeoff as domains/emails/intl-phone numbers:
-		// case carries no meaning in a MAC address, so an uppercase and
-		// lowercase writing of the same address share one token instead
-		// of minting two. Detokenize is therefore not byte-identical to
-		// whatever case the original was written in.
-		lower := strings.ToLower(text[loc[0]:loc[1]])
-		switch lower {
-		case "ff:ff:ff:ff:ff:ff", "00:00:00:00:00:00":
-			continue // broadcast / null, never a real device identifier
+		add(loc[0], loc[1], false)
+	}
+	for _, loc := range dashedMACRe.FindAllStringIndex(text, -1) {
+		if loc[0] > 0 && text[loc[0]-1] == '-' || loc[1] < len(text) && text[loc[1]] == '-' {
+			continue // a longer run: a fingerprint, a serial number
 		}
-		if strings.HasPrefix(lower, tokenstore.TokenMACPrefix) {
-			continue // already a token (our own locally-administered range)
+		// Digits alone may be a date and time.
+		add(loc[0], loc[1], strings.Trim(text[loc[0]:loc[1]], "0123456789-") == "")
+	}
+	for _, loc := range ciscoMACRe.FindAllStringIndex(text, -1) {
+		if loc[0] > 0 && text[loc[0]-1] == '.' || loc[1]+1 < len(text) && text[loc[1]] == '.' && isAlnumByte(text[loc[1]+1]) {
+			continue
 		}
-		out = append(out, simpleDetection(loc[0], loc[1], lower, tokenstore.EntityMAC))
+		add(loc[0], loc[1], true) // the shape of many numbers in tables
 	}
 	return out, nil
+}
+
+// dashedMACRe is Windows' form, ciscoMACRe that of Cisco's devices.
+var (
+	dashedMACRe = regexp.MustCompile(`\b(?:[0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2}\b`)
+	ciscoMACRe  = regexp.MustCompile(`\b[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}\b`)
+	macCueRe    = regexp.MustCompile(`(?i)\b(?:mac|arpa?|(?:hw|hardware|physical|ethernet)[ -]?addr(?:ess)?|address is)\b`)
+)
+
+// lineAround returns text[start:end] with up to n bytes of its own line on
+// each side.
+func lineAround(text string, start, end, n int) string {
+	after := text[end:min(len(text), end+n)]
+	if i := strings.IndexByte(after, '\n'); i >= 0 {
+		after = after[:i]
+	}
+	return lineBefore(text, start, n) + text[start:end] + after
+}
+
+// canonicalMAC returns a MAC address in lower case with colons, and false
+// for the broadcast and all-zero ones, which name no device.
+func canonicalMAC(written string) (string, bool) {
+	digits := strings.ToLower(strings.NewReplacer(":", "", "-", "", ".", "").Replace(written))
+	if len(digits) != 12 || strings.Trim(digits, "0") == "" || strings.Trim(digits, "f") == "" {
+		return "", false
+	}
+	return digits[0:2] + ":" + digits[2:4] + ":" + digits[4:6] + ":" + digits[6:8] + ":" + digits[8:10] + ":" + digits[10:12], true
+}
+
+// writeMACLike writes the canonical address mac with the separators and
+// the letter case of like.
+func writeMACLike(mac, like string) string {
+	switch {
+	case strings.Contains(like, "-"):
+		mac = strings.ReplaceAll(mac, ":", "-")
+	case strings.Contains(like, "."):
+		d := strings.ReplaceAll(mac, ":", "")
+		mac = d[:4] + "." + d[4:8] + "." + d[8:]
+	}
+	if like != strings.ToLower(like) && like == strings.ToUpper(like) {
+		return strings.ToUpper(mac)
+	}
+	return mac
 }
 
 // --- Aadhaar (Indian national ID) ---------------------------------------
