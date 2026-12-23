@@ -436,7 +436,7 @@ func (d domainDetector) Detect(text string) ([]Detection, error) {
 			if !d.forceAsDomain[registrable] && isCodeObjectAccess(strings.ToLower(candidate)) {
 				continue
 			}
-			if !d.forceAsDomain[registrable] && isNamespace(text, matchStart, cand.ToOrig(len(cand.Clean)), cand.Clean) {
+			if !d.forceAsDomain[registrable] && isNamespace(text, matchStart, cand.ToOrig(len(cand.Clean)), cand.Clean) && !isCommonHost(cand.Clean, parts.suffix) {
 				continue
 			}
 			if internalTLDs[parts.suffix] && !d.forceAsDomain[registrable] && isPackageName(text, matchStart, parts) {
@@ -998,6 +998,15 @@ func isNamespace(text string, start, end int, name string) bool {
 	}
 	rest := text[end:]
 	return len(rest) < 2 || rest[0] != ':' || rest[1] < '0' || rest[1] > '9'
+}
+
+// isCommonHost reports whether a name that isNamespace accepts is a host
+// after all: "System.Acmebank.com" ends in a common ending in lower case,
+// where a type has a capital. org.apache.commons.io, a package, is none.
+func isCommonHost(name, suffix string) bool {
+	first, _, _ := strings.Cut(suffix, ".")
+	return commonDomainTLDs[first] && strings.HasSuffix(name, "."+suffix) &&
+		!strings.HasPrefix(name, "org.") && !strings.HasPrefix(name, "com.")
 }
 
 // internalTLDs are the endings of company networks that are also names of

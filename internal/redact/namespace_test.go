@@ -19,6 +19,14 @@ func TestNamespacesLeftAlone(t *testing.T) {
 		{"lower case", "system.io is up", []string{"system.io"}, nil},
 		{"a client's package", "com.acmebank.app", []string{"acmebank"}, nil},
 	})
+	// With a common ending in lower case it is a host.
+	for _, in := range []string{"System.Acmebank.com", "Microsoft.Acmebank.co.uk", "java.Acmebank.com.au", "Windows.Acmebank.org"} {
+		c, _ := newTestEngine(t)
+		out, err := c.Tokenize(in)
+		if err != nil || strings.Contains(strings.ToLower(out), "acmebank") || c.Detokenize(out) != strings.ToLower(in) {
+			t.Errorf("%q -> %q, %v", in, out, err)
+		}
+	}
 	// A client's own domain wins in every spelling.
 	dets := FilterDetectors(DefaultCategorizedDetectorsWithForcedDomains(map[string]bool{"system.io": true}), nil)
 	e, _ := newTestEngineWithDetectors(t, append(dets, NewBlockDetector([]*regexp.Regexp{regexp.MustCompile("(?i)java")})))
