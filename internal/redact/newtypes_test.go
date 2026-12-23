@@ -713,33 +713,33 @@ func TestPhoneDetector_ManyDistinctNumbersRoundTripCleanly(t *testing.T) {
 }
 
 // TestIntlPhone_DoesNotSwallowFollowingNewline confirms an international
-// phone number at the end of a numbered list item ("+91-8082282294\n3.
-// Nikhil Raut") doesn't have its candidate regex's separator class match
+// phone number at the end of a numbered list item ("+91-9845012345\n3.
+// Jane Roe") doesn't have its candidate regex's separator class match
 // the newline and pull the next line's leading digit in as if it were
 // part of the phone number, which would silently drop the swallowed
 // "\n3" from the output and corrupt the list numbering below it.
 func TestIntlPhone_DoesNotSwallowFollowingNewline(t *testing.T) {
 	e := newTypesEngine(t)
-	in := "Mobile: +91-8082282294\n3. Nikhil Raut\nMobile: +91-9812345678\n4. Jay Thakker"
+	in := "Mobile: +91-9845012345\n3. Jane Roe\nMobile: +91-9812345678\n4. John Doe"
 
 	out, err := e.Tokenize(in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "\n3. Nikhil Raut") {
+	if !strings.Contains(out, "\n3. Jane Roe") {
 		t.Fatalf("expected the list numbering '3.' and newline to survive, got %q", out)
 	}
-	if !strings.Contains(out, "\n4. Jay Thakker") {
+	if !strings.Contains(out, "\n4. John Doe") {
 		t.Fatalf("expected the list numbering '4.' and newline to survive, got %q", out)
 	}
 	// Detokenize restores canonical E.164 digits (documented tradeoff,
 	// see intlPhoneDetector's doc comment), not byte-identical hyphen
 	// placement, but the list structure around it must be untouched.
 	back := e.Detokenize(out)
-	if !strings.Contains(back, "\n3. Nikhil Raut") || !strings.Contains(back, "\n4. Jay Thakker") {
+	if !strings.Contains(back, "\n3. Jane Roe") || !strings.Contains(back, "\n4. John Doe") {
 		t.Fatalf("list numbering corrupted after detokenize: %q", back)
 	}
-	if !strings.Contains(back, "8082282294") || !strings.Contains(back, "9812345678") {
+	if !strings.Contains(back, "9845012345") || !strings.Contains(back, "9812345678") {
 		t.Fatalf("expected both real subscriber numbers restored, got %q", back)
 	}
 }

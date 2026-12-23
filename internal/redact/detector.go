@@ -1769,7 +1769,7 @@ func (phoneDetector) Detect(text string) ([]Detection, error) {
 // which stores the literal matched text and round-trips byte-exact
 // because it has no cross-format dedup need to solve.
 // The separator class deliberately excludes newlines (space/tab only,
-// not \s): in text like "+91-8082282294\n3. Nikhil Raut" (a phone number
+// not \s): in text like "+91-9845012345\n3. Jane Roe" (a phone number
 // at the end of a numbered list item), \s would match the newline and
 // pull the next line's "3" in as if it were another digit of the phone
 // number. Since the whole match becomes the replacement span (unlike
