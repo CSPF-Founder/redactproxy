@@ -197,6 +197,9 @@ func handleRulesConsoleLine(engagement, rulesPath string, args []string) {
 			return
 		}
 		err = requireOneArg(rest, "rules "+verb+" <value>", func(v string) error {
+			if verb == "block" && isShortValue(v) {
+				return fmt.Errorf("%s To add it anyway, run in another terminal: redactproxy rules block --force %q", shortValueWarning(v), v)
+			}
 			return addRuleValueCore(rulesPath, ruleAddRequest{Value: v, Allow: verb == "allow"})
 		})
 	case "remove":

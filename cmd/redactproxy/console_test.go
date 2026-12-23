@@ -292,7 +292,8 @@ func TestConsoleRules_QuotesStrippedAndDashesKept(t *testing.T) {
 		{"block", `"Acme`, `Corp"`},
 		{"block", "'Globex'"},
 		{"block", "Wayne", "--", "Enterprises"},
-		{"block", `"`},
+		{"block", `"`}, // one character: refused, see isShortValue
+		{"block", `5"x`},
 	} {
 		captureStdout(t, func() { handleRulesConsoleLine("eng", rulesPath, line) })
 	}
@@ -301,7 +302,7 @@ func TestConsoleRules_QuotesStrippedAndDashesKept(t *testing.T) {
 	for _, b := range cfg.Block {
 		got = append(got, b.Value)
 	}
-	want := []string{"Acme Corp", "Globex", "Wayne -- Enterprises", `"`}
+	want := []string{"Acme Corp", "Globex", "Wayne -- Enterprises", `5"x`}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("saved %q, want %q", got, want)
 	}

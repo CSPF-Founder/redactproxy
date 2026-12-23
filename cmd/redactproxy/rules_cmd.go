@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"fmt"
 	"io"
 	"os"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/CSPF-Founder/redactproxy/internal/redact"
 	"github.com/CSPF-Founder/redactproxy/internal/rules"
@@ -461,6 +463,7 @@ func rulesAdd(args []string, allow bool) error {
 	}
 	isDomain := ef.fs.Bool("domain", false, domainHelp+" is a domain, so it gets the same structure-preserving token treatment as any domain this tool finds on its own, everywhere it appears (subdomains, emails, URLs included), not just this exact literal text. Pass the BASE domain only (no \"www.\", no subdomain)")
 	note := ef.fs.String("note", "", "optional note explaining why this entry exists")
+	force := ef.fs.Bool("force", false, "add a block value of one or two characters without asking; it also matches inside other words")
 	_, path, err := ef.parse(args, rulesPathFor)
 	if err != nil {
 		return err
@@ -480,6 +483,16 @@ func rulesAdd(args []string, allow bool) error {
 		}
 		return fmt.Errorf("usage: redactproxy rules block [--regex] [--domain] [--note \"...\"] <value>; flags must come before the value, e.g. \"rules block --domain widgetcorp.do\", not \"rules block widgetcorp.do --domain\"")
 	}
+	if value := ef.fs.Arg(0); !allow && !*isRegex && !*force && isShortValue(value) {
+		if !stdinIsTerminal() {
+			return fmt.Errorf("%s Nothing was added; use --force to add it anyway", shortValueWarning(value))
+		}
+		fmt.Println(shortValueWarning(value))
+		if !promptYesNo(bufio.NewReader(os.Stdin), "Add it anyway?", false) {
+			fmt.Println("nothing was added")
+			return nil
+		}
+	}
 	return addRuleValueCore(path, ruleAddRequest{
 		Value:    ef.fs.Arg(0),
 		Allow:    allow,
@@ -487,6 +500,15 @@ func rulesAdd(args []string, allow bool) error {
 		IsDomain: *isDomain,
 		Note:     *note,
 	})
+}
+
+// isShortValue reports a block value of one or two characters.
+func isShortValue(value string) bool {
+	return utf8.RuneCountInString(strings.TrimSpace(value)) <= 2
+}
+
+func shortValueWarning(value string) string {
+	return fmt.Sprintf("%q is very short: a block entry also matches inside other words, so it would be replaced in nearly every line.", value)
 }
 
 // ruleAddRequest is one `rules block`/`rules allow` addition. A struct

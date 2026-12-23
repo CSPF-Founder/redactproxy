@@ -1444,6 +1444,12 @@ func promptYesNo(r *bufio.Reader, question string, defaultYes bool) bool {
 // each non-empty one to *entries as a literal (non-regex) block entry
 // with the given note. isDomain marks every entry from this prompt as a
 // domain (see Entry.IsDomain and runWizard's own call sites).
+// confirmShortValue asks before hiding one or two characters everywhere.
+func confirmShortValue(r *bufio.Reader, value string) bool {
+	fmt.Println(shortValueWarning(value))
+	return promptYesNo(r, "Add it anyway?", false)
+}
+
 func promptLines(r *bufio.Reader, prompt, note string, isDomain bool, entries *[]rules.Entry) int {
 	fmt.Println(prompt)
 	n := 0
@@ -1451,7 +1457,9 @@ func promptLines(r *bufio.Reader, prompt, note string, isDomain bool, entries *[
 		fmt.Print("> ")
 		line, err := r.ReadString('\n')
 		line = strings.TrimSpace(line)
-		if line != "" {
+		if line != "" && isShortValue(line) && (err != nil || !confirmShortValue(r, line)) {
+			fmt.Println("not added")
+		} else if line != "" {
 			*entries = append(*entries, rules.Entry{Value: line, Note: note, IsDomain: isDomain})
 			n++
 		}
