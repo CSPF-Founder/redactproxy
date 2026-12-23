@@ -97,11 +97,11 @@ the same source. This page is that list, grouped.
 
 | Category | Detects |
 |---|---|
-| `network.domain` | Domain names and hostnames, bare or embedded in a URL. |
+| `network.domain` | Domain names and hostnames, bare or embedded in a URL, or written as an LDAP name (DC=corp,DC=acmebank,DC=com). |
 | `network.internal_host` | Internal hostnames with no dot (appdbnode02), when they contain a digit and stand as the host of a URL or before a port after "@". |
 | `network.ipv4` | IPv4 addresses. |
 | `network.ipv6` | IPv6 addresses. |
-| `network.mac` | MAC addresses. |
+| `network.mac` | MAC addresses, with colons or dashes. Cisco's form (0050.56a1.b2c3) only next to a word such as mac or arpa, or once the address is known. |
 
 ### `packages`
 
@@ -124,7 +124,7 @@ the same source. This page is that list, grouped.
 | `secrets.connection_string` | Database/service connection strings with embedded credentials. |
 | `secrets.itsdangerous_token` | Flask itsdangerous-signed tokens (session/CSRF tokens). |
 | `secrets.jwt` | JSON Web Tokens (JWTs). |
-| `secrets.password` | Plaintext passwords labeled by a password-like key (DB_PASSWORD=..., "password": "...", password: ...), and unlabeled ones where a known tool or format puts them: a netexec login line ([+] DOMAIN\user:pass), -p on evil-winrm, netexec and similar tools, an Impacket target (domain/user:pass@host), sshpass -p, <password>...</password>, and key="DbPassword" value="...". |
+| `secrets.password` | Plaintext passwords labeled by a password-like key (DB_PASSWORD=..., "password": "...", password: ...), and unlabeled ones where a known tool or format puts them: a netexec login line ([+] DOMAIN\user:pass), -p on evil-winrm, netexec and similar tools, an Impacket target (domain/user:pass@host), sshpass -p, <password>...</password>, and key="DbPassword" value="...". Also the formats of curl -u, mysql -p, xfreerdp and rdesktop, cmdkey, net use, smbclient and other Samba tools (-U user%pass), ConvertTo-SecureString, wp-config.php, .netrc, .pgpass (on PostgreSQL ports), Oracle JDBC URLs, ipsec.secrets, Cisco type 7, SNMP community names, saved Wi-Fi keys, Windows autologon, LSA secrets from secretsdump, otpauth URLs, Jenkins secrets and Docker logins. |
 | `secrets.password_hash` | Password hashes (MD5/NTLM/SHA-1/SHA-256), only when labeled by a nearby keyword, in an LM:NT pair, after a pass-the-hash flag (-H, -hashes) after DOMAIN\user:, NetNTLMv1/v2 responses (user::DOMAIN:...), and crypt(3) hashes ($2b$, $1$, $5$, $6$, $y$, $argon2, $apr1$, $P$, $krb5tgs$, $DCC2$, MySQL, SQL Server). A cracked password written after a hash, as hashcat --show writes it (hash:password, an NT/MD5 hash alone on its line included), is replaced too. |
 | `secrets.pem_key` | PEM-armored private key blocks, also with the end cut off, and the private lines of a PuTTY key file. |
 | `secrets.session_cookie` | Session cookie values after a well-known cookie name (JSESSIONID=, PHPSESSID=, connect.sid=, sessionid=, ..._session=), CSRF tokens (X-CSRF-Token, XSRF-TOKEN, csrfmiddlewaretoken, __RequestVerificationToken) and X-Amz-Security-Token. |

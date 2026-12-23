@@ -48,7 +48,7 @@ every `rules` and `tokens` subcommand.
 | `--debug-level` | `off` | `off`, `new`, `replacements`, `full`; see [Debug logging](../security/debug-logging.md) |
 | `--debug-log-max-mb` | `10` | size at which `debug.log` is gzipped and restarted; `0` uses the default |
 | `--max-body-mb` | `64` | maximum request/response body this proxy will buffer; `0` uses the default |
-| `--max-concurrent` | `16` | maximum requests actively buffering a body at once (more get a `503`); `0` uses the default |
+| `--max-concurrent` | `16` | maximum requests actively buffering a body at once (more wait up to 30 seconds, then get a `503`); `0` uses the default |
 
 `--listen` is validated as loopback at startup. `127.0.0.1`, `::1` and
 `localhost` are accepted; anything else, including the bare `:8787`
@@ -141,7 +141,7 @@ redactproxy rules show     [--engagement NAME] [--data-dir DIR]
 redactproxy rules validate [--engagement NAME] [--data-dir DIR]
 redactproxy rules enable   [flags] <category>
 redactproxy rules disable  [flags] <category>
-redactproxy rules block    [flags] [--regex] [--domain] [--note "..."] <value>
+redactproxy rules block    [flags] [--regex] [--domain] [--force] [--note "..."] <value>
 redactproxy rules allow    [flags] [--regex] [--note "..."] <value>
 redactproxy rules remove   [flags] <value>
 redactproxy rules attachments [flags] allow|block
@@ -154,6 +154,7 @@ redactproxy rules audio       [flags] allow|block
 |---|---|---|
 | `--regex` | `block`, `allow` | treat the value as a regular expression |
 | `--domain` | `block` | value is a base domain; give it structure-preserving treatment everywhere it appears |
+| `--force` | `block` | add a value of one or two characters without asking |
 | `--note` | `block`, `allow` | note explaining why the entry exists |
 
 `block` matches case-insensitively as a substring. A literal `allow`

@@ -76,6 +76,10 @@ Case matters. That note exists because a silently-reverted typo on a
 file whose whole premise is "safe to hand-edit" is exactly the trap
 worth flagging.
 
+A setting the build does not know elsewhere in the file, such as
+`"regexp"` for `"regex"`, is an error instead: the file is refused, and a
+running proxy keeps the rules it has.
+
 `rules validate` warns about unrecognized names without writing
 anything, which makes it the safe way to check an edit before it takes
 effect.

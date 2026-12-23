@@ -47,7 +47,12 @@ pattern or a JSON string, are replaced the same way with the escapes
 kept: `portal\.xyzcorp-fixture\.com` becomes `portal\.tok…\.com`. A /24
 written as a wildcard keeps its `.*` and shares the network's
 placeholder: with `10.42.7.19` already `198.18.0.19`, `10.42.7.*`
-becomes `198.18.0.*`.
+becomes `198.18.0.*`. Defanged names keep their brackets:
+`portal[.]xyzcorp-fixture[.]com` becomes `portal[.]tok…[.]com`.
+
+In an LDAP name only the organization's label is replaced:
+`DC=corp,DC=xyzcorp,DC=com` becomes `DC=corp,DC=tok…,DC=com`, with the
+same placeholder `xyzcorp.com` has.
 
 The subdomain, the shared org token across hostname and email, and the
 host octet all survive. That is what lets the model reason about
@@ -139,7 +144,7 @@ visually distinct.
 
 | Value | Placeholder | Why it cannot be real |
 |---|---|---|
-| MAC address | `02:00:00:xx:xx:xx` | `02` sets IEEE 802's locally-administered bit, so it can never be a real vendor OUI |
+| MAC address | `02:00:00:xx:xx:xx`, with the separators the address was written with | `02` sets IEEE 802's locally-administered bit, so it can never be a real vendor OUI |
 | Password hash | `FAKEHASH<hex>` | `K`, `H` and `S` are not hex digits |
 | Aadhaar | `0000 <4 digits> <4 digits>` | UIDAI never issues a number starting with 0 or 1 |
 | PAN | `FAKEP<4 digits><letter>` | `E` is not a valid holder-type code in position 4 |
@@ -158,8 +163,9 @@ the life of the engagement.
 are restored as `acme.local` and `mail.acmecorp.com`. DNS doesn't care,
 but a few things do: a Kerberos realm is case-sensitive, so a `krb5.conf`
 or `kinit user@ACME.LOCAL` the model writes back can name `acme.local`
-and fail to find the realm. Check the case before running those. The
-name part of an email address is lower-cased the same way:
+and fail to find the realm. Check the case before running those. If the
+model itself writes the whole placeholder in capitals, as it often does
+for a realm, the domain is restored in capitals. The name part of an email address is lower-cased the same way:
 `Admin@AcmeCorp.com` comes back as `admin@acmecorp.com`.
 
 **Random, not derived.** Placeholders come from `crypto/rand`. There is

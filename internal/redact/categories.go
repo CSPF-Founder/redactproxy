@@ -31,11 +31,11 @@ func (c CategorizedDetector) Name() string {
 func DefaultCategorizedDetectors() []CategorizedDetector {
 	return []CategorizedDetector{
 		{emailDetector{}, "contact", "email", "Email addresses."},
-		{domainDetector{}, "network", "domain", "Domain names and hostnames, bare or embedded in a URL."},
+		{domainDetector{}, "network", "domain", "Domain names and hostnames, bare or embedded in a URL, or written as an LDAP name (DC=corp,DC=acmebank,DC=com)."},
 		{bareHostDetector{}, "network", "internal_host", "Internal hostnames with no dot (appdbnode02), when they contain a digit and stand as the host of a URL or before a port after \"@\"."},
 		{ipv4Detector{}, "network", "ipv4", "IPv4 addresses."},
 		{ipv6Detector{}, "network", "ipv6", "IPv6 addresses."},
-		{macDetector{}, "network", "mac", "MAC addresses."},
+		{macDetector{}, "network", "mac", "MAC addresses, with colons or dashes. Cisco's form (0050.56a1.b2c3) only next to a word such as mac or arpa, or once the address is known."},
 		{phoneDetector{}, "contact", "phone", "NANP-shaped (US/Canada) phone numbers, without separators only when written with +1 (+14155550100)."},
 		{intlPhoneDetector{}, "contact", "intl_phone", "Non-NANP international phone numbers."},
 		{jwtDetector, "secrets", "jwt", "JSON Web Tokens (JWTs)."},
@@ -44,7 +44,7 @@ func DefaultCategorizedDetectors() []CategorizedDetector {
 		{connStringDetector{}, "secrets", "connection_string", "Database/service connection strings with embedded credentials."},
 		{itsdangerousDetector{}, "secrets", "itsdangerous_token", "Flask itsdangerous-signed tokens (session/CSRF tokens)."},
 		{sessionCookieDetector{}, "secrets", "session_cookie", "Session cookie values after a well-known cookie name (JSESSIONID=, PHPSESSID=, connect.sid=, sessionid=, ..._session=), CSRF tokens (X-CSRF-Token, XSRF-TOKEN, csrfmiddlewaretoken, __RequestVerificationToken) and X-Amz-Security-Token."},
-		{passwordDetector{}, "secrets", "password", "Plaintext passwords labeled by a password-like key (DB_PASSWORD=..., \"password\": \"...\", password: ...), and unlabeled ones where a known tool or format puts them: a netexec login line ([+] DOMAIN\\user:pass), -p on evil-winrm, netexec and similar tools, an Impacket target (domain/user:pass@host), sshpass -p, <password>...</password>, and key=\"DbPassword\" value=\"...\"."},
+		{passwordDetector{}, "secrets", "password", "Plaintext passwords labeled by a password-like key (DB_PASSWORD=..., \"password\": \"...\", password: ...), and unlabeled ones where a known tool or format puts them: a netexec login line ([+] DOMAIN\\user:pass), -p on evil-winrm, netexec and similar tools, an Impacket target (domain/user:pass@host), sshpass -p, <password>...</password>, and key=\"DbPassword\" value=\"...\". Also the formats of curl -u, mysql -p, xfreerdp and rdesktop, cmdkey, net use, smbclient and other Samba tools (-U user%pass), ConvertTo-SecureString, wp-config.php, .netrc, .pgpass (on PostgreSQL ports), Oracle JDBC URLs, ipsec.secrets, Cisco type 7, SNMP community names, saved Wi-Fi keys, Windows autologon, LSA secrets from secretsdump, otpauth URLs, Jenkins secrets and Docker logins."},
 		{hashDetector{}, "secrets", "password_hash", "Password hashes (MD5/NTLM/SHA-1/SHA-256), only when labeled by a nearby keyword, in an LM:NT pair, after a pass-the-hash flag (-H, -hashes) after DOMAIN\\user:, NetNTLMv1/v2 responses (user::DOMAIN:...), and crypt(3) hashes ($2b$, $1$, $5$, $6$, $y$, $argon2, $apr1$, $P$, $krb5tgs$, $DCC2$, MySQL, SQL Server). A cracked password written after a hash, as hashcat --show writes it (hash:password, an NT/MD5 hash alone on its line included), is replaced too."},
 		{adMachineAccountDetector, "windows_ad", "machine_account", "$-suffixed Active Directory machine/computer account names (e.g. \"WORKSTATION01$\") in a secretsdump.py/pwdump line."},
 		{gppCPasswordDetector, "windows_ad", "gpp_cpassword", "Group Policy Preferences \"cpassword\" values, trivially decryptable via Microsoft's published MS14-025 AES key."},

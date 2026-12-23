@@ -155,7 +155,7 @@ Spell the entry as your data does. Spacing, letter case, zero-width
 characters and soft hyphens are allowed for, but other spellings are
 not: `Müller` written with a separate combining accent (as macOS file
 names store it), `\u00fc` escapes in raw JSON output, lookalike letters
-from another alphabet, a defanged `acme[.]com`, or a multi-word name
+from another alphabet, or a multi-word name
 written joined up (`AcmeCorp`). Add those spellings as entries of their
 own if your data has them. A multi-word entry already matches
 `Acme_Corp`, `Acme-Corp` and the URL and HTML forms of a space; see
@@ -278,6 +278,17 @@ been seen elsewhere.
 Endings that are single companies' own (`.barclays`) or everyday words
 in code (`.map`, `.inc`, `.zip`) are not detected at all.
 
+The names of .NET, Java and Android types and packages
+(`System.IO.File`, `java.net.URL`, `org.apache.commons.io`) are left
+alone too.
+
+## Internal domains on unusual endings
+
+Add an internal domain with `rules block --domain` if it ends in `.home`,
+`.private`, `.domain` or `.test`. Those are everyday words in code, so
+they are not detected on their own. The usual internal endings, such as
+`.local`, `.corp`, `.lan`, `.internal` and `.intranet`, are.
+
 ## A client's name at a vendor
 
 Block the client's name as well as its domain:
@@ -350,7 +361,7 @@ string, a log line with `\n` written out, `%20`-style URL escapes and
 HTML entities are read through: `\n10.1.2.3`, `https:\/\/host` and
 `\"password\":\"...\"` are all detected. What is not: an address or a
 phone number with its own separators escaped (`2001%3Adb8%3A%3A1`), a `+`
-for a space, a defanged `10[.]1[.]2[.]3`, and UTF-16 text outside base64.
+for a space, and UTF-16 text outside base64.
 
 ## `thinking` blocks
 
@@ -377,7 +388,14 @@ On the Messages API, besides `system`:
   `mcp__<server>__<tool>`, and the name is an identifier the API
   matches on, so it cannot be rewritten. The tool's description and
   schema text are scanned.
-- **Built-in tool definitions.** They are Claude Code's own text.
+- **Every tool that is not an MCP tool**, that is, whose name does not
+  start with `mcp__`: its description and schema. For Claude Code these
+  are its own built-in tools. Another agent's own tools are not scanned
+  here either, so keep client data out of their descriptions.
+- **Parts created on the provider's side:** `server_tool_use`, web search
+  and code execution results, citations, and compaction. They hold
+  placeholders only, unless the conversation was started without the
+  proxy: then begin a new one.
 - **`mcp_servers`**, the API-side MCP connector: its URLs and
   authorization tokens. Claude Code's ordinary local MCP servers do not
   use this field.
@@ -423,8 +441,9 @@ written another way:
 - Phone numbers written with spaces are restored without the spaces. This
   is about international numbers: `+91 98450 12345` comes back as
   `+919845012345`. US and Canadian numbers come back as written.
-- Domains, email names and MAC addresses come back in lower case, and
-  IPv6 addresses in their shortest form. A Kerberos realm is
+- Domains and email names come back in lower case, and IPv6 addresses in
+  their shortest form. A MAC address in mixed case comes back in lower
+  case. A Kerberos realm is
   case-sensitive; see [Placeholder shapes](../reference/placeholders.md#properties-worth-relying-on).
 
 ## Over-redaction
@@ -466,7 +485,7 @@ joined to a letter (`host10.1.2.3`) or written with dashes
 
 A password has no shape, so it is found by its label or by the tool that
 printed it; [Categories](../reference/categories.md) lists both. Not
-covered: `curl -u user:pass`, `mysql -pPASS`, `&pass=...`, and a cracked
+covered: `&pass=...`, and a cracked
 SHA-1 hash with its password (`<40 hex>:password`), which looks the same
 as a Git commit and file name.
 
