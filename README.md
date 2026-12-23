@@ -5,15 +5,15 @@ A local, two-way redaction proxy for AI coding agents:
 [OpenCode](https://opencode.ai), or any other agent that talks to its
 provider over the Anthropic Messages API or the OpenAI Chat Completions
 API. It sits between the agent and the provider (Claude, z.ai, or
-another): on the way out it replaces real client data (domains, IPs,
+another): on the way out it replaces sensitive data (domains, IPs,
 emails, credentials, and more) with stable fake values, and on the way
 back it puts the real ones in again. The model works with the fakes, not
 the real values they replace. Your tool calls still run against real
 infrastructure.
 
-Built for pentest and consulting teams who want to use an AI coding
-agent on a live engagement without that client's data reaching the
-model provider.
+Built for pentesters, consultants and anyone doing sensitive work who
+wants to use an AI coding agent without client or internal data reaching
+the model provider.
 
 ## Why
 
@@ -130,6 +130,10 @@ before you point this at real client data.
 
 ## Quick start
 
+Download the binary for Linux, macOS or Windows from
+[Releases](https://github.com/CSPF-Founder/redactproxy/releases/latest)
+and put it on your `PATH`. Or, with Go installed:
+
 ```bash
 go install github.com/CSPF-Founder/redactproxy/cmd/redactproxy@latest
 ```
@@ -148,9 +152,9 @@ Check your shell can find it:
 redactproxy -h
 ```
 
-If that comes back "command not found", `$GOPATH/bin` isn't on your
-`PATH`. Run `make build` instead and use `./bin/redactproxy` everywhere
-`redactproxy` appears below.
+If that comes back "command not found", the folder holding the binary
+(`$GOPATH/bin` for `go install`) isn't on your `PATH`. See
+[Install](https://cspf-founder.github.io/redactproxy/install.html).
 
 Now set up an engagement:
 
@@ -160,11 +164,11 @@ redactproxy wizard --engagement eng-2026-014
 ```
 
 The wizard first collects the client names and domains you always want
-redacted, and whether to block attachments and images (both blocked by
-default, since their contents can't be redacted). Then it asks which
-agent you will run (Claude Code, OpenCode, both, or another) and which
-provider the engagement talks to (real Claude, z.ai, or another). It
-finishes by offering two things for this folder:
+redacted. Then it asks which agent you will run (Claude Code, OpenCode,
+both, or another), whether to block attachments and images (both blocked
+by default, since their contents can't be redacted), whether to check
+base64 text, and which provider the engagement talks to (real Claude,
+z.ai, or another). It finishes by offering two things for this folder:
 
 - a note explaining the placeholder shapes, in `CLAUDE.md` for Claude
   Code or `AGENTS.md` for OpenCode;
