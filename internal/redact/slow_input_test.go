@@ -55,6 +55,9 @@ func TestTokenize_RepeatedStartsStayFast(t *testing.T) {
 	} {
 		texts = append(texts, strings.Repeat(s, scaled(4000)))
 	}
+	for _, s := range []string{"curl \n  -x ", "curl -x ", "curl\n -u a", "mysql -x ", "net use a "} {
+		texts = append(texts, strings.Repeat(s, scaled(400000/len(s))))
+	}
 	// One long run between two "@", with a place to cut at every other byte.
 	for _, s := range []string{"a.", "a-", "a_"} {
 		texts = append(texts, "x@"+strings.Repeat(s, scaled(80000))+"c@d.com")

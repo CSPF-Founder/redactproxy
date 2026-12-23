@@ -14,53 +14,90 @@ import (
 // alternative is a group of its own.
 const formValue = `(?:'([^'\n]{1,200})'|"([^"\n]{1,200})"|([^\s'"` + "`" + `;&|<>]{1,200}))`
 
+// submatches finds a pattern as FindAllStringSubmatchIndex does.
+type submatches func(text string) [][]int
+
+func re(expr string) submatches {
+	r := regexp.MustCompile(expr)
+	return func(text string) [][]int { return r.FindAllStringSubmatchIndex(text, -1) }
+}
+
 // passwordForm finds passwords as the first group that matched.
 type passwordForm struct {
-	needles []string // one of these is in the text, or re is not run
-	re      *regexp.Regexp
+	needles []string // one of these is in the text, or find is not run
+	find    submatches
 	accept  func(val string) bool // nil: isLiteralPassword
 }
 
 var passwordForms = []passwordForm{
 	// WordPress and other PHP: define('DB_PASSWORD', 'x'), keys and salts.
-	{[]string{"define"}, regexp.MustCompile(`\bdefine\(\s*['"][A-Z0-9_]*(?:PASSWORD|PASSWD|PASS|SECRET|_KEY|_SALT)['"]\s*,\s*(?:'([^'\n]{4,200})'|"([^"\n]{4,200})")`), isConfigSecret},
+	{[]string{"define"}, re(`\bdefine\(\s*['"][A-Z0-9_]*(?:PASSWORD|PASSWD|PASS|SECRET|_KEY|_SALT)['"]\s*,\s*(?:'([^'\n]{4,200})'|"([^"\n]{4,200})")`), isConfigSecret},
 	// .netrc.
-	{[]string{"login"}, regexp.MustCompile(`\b(?:machine\s+\S+|default)\s+login\s+\S+\s+(?:account\s+\S+\s+)?password[ \t]+(\S+)`), nil},
+	{[]string{"login"}, re(`\b(?:machine\s+\S+|default)\s+login\s+\S+\s+(?:account\s+\S+\s+)?password[ \t]+(\S+)`), nil},
 	// Windows: xfreerdp /p:x, cmdkey /pass:x; rdesktop -p x.
-	{[]string{"/p"}, regexp.MustCompile(`(?i)\b(?:[xw]freerdp3?|rdesktop|cmdkey|runas|mstsc)(?:\.exe)?\b[^\n]{0,400}?\s/p(?:ass(?:word)?)?:` + formValue), nil},
-	{[]string{"rdesktop"}, regexp.MustCompile(`\brdesktop\b[^\n|;&]{0,300}?\s-p[ \t]+` + formValue), nil},
+	{[]string{"/p"}, re(`(?i)\b(?:[xw]freerdp3?|rdesktop|cmdkey|runas|mstsc)(?:\.exe)?\b[^\n]{0,400}?\s/p(?:ass(?:word)?)?:` + formValue), nil},
+	{[]string{"rdesktop"}, re(`\brdesktop\b[^\n|;&]{0,300}?\s-p[ \t]+` + formValue), nil},
 	// Samba: -U user%x.
-	{[]string{"-U", "--user"}, regexp.MustCompile(`\b(?:smbclient|rpcclient|samba-tool|net|smbget|smbcacls|smbtree|wbinfo|ldbsearch)\b[^\n|;&]{0,400}?\s(?:-U|--user(?:name)?)[ \t=]*['"]?[^\s%'"]+%([^\s'"]+)`), nil},
+	{[]string{"-U", "--user"}, re(`\b(?:smbclient|rpcclient|samba-tool|net|smbget|smbcacls|smbtree|wbinfo|ldbsearch)\b[^\n|;&]{0,400}?\s(?:-U|--user(?:name)?)[ \t=]*['"]?[^\s%'"]+%([^\s'"]+)`), nil},
 	// net use \\h\s x /user:u, and /user:u x.
-	{[]string{"/user:", "/USER:", "/User:"}, regexp.MustCompile(`(?i)\bnet(?:\.exe)?\s+use\s+(?:(?:[a-z]:|\*)\s+)?\\{2,8}[^\s]+\s+(?:'([^'\n]+)'|"([^"\n]+)"|([^\s/'"*][^\s'"]*))\s+/user:`), nil},
-	{[]string{"/user:", "/USER:", "/User:"}, regexp.MustCompile(`(?i)\bnet(?:\.exe)?\s+use\b[^\n|&]{0,300}?\s/user:\S+[ \t]+(?:'([^'\n]+)'|"([^"\n]+)"|([^\s/'"*][^\s'"&|]*))`), nil},
+	{[]string{"/user:", "/USER:", "/User:"}, re(`(?i)\bnet(?:\.exe)?\s+use\s+(?:(?:[a-z]:|\*)\s+)?\\{2,8}[^\s]+\s+(?:'([^'\n]+)'|"([^"\n]+)"|([^\s/'"*][^\s'"]*))\s+/user:`), nil},
+	{[]string{"/user:", "/USER:", "/User:"}, re(`(?i)\bnet(?:\.exe)?\s+use\b[^\n|&]{0,300}?\s/user:\S+[ \t]+(?:'([^'\n]+)'|"([^"\n]+)"|([^\s/'"*][^\s'"&|]*))`), nil},
 	// PowerShell.
-	{[]string{"ecureString", "ecurestring"}, regexp.MustCompile(`(?i)\bConvertTo-SecureString\s+(?:-(?:String|AsPlainText|Force)\s+)*(?:'([^'\n]{4,200})'|"([^"$\n]{4,200})")`), nil},
+	{[]string{"ecureString", "ecurestring"}, re(`(?i)\bConvertTo-SecureString\s+(?:-(?:String|AsPlainText|Force)\s+)*(?:'([^'\n]{4,200})'|"([^"$\n]{4,200})")`), nil},
 	// Windows autologon, as reg query and secretsdump print it.
-	{[]string{"DefaultPassword"}, regexp.MustCompile(`(?i)\bDefaultPassword[ \t]+REG_SZ[ \t]+(\S[^\r\n]*)`), nil},
-	{[]string{"DefaultPassword"}, regexp.MustCompile(`\[\*\] DefaultPassword[ \t]*\r?\n(?:\(Unknown User\)|[^\s:]{1,100}):([^\r\n]+)`), nil},
+	{[]string{"DefaultPassword"}, re(`(?i)\bDefaultPassword[ \t]+REG_SZ[ \t]+(\S[^\r\n]*)`), nil},
+	{[]string{"DefaultPassword"}, re(`\[\*\] DefaultPassword[ \t]*\r?\n(?:\(Unknown User\)|[^\s:]{1,100}):([^\r\n]+)`), nil},
 	// netsh wlan show profile key=clear.
-	{[]string{"Key Content"}, regexp.MustCompile(`\bKey Content[ \t]*:[ \t]*(\S[^\r\n]*)`), nil},
+	{[]string{"Key Content"}, re(`\bKey Content[ \t]*:[ \t]*(\S[^\r\n]*)`), nil},
 	// curl -u user:x, quoted as a whole or not, also on an indented next line.
-	{[]string{"curl"}, regexp.MustCompile(`\bcurl(?:\.exe)?\b(?:[^\n|;]|\r?\n[ \t]+){0,600}?\s(?:-[a-zA-Z]*[uU]|--user|--proxy-user)(?:[ \t]+|=)?(?:'[^':\n]*:([^'\n]+)'|"[^":\n]*:([^"\n]+)"|[^\s:'"]+:([^\s'"]+))`), nil},
+	{[]string{"curl"}, curlLogin, nil},
 	// mysql -px, with nothing between.
-	{[]string{"mysql", "mariadb"}, regexp.MustCompile(`\b(?:mysql(?:dump|admin|import|show)?|mariadb(?:-dump)?)\b[^\n|;&]{0,400}?\s-p` + formValue), nil},
+	{[]string{"mysql", "mariadb"}, re(`\b(?:mysql(?:dump|admin|import|show)?|mariadb(?:-dump)?)\b[^\n|;&]{0,400}?\s-p` + formValue), nil},
 	// .pgpass: host:port:database:user:x, on PostgreSQL's ports.
-	{[]string{":54", ":64", "*:"}, regexp.MustCompile(`(?m)(?:^|[\s="'>|` + "`" + `])(?:[\w.-]+|\*):(?:54\d\d|6432|\*):[^\s:]+:[^\s:]+:((?:\\.|[^\s\\"'<>|` + "`" + `]){1,200})`), nil},
-	{[]string{"jdbc:oracle"}, regexp.MustCompile(`\bjdbc:oracle:(?:thin|oci8?):[^/\s'"@]+/([^@\s'"]+)@`), nil},
+	{[]string{":54", ":64", "*:"}, re(`(?m)(?:^|[\s="'>|` + "`" + `])(?:[\w.-]+|\*):(?:54\d\d|6432|\*):[^\s:]+:[^\s:]+:((?:\\.|[^\s\\"'<>|` + "`" + `]){1,200})`), nil},
+	{[]string{"jdbc:oracle"}, re(`\bjdbc:oracle:(?:thin|oci8?):[^/\s'"@]+/([^@\s'"]+)@`), nil},
 	// ipsec.secrets.
-	{[]string{"PSK"}, regexp.MustCompile(`:[ \t]*PSK[ \t]+(?:"([^"\n]+)"|'([^'\n]+)'|(0[xs][0-9A-Za-z+/=]{8,}))`), nil},
+	{[]string{"PSK"}, re(`:[ \t]*PSK[ \t]+(?:"([^"\n]+)"|'([^'\n]+)'|(0[xs][0-9A-Za-z+/=]{8,}))`), nil},
 	// Cisco's reversible type 7.
-	{[]string{" 7 "}, regexp.MustCompile(`(?i)\b(?:password|secret|key|key-string)[ \t]+7[ \t]+([0-9A-F]{6,})\b`), isHexSecret},
+	{[]string{" 7 "}, re(`(?i)\b(?:password|secret|key|key-string)[ \t]+7[ \t]+([0-9A-F]{6,})\b`), isHexSecret},
 	// SNMP community names.
-	{[]string{"snmp"}, regexp.MustCompile(`\bsnmp(?:walk|get|getnext|bulkwalk|bulkget|set|table|status|-check)\b[^\n|;&]{0,300}?\s-c[ \t]*` + formValue), isCommunity},
+	{[]string{"snmp"}, re(`\bsnmp(?:walk|get|getnext|bulkwalk|bulkget|set|table|status|-check)\b[^\n|;&]{0,300}?\s-c[ \t]*` + formValue), isCommunity},
 	// secretsdump's LSA secrets.
-	{[]string{"plain_password_hex:", "dpapi_"}, regexp.MustCompile(`\b(?:plain_password_hex|dpapi_(?:machine|user)key):(?:0x)?([0-9a-fA-F]{32,})\b`), isHexSecret},
-	{[]string{"otpauth:"}, regexp.MustCompile(`\botpauth://[^\s"'<>]*?[?&]secret=([A-Za-z2-7]{8,})`), nil},
+	{[]string{"plain_password_hex:", "dpapi_"}, re(`\b(?:plain_password_hex|dpapi_(?:machine|user)key):(?:0x)?([0-9a-fA-F]{32,})\b`), isHexSecret},
+	{[]string{"otpauth:"}, re(`\botpauth://[^\s"'<>]*?[?&]secret=([A-Za-z2-7]{8,})`), nil},
 	// Jenkins' encrypted secrets, which its master key opens.
-	{[]string{"{AQAAABAAAA"}, regexp.MustCompile(`\{(AQAAABAAAA[A-Za-z0-9+/]{8,}={0,2})\}`), nil},
+	{[]string{"{AQAAABAAAA"}, re(`\{(AQAAABAAAA[A-Za-z0-9+/]{8,}={0,2})\}`), nil},
 	// Docker's config.json: base64 of user:x.
-	{[]string{`"auth"`}, regexp.MustCompile(`"auth"[ \t]*:[ \t]*"([A-Za-z0-9+/]{8,}={0,2})"`), isDockerAuth},
+	{[]string{`"auth"`}, re(`"auth"[ \t]*:[ \t]*"([A-Za-z0-9+/]{8,}={0,2})"`), isDockerAuth},
+}
+
+var (
+	curlRe      = regexp.MustCompile(`\bcurl(?:\.exe)?\b`)
+	curlLoginRe = regexp.MustCompile(`\s(?:-[a-zA-Z]*[uU]|--user|--proxy-user)(?:[ \t]+|=)?(?:'[^':\n]*:([^'\n]+)'|"[^":\n]*:([^"\n]+)"|[^\s:'"]+:([^\s'"]+))`)
+	// curlEndRe is what ends a command: a pipe, a ";", or a line break
+	// with no indented line after it.
+	curlEndRe = regexp.MustCompile(`[|;]|\n(?:[^ \t]|$)`)
+)
+
+// curlLogin finds the login options of curl commands. Each belongs to the
+// nearest curl before it, so no text is read again for every curl, as one
+// pattern for the whole command did.
+func curlLogin(text string) (out [][]int) {
+	curls := curlRe.FindAllStringIndex(text, -1)
+	next := 0
+	for _, m := range curlLoginRe.FindAllStringSubmatchIndex(text, -1) {
+		for next < len(curls) && curls[next][1] <= m[0] {
+			next++
+		}
+		if next == 0 {
+			continue
+		}
+		// With the space before the option: it may be the indent.
+		if between := text[curls[next-1][1] : m[0]+1]; len(between) <= 600 && !curlEndRe.MatchString(between+"-") {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 func formPasswords(text string) (out [][2]int) {
@@ -72,7 +109,7 @@ func formPasswords(text string) (out [][2]int) {
 		if accept == nil {
 			accept = isLiteralPassword
 		}
-		for _, m := range f.re.FindAllStringSubmatchIndex(text, -1) {
+		for _, m := range f.find(text) {
 			for g := 2; g < len(m); g += 2 {
 				if m[g] < 0 {
 					continue
