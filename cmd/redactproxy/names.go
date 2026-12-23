@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/CSPF-Founder/redactproxy/internal/redact"
@@ -103,12 +104,12 @@ func offerNameForms(r *bufio.Reader, typed, existing []rules.Entry, note string)
 }
 
 // printNameFormHint tells a `rules block` user about the other form.
-func printNameFormHint(e rules.Entry, block []rules.Entry) {
+func printNameFormHint(out io.Writer, e rules.Entry, block []rules.Entry) {
 	f, ok := otherNameForm(e)
 	if !ok || coveredByLiteral(f.value, block) {
 		return
 	}
-	fmt.Printf("note: this does not match %q on its own. To hide that as well: redactproxy rules block %q\n", f.value, f.value)
+	sayf(out, "note: this does not match %q on its own. To hide that as well: redactproxy rules block %q\n", f.value, f.value)
 }
 
 // everydayWords are words that are company names or the joined form of one

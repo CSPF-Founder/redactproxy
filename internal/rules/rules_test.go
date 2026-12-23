@@ -681,23 +681,23 @@ func TestWithLock_ReleasesLockFileEvenOnError(t *testing.T) {
 
 // TestWithLock_TimesOutIfAlreadyHeld confirms a second WithLock call on
 // an already-locked path fails with a clear error rather than hanging
-// forever, important since this is what an operator would hit if a
-// previous redactproxy process crashed mid-write and left the lock file
-// behind.
+// forever.
 func TestWithLock_TimesOutIfAlreadyHeld(t *testing.T) {
 	orig := lockAcquireTimeout
 	lockAcquireTimeout = 50 * time.Millisecond
 	t.Cleanup(func() { lockAcquireTimeout = orig })
 
 	path := filepath.Join(t.TempDir(), "rules.json")
-	// Simulate a stale lock left behind by a crashed process.
-	if err := os.WriteFile(path+".lock", nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	err := WithLock(path, func() error {
-		t.Fatal("fn must never run while the lock is already held")
+	var err error
+	if herr := WithLock(path, func() error {
+		err = WithLock(path, func() error {
+			t.Error("fn must never run while the lock is already held")
+			return nil
+		})
 		return nil
-	})
+	}); herr != nil {
+		t.Fatal(herr)
+	}
 	if err == nil {
 		t.Fatal("expected an error when the lock is already held")
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -949,7 +950,7 @@ func TestOfferMediaSettings(t *testing.T) {
 
 func TestAddNewBlockEntries_SkipsExisting(t *testing.T) {
 	cfg := &rules.Config{Block: []rules.Entry{{Value: "liva"}, {Value: "insurance"}}}
-	n := addNewBlockEntries(cfg, []rules.Entry{{Value: "Liva"}, {Value: "acme"}, {Value: "insurance"}, {Value: "ACME"}})
+	n := addNewBlockEntries(io.Discard, cfg, []rules.Entry{{Value: "Liva"}, {Value: "acme"}, {Value: "insurance"}, {Value: "ACME"}})
 	if n != 1 || len(cfg.Block) != 3 || cfg.Block[2].Value != "acme" {
 		t.Fatalf("added %d, block list %+v; want only acme added once", n, cfg.Block)
 	}

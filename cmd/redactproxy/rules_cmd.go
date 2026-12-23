@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -24,6 +26,22 @@ func warnDroppedCategories(dropped []string) {
 		fmt.Fprintf(os.Stderr, "note: rules.json had a category %q this build doesn't recognize, so it was dropped. If it was meant to match an existing category, check for a typo (case matters) and run the command again. Otherwise this is expected, and the category was retired in a newer build. See `redactproxy rules show` for the current list.\n", key)
 	}
 }
+
+// withRulesLock is rules.WithLock for a command: what fn writes to out is
+// printed once the lock is released. Printing can end the process (a
+// closed pipe, as in "rules show | head"), which must not happen halfway
+// through a change.
+func withRulesLock(path string, fn func(out io.Writer) error) error {
+	var out bytes.Buffer
+	err := rules.WithLock(path, func() error { return fn(&out) })
+	if _, werr := os.Stdout.Write(out.Bytes()); err == nil {
+		err = werr
+	}
+	return err
+}
+
+func sayf(out io.Writer, format string, args ...any) { _, _ = fmt.Fprintf(out, format, args...) } // a buffer, or stdout
+func sayln(out io.Writer, args ...any)               { _, _ = fmt.Fprintln(out, args...) }
 
 // runRules implements `redactproxy rules <subcommand>`. Two clearly
 // separate target kinds, kept as separate commands rather than one
@@ -221,7 +239,7 @@ func setMediaCore(path, kind, value string) error {
 	if value != rules.MediaAllow && value != rules.MediaBlock {
 		return fmt.Errorf("%s must be %q or %q, not %q", kind, rules.MediaAllow, rules.MediaBlock, value)
 	}
-	return rules.WithLock(path, func() error {
+	return withRulesLock(path, func(out io.Writer) error {
 		cfg, err := rules.Load(path)
 		if err != nil {
 			return err
@@ -230,15 +248,15 @@ func setMediaCore(path, kind, value string) error {
 		// (block by default) is saved explicitly.
 		field := mk.field(cfg)
 		if *field == value {
-			fmt.Printf("%s are already set to %s, nothing to do\n", kind, value)
+			sayf(out, "%s are already set to %s, nothing to do\n", kind, value)
 			return nil
 		}
 		*field = value
 		if err := cfg.Save(path); err != nil {
 			return err
 		}
-		fmt.Printf("%s: %s\n", mk.label, mediaSetting(cfg, kind))
-		fmt.Println("if redactproxy is already running for this engagement, this applies within a couple of seconds, no restart needed")
+		sayf(out, "%s: %s\n", mk.label, mediaSetting(cfg, kind))
+		sayln(out, "if redactproxy is already running for this engagement, this applies within a couple of seconds, no restart needed")
 		return nil
 	})
 }
@@ -377,7 +395,7 @@ func toggleCategoryCore(path, category string, enable bool) error {
 	// Whole Load-inspect-modify-Save cycle under one lock; see
 	// rules.WithLock's doc comment for the concurrent-writer data-loss
 	// this closes.
-	return rules.WithLock(path, func() error {
+	return withRulesLock(path, func(out io.Writer) error {
 		cfg, err := rules.Load(path)
 		if err != nil {
 			return err
@@ -413,7 +431,7 @@ func toggleCategoryCore(path, category string, enable bool) error {
 		}
 
 		if len(toggled) == 0 {
-			fmt.Printf("%q is already %sd, nothing to do\n", category, verb)
+			sayf(out, "%q is already %sd, nothing to do\n", category, verb)
 			return nil
 		}
 
@@ -421,11 +439,11 @@ func toggleCategoryCore(path, category string, enable bool) error {
 			return err
 		}
 		if len(toggled) == 1 && toggled[0] == category {
-			fmt.Printf("%sd %q\n", verb, category)
+			sayf(out, "%sd %q\n", verb, category)
 		} else {
-			fmt.Printf("%sd %d categor%s under %q: %s\n", verb, len(toggled), plural(len(toggled)), category, strings.Join(toggled, ", "))
+			sayf(out, "%sd %d categor%s under %q: %s\n", verb, len(toggled), plural(len(toggled)), category, strings.Join(toggled, ", "))
 		}
-		fmt.Println("if redactproxy is already running for this engagement, this applies within a couple of seconds, no restart needed")
+		sayln(out, "if redactproxy is already running for this engagement, this applies within a couple of seconds, no restart needed")
 		return nil
 	})
 }
@@ -520,7 +538,7 @@ func addRuleValueCore(path string, req ruleAddRequest) error {
 	// two concurrent adds could each Load a snapshot without the
 	// other's not-yet-saved entry, both pass the conflict check, and
 	// the second Save would silently discard the first's change.
-	return rules.WithLock(path, func() error {
+	return withRulesLock(path, func(out io.Writer) error {
 		cfg, err := rules.Load(path)
 		if err != nil {
 			return err
@@ -541,7 +559,7 @@ func addRuleValueCore(path string, req ruleAddRequest) error {
 		}
 
 		if _, found := rules.FindEntry(sameList, value); found {
-			fmt.Printf("%q is already in the %s list, nothing to do\n", value, sameName)
+			sayf(out, "%q is already in the %s list, nothing to do\n", value, sameName)
 			return nil
 		}
 		if conflicting, found := rules.FindEntry(oppositeList, value); found {
@@ -549,7 +567,7 @@ func addRuleValueCore(path string, req ruleAddRequest) error {
 				value, aOrAn(oppositeName), oppositeName, describeConflicting(conflicting), value, name, value)
 		}
 		if cat, ok := matchesKnownCategoryName(value); ok {
-			fmt.Printf("note: %q is also the name of a detector category (%s); if you meant to toggle that detector instead of adding a literal value, use `redactproxy rules disable %s` (or `enable`)\n", value, cat, cat)
+			sayf(out, "note: %q is also the name of a detector category (%s); if you meant to toggle that detector instead of adding a literal value, use `redactproxy rules disable %s` (or `enable`)\n", value, cat, cat)
 		}
 
 		if allow {
@@ -560,13 +578,13 @@ func addRuleValueCore(path string, req ruleAddRequest) error {
 		if err := cfg.Save(path); err != nil {
 			return err
 		}
-		fmt.Printf("added to %s list: %q\n", name, value)
-		fmt.Println("if redactproxy is already running for this engagement, this applies within a couple of seconds, no restart needed")
+		sayf(out, "added to %s list: %q\n", name, value)
+		sayln(out, "if redactproxy is already running for this engagement, this applies within a couple of seconds, no restart needed")
 		if !allow && !isRegex && isDomain {
-			printDomainBlockAdvice(value)
+			printDomainBlockAdvice(out, value)
 		}
 		if !allow {
-			printNameFormHint(entry, cfg.Block)
+			printNameFormHint(out, entry, cfg.Block)
 		}
 		return nil
 	})
@@ -581,21 +599,21 @@ func addRuleValueCore(path string, req ruleAddRequest) error {
 // a subdomain) doesn't get that upgrade -- warn, since that's the
 // single most likely mistake here, and the fix is just re-adding the
 // bare form.
-func printDomainBlockAdvice(value string) {
+func printDomainBlockAdvice(out io.Writer, value string) {
 	registrable, isBare, ok := redact.DomainRegistrablePart(value)
 	if ok {
 		if isBare {
-			fmt.Printf("recognized as a domain: this will be tokenized as a structured domain value (subdomains and the real suffix stay visible to Claude) everywhere %q appears, not just this exact form.\n", value)
+			sayf(out, "recognized as a domain: this will be tokenized as a structured domain value (subdomains and the real suffix stay visible to Claude) everywhere %q appears, not just this exact form.\n", value)
 			return
 		}
-		fmt.Printf("note: %q is a subdomain, not the base domain. It resolves to the base domain %q, which gets the full treatment everywhere it appears, so nothing is lost. Enter %q directly next time to skip the extra step.\n", value, registrable, registrable)
+		sayf(out, "note: %q is a subdomain, not the base domain. It resolves to the base domain %q, which gets the full treatment everywhere it appears, so nothing is lost. Enter %q directly next time to skip the extra step.\n", value, registrable, registrable)
 		return
 	}
 	if redact.LooksLikeHostname(value) {
-		fmt.Printf("recognized as a domain: %q isn't on any public suffix list, so it looks like an internal-only name such as an AD forest or a private naming scheme. It will still be tokenized as a structured domain value everywhere it appears, trusting that you know it's a real domain in this engagement.\n", value)
+		sayf(out, "recognized as a domain: %q isn't on any public suffix list, so it looks like an internal-only name such as an AD forest or a private naming scheme. It will still be tokenized as a structured domain value everywhere it appears, trusting that you know it's a real domain in this engagement.\n", value)
 		return
 	}
-	fmt.Printf("warning: %q doesn't look like a real domain at all; added anyway, but it will only work as an ordinary literal block value (no domain-token treatment, matches only this exact text).\n", value)
+	sayf(out, "warning: %q doesn't look like a real domain at all; added anyway, but it will only work as an ordinary literal block value (no domain-token treatment, matches only this exact text).\n", value)
 }
 
 func rulesRemove(args []string) error {
@@ -616,7 +634,7 @@ func rulesRemove(args []string) error {
 func removeRuleValueCore(path, value string) error {
 	// Whole Load-modify-Save cycle under one lock; see rules.WithLock's
 	// doc comment for the concurrent-writer data-loss bug this closes.
-	return rules.WithLock(path, func() error {
+	return withRulesLock(path, func(out io.Writer) error {
 		cfg, err := rules.Load(path)
 		if err != nil {
 			return err
@@ -634,13 +652,13 @@ func removeRuleValueCore(path, value string) error {
 
 		switch {
 		case fromBlock && fromAllow:
-			fmt.Printf("removed %q from both the block and allow lists\n", value)
+			sayf(out, "removed %q from both the block and allow lists\n", value)
 		case fromBlock:
-			fmt.Printf("removed %q from the block list\n", value)
+			sayf(out, "removed %q from the block list\n", value)
 		case fromAllow:
-			fmt.Printf("removed %q from the allow list\n", value)
+			sayf(out, "removed %q from the allow list\n", value)
 		}
-		fmt.Println("if redactproxy is already running for this engagement, this applies within a couple of seconds, no restart needed")
+		sayln(out, "if redactproxy is already running for this engagement, this applies within a couple of seconds, no restart needed")
 		return nil
 	})
 }

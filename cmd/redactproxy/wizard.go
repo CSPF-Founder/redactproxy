@@ -128,7 +128,7 @@ func runWizard(args []string) error {
 	media := offerMediaSettings(reader, path, client)
 	checkBase64 := offerBase64Check(reader, path)
 
-	if err := rules.WithLock(path, func() error {
+	if err := withRulesLock(path, func(out io.Writer) error {
 		cfg, err := rules.Load(path)
 		if err != nil {
 			return err
@@ -139,12 +139,12 @@ func runWizard(args []string) error {
 		// description (see EnsureAllCategories's doc comment).
 		categoriesChanged, dropped := cfg.EnsureAllCategories(redact.AllCategoryInfo())
 		warnDroppedCategories(dropped)
-		total = addNewBlockEntries(cfg, newEntries)
+		total = addNewBlockEntries(out, cfg, newEntries)
 		attachmentsChanged := media.apply(cfg)
 		attachmentsChanged = setBase64Check(cfg, checkBase64) || attachmentsChanged
 
 		if total == 0 && !categoriesChanged && !attachmentsChanged {
-			fmt.Println("no entries added, nothing to save")
+			sayln(out, "no entries added, nothing to save")
 			return nil
 		}
 		if err := cfg.Validate(); err != nil {
@@ -154,11 +154,11 @@ func runWizard(args []string) error {
 			return err
 		}
 		if total > 0 {
-			fmt.Printf("\nsaved %d new entr%s to %s\n", total, plural(total), path)
+			sayf(out, "\nsaved %d new entr%s to %s\n", total, plural(total), path)
 		} else if attachmentsChanged {
-			fmt.Printf("\nsaved the settings to %s\n", path)
+			sayf(out, "\nsaved the settings to %s\n", path)
 		} else {
-			fmt.Printf("\nsaved %s (categories initialized, no block entries added)\n", path)
+			sayf(out, "\nsaved %s (categories initialized, no block entries added)\n", path)
 		}
 		return nil
 	}); err != nil {
@@ -1466,11 +1466,11 @@ func promptLines(r *bufio.Reader, prompt, note string, isDomain bool, entries *[
 // addNewBlockEntries appends entries to cfg's block list, skipping a
 // value already there (from an earlier run of the wizard, or typed twice
 // now), and returns how many it added.
-func addNewBlockEntries(cfg *rules.Config, entries []rules.Entry) int {
+func addNewBlockEntries(out io.Writer, cfg *rules.Config, entries []rules.Entry) int {
 	added := 0
 	for _, e := range entries {
 		if _, found := rules.FindEntry(cfg.Block, e.Value); found {
-			fmt.Printf("%q is already in the block list, not added again\n", e.Value)
+			sayf(out, "%q is already in the block list, not added again\n", e.Value)
 			continue
 		}
 		cfg.Block = append(cfg.Block, e)

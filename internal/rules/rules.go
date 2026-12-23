@@ -190,7 +190,7 @@ var lockAcquireTimeout = 5 * time.Second
 
 // WithLock serializes an entire Load-inspect-modify-Save cycle against
 // path across separate OS processes, acquired via an exclusive
-// create-only lock file (path+".lock"), retried with a short backoff up
+// lock on a file beside it (path+".lock"), retried with a short backoff up
 // to a few seconds, released when fn returns.
 //
 // Without this lock, two concurrent CLI invocations (e.g. a script
@@ -207,6 +207,11 @@ var lockAcquireTimeout = 5 * time.Second
 // own startup EnsureAllCategories step) must wrap that whole sequence in
 // WithLock; locking only around Save (or only around Load) would still
 // leave the decide-based-on-a-stale-read window open.
+//
+// The lock is the operating system's own on the open file, not the file's
+// existence: it ends with the process, however that ends. A command
+// killed midway (Ctrl-C, a closed pipe) used to leave the file behind,
+// and every later one timed out.
 func WithLock(path string, fn func() error) error {
 	lockPath := path + ".lock"
 	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
@@ -214,27 +219,41 @@ func WithLock(path string, fn func() error) error {
 	}
 	deadline := time.Now().Add(lockAcquireTimeout)
 	for {
-		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err == nil {
-			// Nothing is ever written to the lock file: its existence is
-			// the whole signal, so there is no buffered data a close error
-			// could be reporting the loss of.
-			_ = f.Close()
-			break
-		}
-		if !os.IsExist(err) {
+		f, held, err := tryLock(lockPath)
+		if err != nil {
 			return fmt.Errorf("acquire lock %s: %w", lockPath, err)
 		}
+		if held {
+			defer unlock(f, lockPath)
+			return fn()
+		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("timed out waiting for %s; another redactproxy command may be stuck (or crashed while holding it; if so, delete the lock file manually and retry)", lockPath)
+			return fmt.Errorf("timed out waiting for %s: another redactproxy command is still changing these rules", lockPath)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	// A failed unlock is not something this caller can act on, and the
-	// acquire path above already tells an operator how to clear a stale
-	// lock by hand.
-	defer func() { _ = os.Remove(lockPath) }()
-	return fn()
+}
+
+// tryLock opens and locks the lock file. held is false if another process
+// has it.
+func tryLock(lockPath string) (f *os.File, held bool, err error) {
+	if f, err = os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600); err != nil {
+		return nil, false, err
+	}
+	if held, err = lockFile(f); err != nil || !held {
+		_ = f.Close() // nothing was written
+		return nil, false, err
+	}
+	// The last holder removes the file when it is done. If that was
+	// between the open and the lock, this is a lock on a file nobody else
+	// will open.
+	mine, err1 := f.Stat()
+	now, err2 := os.Stat(lockPath)
+	if err1 != nil || err2 != nil || !os.SameFile(mine, now) {
+		_ = f.Close()
+		return nil, false, nil
+	}
+	return f, true, nil
 }
 
 // Load reads the config at path. A missing file is NOT an error; it
