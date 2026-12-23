@@ -124,6 +124,7 @@ func (cs *chatStream) chunk(event, data string) {
 		// behind the end of the stream.
 		if _, isErr := evt["error"]; isErr {
 			cs.flushAll()
+			data = string(jsonwalk.DetokenizeChatResponse([]byte(data), cs.s.engine.Detokenize))
 		}
 		cs.write(event, data)
 		return

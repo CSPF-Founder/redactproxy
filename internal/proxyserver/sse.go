@@ -227,6 +227,9 @@ func (s *Server) proxySSE(w http.ResponseWriter, resp *http.Response, path strin
 		case "message_delta", "message_stop", "error":
 			// Each ends the message (see flushOpenBlocks).
 			s.flushOpenBlocks(w, flusher, blocks, path)
+			if typ == "error" {
+				data = string(jsonwalk.Detokenize([]byte(data), s.engine.Detokenize))
+			}
 			writeSSEFrame(w, event, data)
 			flusher.Flush()
 		default:
