@@ -500,7 +500,7 @@ func runProxy(args []string) error {
 			warnIfCWDMayLeak(cwd, newCompiled, cwdLeakLogger(logger, *listen))
 		}
 	}, func(err error) {
-		logger.Error("rules.json watch error", "error", err)
+		logger.Error("rules.json could not be read again; the previous rules stay active", "error", err)
 	})
 	watcher.Start()
 	defer watcher.Stop()

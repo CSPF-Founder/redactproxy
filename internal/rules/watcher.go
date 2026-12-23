@@ -22,6 +22,7 @@ type Watcher struct {
 	onChange func(*Config)
 	onError  func(error)
 	lastMod  time.Time
+	lastErr  string // the last one reported, until a load succeeds
 	stop     chan struct{}
 	done     chan struct{}
 }
@@ -113,11 +114,14 @@ func (w *Watcher) checkOnce() {
 		// good" again and retries automatically, self-healing within one
 		// poll cycle instead of getting stuck indefinitely. See
 		// TestWatcher_TornReadDuringWriteLeavesStaleRulesStuck.
-		if w.onError != nil {
+		// Every poll tries again, but says so once.
+		if w.onError != nil && err.Error() != w.lastErr {
 			w.onError(err)
 		}
+		w.lastErr = err.Error()
 		return
 	}
+	w.lastErr = ""
 	w.lastMod = info.ModTime()
 	w.onChange(cfg)
 }

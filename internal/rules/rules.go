@@ -277,7 +277,47 @@ func Load(path string) (*Config, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
+	if unknown := unknownKeys(data); len(unknown) > 0 {
+		return nil, fmt.Errorf("%s has settings this version does not know: %s. Nothing in them is applied, so check for a typing mistake (the known ones are categories, block, allow, attachments, images, video and audio; an entry has value, regex, note and is_domain). If a newer redactproxy wrote the file, update this one", path, strings.Join(unknown, ", "))
+	}
 	return &cfg, nil
+}
+
+// unknownKeys lists the keys of a rules file that Load would ignore. A
+// mistyped "blok" would otherwise pass as valid and block nothing.
+func unknownKeys(data []byte) (unknown []string) {
+	check := func(raw json.RawMessage, where string, known ...string) map[string]json.RawMessage {
+		var m map[string]json.RawMessage
+		if json.Unmarshal(raw, &m) != nil {
+			return nil
+		}
+		for k := range m {
+			// encoding/json takes a key in any letter case.
+			if !slices.ContainsFunc(known, func(n string) bool { return strings.EqualFold(n, k) }) {
+				unknown = append(unknown, fmt.Sprintf("%q", k)+where)
+			}
+		}
+		return m
+	}
+	top := check(data, "", "categories", "block", "allow", "attachments", "images", "video", "audio")
+	for key, raw := range top {
+		switch key = strings.ToLower(key); key {
+		case "block", "allow":
+			var entries []json.RawMessage
+			_ = json.Unmarshal(raw, &entries) // Load has read it
+			for i, e := range entries {
+				check(e, fmt.Sprintf(" in %s entry %d", key, i+1), "value", "regex", "note", "is_domain")
+			}
+		case "categories":
+			var states map[string]json.RawMessage
+			_ = json.Unmarshal(raw, &states)
+			for name, st := range states {
+				check(st, " in category "+name, "enabled", "description", "warning")
+			}
+		}
+	}
+	slices.Sort(unknown)
+	return unknown
 }
 
 // Save writes cfg to path as indented JSON, creating parent directories
