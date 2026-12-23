@@ -42,7 +42,7 @@ func TestTokenize_RepeatedStartsStayFast(t *testing.T) {
 		"version 1.2.3.4 ",
 		"x@" + strings.Repeat("a.", 120),
 		"define('X_KEY', ", "machine a login b password ", "curl -u ", "mysql -p", `net use \\h `, "snmpwalk -c ", "smbclient -U a%", "*:*:*:a:",
-		"otpauth://a?", "xfreerdp /p:", "a.lan ",
+		"otpauth://a?", "DC=a,", "DC=acmebank,DC=com,", "a[.]", "tok0123456789abcdef[.]", "TOK0123456789ABCDEF.", "00-50-56-", "0050.56a1.", "System.IO.", "xfreerdp /p:", "a.lan ",
 	} {
 		texts = append(texts, strings.Repeat(s, 4000))
 	}

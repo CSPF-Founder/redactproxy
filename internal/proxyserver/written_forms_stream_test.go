@@ -9,8 +9,8 @@ import (
 func TestTextStream_WrittenForms(t *testing.T) {
 	defang := func(s string) string { return strings.NewReplacer(".", "[.]", "@", "[@]").Replace(s) }
 	long := strings.Repeat("a", 130)
-	for _, real := range []string{"jane@acmebank.com", "dc01.acmebank.com", "10.1.2.61", "00-50-56-A1-B2-C3"} {
-		for name, form := range map[string]func(string) string{"capitals": strings.ToUpper, "defanged": defang, "dots only": func(s string) string { return strings.ReplaceAll(s, ".", "[.]") }} {
+	for _, real := range []string{"jane@acmebank.com", "dc01.acmebank.com", "10.1.2.61", "00-50-56-A1-B2-C3", "CN=bob,DC=corp,DC=acmebank,DC=com", "DC=ACMEBANK,DC=COM"} {
+		for name, form := range map[string]func(string) string{"as it is": func(s string) string { return s }, "capitals": strings.ToUpper, "defanged": defang, "dots only": func(s string) string { return strings.ReplaceAll(s, ".", "[.]") }} {
 			for _, around := range []string{"kinit % now", "%", "see [%], or list[1", "http://%/" + long, long + "/%"} {
 				for _, size := range []int{1, 3, 1000} {
 					var want string

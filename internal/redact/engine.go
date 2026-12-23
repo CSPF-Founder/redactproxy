@@ -291,6 +291,15 @@ func (e *Engine) tokenizeKept(text string) (string, []string, error) {
 		kept = append(kept, keptEsc...)
 	}
 
+	if hasLDAPName(result) {
+		var keptNames []string
+		result, keptNames, err = e.tokenizeLDAPNames(result)
+		if err != nil {
+			return "", nil, err
+		}
+		kept = append(kept, keptNames...)
+	}
+
 	// Last: the name in front of an "@" whose domain was cut off but
 	// still got replaced; see cutEmailLocalPass.
 	result, err = e.cutEmailLocalPass(result)
@@ -1284,6 +1293,9 @@ func (e *Engine) detokenizeMACs(text string, dbg *debuglog.Logger) string {
 
 func (e *Engine) detokenizeText(text string) string {
 	dbg := e.debug.Load()
+	if hasLDAPName(text) {
+		text = e.detokenizeLDAPNames(text, dbg)
+	}
 	text = e.detokenizeDomainTokens(text, dbg)
 	text = e.detokenizeEmailLocalTokens(text, dbg)
 	text = e.detokenizeIPv4Wildcards(text, dbg)
@@ -1355,7 +1367,7 @@ func (e *Engine) KeepWholeSpans(buf []byte, n int) int {
 	// Placeholders written another way than registered: with escaped dots
 	// ("198\.18\.0\.40", where an email's local part is then on its own)
 	// or as a wildcard ("198.18.0.*").
-	for _, re := range []*regexp.Regexp{escapedDotRunCore.re, ipNetworkWildcardCore.re, emailLocalTokenCore.re, upperEmailLocalCore.re, upperDomainTokenCore.re} {
+	for _, re := range []*regexp.Regexp{escapedDotRunCore.re, ipNetworkWildcardCore.re, emailLocalTokenCore.re, upperEmailLocalCore.re, upperDomainTokenCore.re, ldapTokenRe} {
 		for _, loc := range re.FindAllIndex(buf, -1) {
 			if loc[0] < n && n < loc[1] {
 				n = loc[0]

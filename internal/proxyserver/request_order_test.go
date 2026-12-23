@@ -121,13 +121,13 @@ func TestConversation_EarlierMessagesStay(t *testing.T) {
 		net := fmt.Sprintf("11.%d.33", 20+i/6)
 		switch i % 6 {
 		case 0: // everything unlabelled first
-			turns = append(turns, turn{text: fmt.Sprintf("notes: use %s, see /srv/%s.io/x, dirb_%s.io_80.txt, version %s.4, cfg %s", pw, host, host, net, enc("the word is "+pw+", keep it"))})
+			turns = append(turns, turn{text: fmt.Sprintf("notes: use %s, see /srv/%s.io/x, dirb_%s.io_80.txt, version %s.4, CN=x,DC=%s,DC=io, cfg %s", pw, host, host, net, host, enc("the word is "+pw+", keep it"))})
 		case 1:
 			turns = append(turns, turn{"nmap_10.1." + fmt.Sprint(i) + ".7.xml says 10.1." + fmt.Sprint(i) + ".7 and scan_www." + host + "x.com_443.txt", nil})
 		case 2:
 			turns = append(turns, turn{`{\"env\":\"DB_PASSWORD=` + pw + `\"}`, []string{pw}})
 		case 3:
-			turns = append(turns, turn{"https://" + host + ".io/login by jane" + fmt.Sprint(i) + "@" + host + ".io", []string{host + ".io"}})
+			turns = append(turns, turn{"CN=bob,DC=ad,DC=" + host + "z,DC=com at https://" + host + ".io/login by jane" + fmt.Sprint(i) + "@" + host + ".io", []string{host + ".io"}})
 		case 4:
 			turns = append(turns, turn{"host " + net + ".9 is up; cat .env | base64: " + enc("DB_HOST="+net+".10\nURL=https://"+host+".io/"), []string{net}})
 		case 5:
@@ -165,6 +165,9 @@ func TestConversation_EarlierMessagesStay(t *testing.T) {
 					}
 				}
 				before = now
+				if strings.Contains(out, "DC="+fmt.Sprintf("client%dz", n/6)) {
+					t.Errorf("turn %d: an LDAP name was sent", n)
+				}
 				for _, known := range turns[:n+1] {
 					for _, v := range known.learns {
 						if strings.Contains(out, v) {

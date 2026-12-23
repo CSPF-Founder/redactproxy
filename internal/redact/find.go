@@ -65,6 +65,27 @@ func (e *Engine) findIn(text string, established map[string]bool, encoded bool) 
 		out = append(out, Found{Type: string(d.Lookups[0].Type), Value: text[d.Start:d.End]})
 		spans = append(spans, [2]int{d.Start, d.End})
 	}
+	// LDAP names, a pass of their own as well.
+	if hasLDAPName(text) {
+		for _, loc := range ldapDomainRe.FindAllStringIndex(text, -1) {
+			run := text[loc[0]:loc[1]]
+			if !startsWord(text, loc[0]) {
+				continue
+			}
+			var names []string
+			for _, m := range ldapLabelRe.FindAllStringSubmatch(run, -1) {
+				names = append(names, strings.ToLower(m[1]))
+			}
+			in, unknown, err := e.findIn(strings.Join(names, "."), established, false)
+			if err != nil {
+				return nil, nil, err
+			}
+			kept = append(kept, unknown...)
+			if len(in) > 0 {
+				out = append(out, Found{Type: in[0].Type, Value: run})
+			}
+		}
+	}
 	// Names with escaped dots, which Tokenize handles in a pass of its own.
 	if hasDotForm(text) {
 		for _, loc := range escapedDotsRe.FindAllStringIndex(text, -1) {
