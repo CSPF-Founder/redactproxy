@@ -17,11 +17,11 @@ import (
 func isReservedDomain(lower string) bool {
 	switch lower {
 	case "example.com", "example.net", "example.org", "example.edu",
-		"test", "example", "invalid", "localhost":
+		"test", "example", "invalid", "localhost", "localhost.localdomain":
 		return true
 	}
 	for _, suf := range []string{".example.com", ".example.net", ".example.org", ".example.edu",
-		".test", ".example", ".invalid", ".localhost"} {
+		".test", ".example", ".invalid", ".localhost", ".localhost.localdomain"} {
 		if strings.HasSuffix(lower, suf) {
 			return true
 		}

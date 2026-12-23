@@ -53,6 +53,11 @@ var knownTLDs = map[string]bool{
 	// the same answer, but not here.
 	"local": true, "internal": true,
 
+	// Other endings company networks use, none delegated either. Not here,
+	// as they are everyday words in code: "home", "private", "domain" and
+	// "test". `rules block --domain` covers a client on one of those.
+	"corp": true, "lan": true, "intranet": true, "localdomain": true,
+
 	"ac": true, "academy": true, "accountant": true, "accountants": true, "actor": true,
 	"ad": true, "adult": true, "ae": true, "af": true, "africa": true, "ag": true,
 	"agency": true, "ai": true, "airforce": true, "al": true, "am": true, "an": true, "ao": true,

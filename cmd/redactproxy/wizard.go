@@ -115,7 +115,7 @@ func runWizard(args []string) error {
 	// doesn't actually resolve to a domain (see Entry.IsDomain), so a
 	// non-domain typed at this prompt is still blocked, just without the
 	// upgrade.
-	total += promptLines(reader, "Domains (one per line, blank line to finish):", "wizard "+dateStr+", domain", true, &newEntries)
+	total += promptLines(reader, "Domains, also the internal Active Directory one, such as acme.corp (one per line, blank line to finish):", "wizard "+dateStr+", domain", true, &newEntries)
 	// Read without the lock, only to leave out questions already settled.
 	var existing []rules.Entry
 	if cfg, err := rules.Load(path); err == nil {

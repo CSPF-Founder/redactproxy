@@ -436,6 +436,9 @@ func (d domainDetector) Detect(text string) ([]Detection, error) {
 			if !d.forceAsDomain[registrable] && isCodeObjectAccess(strings.ToLower(candidate)) {
 				continue
 			}
+			if internalTLDs[parts.suffix] && !d.forceAsDomain[registrable] && isPackageName(text, matchStart, parts) {
+				continue
+			}
 			out = append(out, withHostIP(Detection{
 				Start: matchStart, End: end,
 				Lookups:           []lookup{{Real: registrable, Type: tokenstore.EntityDomain}},
@@ -972,6 +975,18 @@ var codeObjectNames = map[string]bool{
 func isCodeObjectAccess(candidate string) bool {
 	name, rest, ok := strings.Cut(candidate, ".")
 	return ok && codeObjectNames[name] && !strings.Contains(rest, ".") && !commonDomainTLDs[rest]
+}
+
+// internalTLDs are the endings of company networks that are also names of
+// modules in code.
+var internalTLDs = map[string]bool{"corp": true, "lan": true, "intranet": true}
+
+var importLineRe = regexp.MustCompile(`(?:^|\n)[ \t]*(?:import|from|package|using)[ \t]+$`)
+
+// isPackageName reports whether the host found at start is a module's
+// name: "reportlab.lib.corp", or the name on an import line.
+func isPackageName(text string, start int, parts domainParts) bool {
+	return parts.orgLabel == "lib" || importLineRe.MatchString(text[max(0, start-40):start])
 }
 
 // looksLikeCodeMember reports whether text[start:end], found as a domain,

@@ -71,7 +71,7 @@ func splitDomain(fqdn string) (domainParts, bool) {
 		if !knownTLDs[suffix] {
 			return domainParts{}, false
 		}
-	} else if !knownTLDs[suffix[lastDot+1:]] {
+	} else if !knownTLDs[suffix[lastDot+1:]] && suffix != "home.arpa" { // RFC 8375: home and office networks
 		return domainParts{}, false
 	}
 

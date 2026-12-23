@@ -56,7 +56,7 @@ wizard asks after the domains.
 ### 2. Domains
 
 ```text
-Domains (one per line, blank line to finish):
+Domains, also the internal Active Directory one, such as acme.corp (one per line, blank line to finish):
 > xyzcorp-fixture.internal
 >
 ```
