@@ -23,6 +23,7 @@ var unlabelledPasswords = []func(text string) [][2]int{
 	sshpassPasswords,
 	elementPasswords,
 	attributePasswords,
+	formPasswords,
 }
 
 // isLiteralPassword reports whether val, found by position, is a password

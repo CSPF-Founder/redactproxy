@@ -41,6 +41,8 @@ func TestTokenize_RepeatedStartsStayFast(t *testing.T) {
 		"deploy.sh ",
 		"version 1.2.3.4 ",
 		"x@" + strings.Repeat("a.", 120),
+		"define('X_KEY', ", "machine a login b password ", "curl -u ", "mysql -p", `net use \\h `, "snmpwalk -c ", "smbclient -U a%", "*:*:*:a:",
+		"otpauth://a?", "xfreerdp /p:", "a.lan ",
 	} {
 		texts = append(texts, strings.Repeat(s, 4000))
 	}
