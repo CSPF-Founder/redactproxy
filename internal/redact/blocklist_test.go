@@ -134,7 +134,7 @@ func TestBlockDetector_SurvivesIncompleteBuiltinDomainMatch(t *testing.T) {
 // through un-replaced into what actually got executed. Fixed by
 // dropping the trailing \b (kept the leading one) across every
 // detokenize pattern that has a fixed-length variable part; see the
-// doc comment above domainTokenRe in engine.go for the full reasoning.
+// doc comment above domainTokenCore in engine.go for the full reasoning.
 func TestBlockDetector_TokenGluedDirectlyToMoreLetters_StillDetokenizes(t *testing.T) {
 	e, _ := newCorpusEngine(t)
 	e.SetDetectors(append(DefaultDetectors(), NewBlockDetector([]*regexp.Regexp{

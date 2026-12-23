@@ -77,22 +77,22 @@ func TestTokenizeCache_HitSkipsDetectionEntirely(t *testing.T) {
 func TestTokenizeCache_EvictsOldestPastCapacity(t *testing.T) {
 	c := newTokenizeCache()
 	const overshoot = 50
-	for i := range tokenizeCacheCapacity + overshoot {
-		c.put(fmt.Sprintf("distinct text %d", i), "out", 0)
+	for i := range tokenizeCacheMaxEntries + overshoot {
+		c.put(fmt.Sprintf("distinct text %d", i), "out", nil, 0, 0)
 	}
-	if got := c.len(); got != tokenizeCacheCapacity {
-		t.Fatalf("cache grew to %d entries; it must stay capped at %d", got, tokenizeCacheCapacity)
+	if got := c.len(); got != tokenizeCacheMaxEntries {
+		t.Fatalf("cache grew to %d entries; it must stay capped at %d", got, tokenizeCacheMaxEntries)
 	}
 
 	// The oldest entries are the ones that went, and the newest stayed:
 	// eviction has to be least-recently-used, not arbitrary, or the
 	// entries that actually repeat (the system prompt and CLAUDE.md note,
 	// resent on literally every request) would be the ones thrown away.
-	if _, ok := c.get("distinct text 0", 0); ok {
+	if _, _, _, ok := c.get("distinct text 0", 0); ok {
 		t.Error("expected the oldest entry to have been evicted")
 	}
-	newest := fmt.Sprintf("distinct text %d", tokenizeCacheCapacity+overshoot-1)
-	if _, ok := c.get(newest, 0); !ok {
+	newest := fmt.Sprintf("distinct text %d", tokenizeCacheMaxEntries+overshoot-1)
+	if _, _, _, ok := c.get(newest, 0); !ok {
 		t.Error("expected the most recently added entry to still be resident")
 	}
 }
@@ -105,18 +105,18 @@ func TestTokenizeCache_EvictsOldestPastCapacity(t *testing.T) {
 func TestTokenizeCache_RecentUseDefersEviction(t *testing.T) {
 	c := newTokenizeCache()
 	const keepMe = "the system prompt, resent every turn"
-	c.put(keepMe, "out", 0)
+	c.put(keepMe, "out", nil, 0, 0)
 
-	for i := range tokenizeCacheCapacity - 1 {
-		c.put(fmt.Sprintf("churn %d", i), "out", 0)
-		if _, ok := c.get(keepMe, 0); !ok {
+	for i := range tokenizeCacheMaxEntries - 1 {
+		c.put(fmt.Sprintf("churn %d", i), "out", nil, 0, 0)
+		if _, _, _, ok := c.get(keepMe, 0); !ok {
 			t.Fatalf("the repeatedly-read entry was evicted after %d insertions", i+1)
 		}
 	}
 	// One more insertion overflows capacity; the entry read on every
 	// iteration above must not be the one that goes.
-	c.put("churn final", "out", 0)
-	if _, ok := c.get(keepMe, 0); !ok {
+	c.put("churn final", "out", nil, 0, 0)
+	if _, _, _, ok := c.get(keepMe, 0); !ok {
 		t.Fatal("a repeatedly-read entry was evicted ahead of colder ones; eviction is not LRU")
 	}
 }
@@ -266,18 +266,18 @@ func TestTokenizeCache_PreserveIfUnknownNeverCached(t *testing.T) {
 // generation correctly treats it as a miss rather than serving it.
 func TestTokenizeCache_StaleGenerationEntryTreatedAsMiss(t *testing.T) {
 	c := newTokenizeCache()
-	c.put("some text", "old-answer-computed-under-gen-1", 1)
+	c.put("some text", "old-answer-computed-under-gen-1", nil, 1, 0)
 
-	if _, ok := c.get("some text", 1); !ok {
+	if _, _, _, ok := c.get("some text", 1); !ok {
 		t.Fatal("expected a hit when looking up under the SAME generation it was stored with")
 	}
-	if _, ok := c.get("some text", 2); ok {
+	if _, _, _, ok := c.get("some text", 2); ok {
 		t.Fatal("expected a miss when looking up under a NEWER generation than the entry was stored with; this is the exact stale-cache-survives-a-reload scenario the generation tag exists to prevent")
 	}
 
 	// A fresh put() under the new generation must then be servable.
-	c.put("some text", "new-answer-computed-under-gen-2", 2)
-	if got, ok := c.get("some text", 2); !ok || got != "new-answer-computed-under-gen-2" {
+	c.put("some text", "new-answer-computed-under-gen-2", nil, 2, 0)
+	if got, _, _, ok := c.get("some text", 2); !ok || got != "new-answer-computed-under-gen-2" {
 		t.Fatalf("expected the gen-2 entry to be a hit under gen 2, got value=%q ok=%v", got, ok)
 	}
 }
@@ -311,7 +311,7 @@ func TestEngine_ConcurrentReloadNeverServesStaleGenerationAnswer(t *testing.T) {
 	// for this text, tagged with the CURRENT (about to be stale)
 	// generation, holding the pre-reload (unredacted) answer.
 	genBeforeReload := e.gen.Load()
-	e.cache.put(text, text, genBeforeReload)
+	e.cache.put(text, text, nil, genBeforeReload, 0)
 
 	// Now the operator enables email detection.
 	e.SetDetectors(DefaultDetectors())
@@ -370,12 +370,10 @@ func TestTokenizeCache_RepeatedTextRoundTripsCorrectly(t *testing.T) {
 	}
 }
 
-// TestCombinedTokenPatternRe_CaseInsensitivityDoesNotLeak is the
-// regression test for the subtlest part of merging tokenPatterns into
-// one alternation (see combinedTokenPatternRe's doc comment): the
-// Razorpay pattern's bare "(?i)" flag must stay scoped to ONLY its own
-// alternative, not leak into every pattern listed after it in the
-// combined regex. Checked directly at the regex level (not through
+// TestCombinedTokenPatternRe_CaseInsensitivityDoesNotLeak: the Razorpay
+// pattern's "(?i)" flag must apply to that pattern only, not to the ones
+// listed after or before it; it once leaked when the patterns were one
+// alternation. Checked on the matcher Detokenize uses (not through
 // Detokenize+store); a leaked case-insensitivity flag wouldn't be
 // visible through a round-trip test at all, since an over-matched
 // candidate with no corresponding store entry just gets left unchanged
@@ -384,7 +382,7 @@ func TestCombinedTokenPatternRe_CaseInsensitivityDoesNotLeak(t *testing.T) {
 	// Razorpay itself must still match case-insensitively, and that's the
 	// one pattern that's actually supposed to.
 	razorpayUpper := "RZP_LIVE_FAKEabcdef1234"
-	if !combinedTokenPatternRe.MatchString(razorpayUpper) {
+	if !matchesTokenPattern(razorpayUpper) {
 		t.Errorf("expected Razorpay's own case-insensitive match to still work, got no match for %q", razorpayUpper)
 	}
 
@@ -393,7 +391,7 @@ func TestCombinedTokenPatternRe_CaseInsensitivityDoesNotLeak(t *testing.T) {
 	// variant of its prefix; if it does, the (?i) flag leaked past
 	// razorpay's own alternative into this one.
 	customBlockUpper := "TOK-BLOCKED-" + strings.Repeat("AB12CD34", 4)
-	if combinedTokenPatternRe.MatchString(customBlockUpper) {
+	if matchesTokenPattern(customBlockUpper) {
 		t.Errorf("case-insensitivity leaked past the Razorpay alternative: uppercased custom-block-shaped text %q matched, but this pattern must be case-sensitive", customBlockUpper)
 	}
 
@@ -401,9 +399,28 @@ func TestCombinedTokenPatternRe_CaseInsensitivityDoesNotLeak(t *testing.T) {
 	// requires an UPPERCASE hex suffix specifically, so a lowercased
 	// variant must NOT match it).
 	awsKeyLower := strings.ToLower(tokenstore.TokenAWSKeyPrefix) + "abcdef1234567890"
-	if combinedTokenPatternRe.MatchString(awsKeyLower) {
+	if matchesTokenPattern(awsKeyLower) {
 		t.Errorf("expected the AWS key pattern to stay case-sensitive (requires uppercase hex), got a match for lowercased %q", awsKeyLower)
 	}
+
+	// The same with each prefix written as minted and only the variable
+	// part in the wrong case, so the fixed-text check lets them through
+	// to the patterns themselves.
+	for _, s := range []string{
+		tokenstore.TokenCustomBlockPrefix + strings.Repeat("AB12CD34", 4),
+		tokenstore.TokenAWSKeyPrefix + "abcdef123456",
+	} {
+		if matchesTokenPattern(s) {
+			t.Errorf("a case-sensitive pattern matched %q", s)
+		}
+	}
+}
+
+// matchesTokenPattern reports whether Detokenize's credential matching
+// finds a placeholder in s.
+func matchesTokenPattern(s string) bool {
+	m := tokenPatternMask(s)
+	return m != 0 && len(tokenMatches(s, m)) > 0
 }
 
 // TestTokenize_NoCrossDetectorContaminationWhenMixed is the direct
@@ -451,5 +468,46 @@ func TestTokenize_NoCrossDetectorContaminationWhenMixed(t *testing.T) {
 	back := e.Detokenize(out1)
 	if back != text {
 		t.Errorf("round-trip mismatch on mixed corpus:\n  want: %q\n  got:  %q", text, back)
+	}
+}
+
+// TestTokenizeCache_EvictsBySize: the size cap holds whatever the entry
+// count, and the newest entry stays even when it alone is over it.
+func TestTokenizeCache_EvictsBySize(t *testing.T) {
+	c := newTokenizeCache()
+	big := strings.Repeat("x", 1<<20) // shared, so the test itself stays small
+	for i := range 300 {
+		c.put(fmt.Sprintf("big %d", i), big, nil, 0, 0)
+	}
+	if c.bytes > tokenizeCacheMaxBytes || c.len() >= 300 || c.len() < 200 {
+		t.Fatalf("size cap not applied: %d entries, %d bytes", c.len(), c.bytes)
+	}
+	huge := strings.Repeat("y", tokenizeCacheMaxBytes+1)
+	c.put("huge", huge, nil, 0, 0)
+	if _, _, _, ok := c.get("huge", 0); !ok || c.len() != 1 {
+		t.Fatalf("an entry over the cap on its own must still be kept, alone: %d entries", c.len())
+	}
+}
+
+// TestTokenize_LongHistoryStaysCached: every request resends the whole
+// history in order. With more strings than the old 4096-entry cap, LRU
+// eviction dropped each one just before it was needed: no hits at all.
+func TestTokenize_LongHistoryStaysCached(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	texts := make([]string, 6000)
+	for i := range texts {
+		texts[i] = fmt.Sprintf("tool output %d: host db%d.example-client.com answered", i, i)
+		if _, err := e.Tokenize(texts[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gen := e.gen.Load() + e.store.DeleteCount()
+	for _, s := range texts {
+		if _, _, _, ok := e.cache.get(s, gen); !ok {
+			t.Fatalf("history text evicted before the next request: %q", s)
+		}
+		if _, err := e.Tokenize(s); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

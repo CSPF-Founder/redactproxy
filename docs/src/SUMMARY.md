@@ -14,12 +14,14 @@
 - [Rules: what to redact](./rules.md)
 - [Tokens and the live console](./tokens.md)
 - [Configuring Claude Code](./claude-code.md)
-- [Other API providers](./providers.md)
+- [Configuring OpenCode](./opencode.md)
+- [Other agents](./other-agents.md)
+- [Providers and API formats](./providers.md)
 
 # Security
 
 - [Threat model](./security/threat-model.md)
-- [Known gaps](./security/gaps.md)
+- [Coverage and limits](./security/gaps.md)
 - [Debug logging](./security/debug-logging.md)
 
 # Reference

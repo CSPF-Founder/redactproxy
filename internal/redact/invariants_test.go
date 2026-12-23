@@ -1,6 +1,9 @@
 package redact
 
-import "testing"
+import (
+	"encoding/base64"
+	"testing"
+)
 
 // This file tests every registered detector (DefaultCategorizedDetectors)
 // against the same set of first-principles invariants that MUST hold
@@ -82,9 +85,15 @@ func invariantCases(t *testing.T) []invariantCase {
 		{name: "secrets.itsdangerous_token",
 			in1: `body: "csrf_token=ImMyYjM3YWJhN2RlNzg0MDM0NDgwOTM3ZjhjMGU2ZjI5ZGVjMzVmZjYi.Dudyfw.q4PuqxwtjVP8GhkK5xzf1dsLYg&filesystem_id=..."`,
 			in2: `body: "csrf_token=ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYi.Zzzzzz.zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz&filesystem_id=..."`},
+		{name: "encoded.base64",
+			in1: "data: " + base64.StdEncoding.EncodeToString([]byte("connect to 10.44.55.66 as svc_backup")) + " end",
+			in2: "data: " + base64.StdEncoding.EncodeToString([]byte("connect to 10.44.77.88 as svc_backup")) + " end"},
 		{name: "secrets.password_hash",
 			in1: "password hash: 8846f7eaee8fb117ad06bdd830b7586c",
 			in2: "password hash: e10adc3949ba59abbe56e057f20f883e"},
+		{name: "secrets.session_cookie",
+			in1: "Set-Cookie: JSESSIONID=E5998B725038055ECB8FA9D2E4F55556; Path=/",
+			in2: "Set-Cookie: JSESSIONID=0AB4F7C2D19E83B6A5C0F1E2D3B4A596; Path=/"},
 		{name: "secrets.password",
 			in1: `DB_PASSWORD="Str0ng#Pass1"`,
 			in2: `DB_PASSWORD="0ther$Pass2"`},

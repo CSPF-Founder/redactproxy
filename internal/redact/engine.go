@@ -1,8 +1,10 @@
 package redact
 
 import (
+	"bytes"
 	"cmp"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -31,7 +33,7 @@ type Engine struct {
 	store         *tokenstore.Store
 	known         knownValues
 	detectors     atomic.Pointer[[]Detector]
-	allowPatterns atomic.Pointer[[]*regexp.Regexp]
+	allowPatterns atomic.Pointer[allowSet]
 	debug         atomic.Pointer[debuglog.Logger]
 	cache         *tokenizeCache
 	// gen tags which SetDetectors/SetAllowPatterns generation the active
@@ -40,6 +42,9 @@ type Engine struct {
 	// to invalidate stale entries around a live reload. Bumped by
 	// SetDetectors/SetAllowPatterns; read once per Tokenize call.
 	gen atomic.Uint64
+
+	logger          atomic.Pointer[slog.Logger] // nil: say nothing
+	base64CutLogged atomic.Bool
 }
 
 // New builds an Engine over store using the given detectors. Pass
@@ -59,9 +64,58 @@ type Engine struct {
 func New(store *tokenstore.Store, detectors ...Detector) *Engine {
 	e := &Engine{store: store, cache: newTokenizeCache()}
 	e.detectors.Store(&detectors)
-	defaults := BuiltinAllowPatterns(nil)
-	e.allowPatterns.Store(&defaults)
+	e.allowPatterns.Store(newAllowSet(BuiltinAllowPatterns(nil)))
 	return e
+}
+
+// allowSet is the allow-list as one value, so a reload swaps the
+// patterns and the literal hosts derived from them together.
+type allowSet struct {
+	patterns []*regexp.Regexp
+	// hosts holds, lowercased, the value of every allow pattern that is
+	// a plain literal, "(?i)^value$" as rules.json literal entries
+	// compile. Only these are compared with a detection's whole host;
+	// a regex entry is matched against lookup values alone, so "^dev"
+	// cannot exempt dev.<client domain>.
+	hosts map[string]bool
+}
+
+func newAllowSet(patterns []*regexp.Regexp) *allowSet {
+	set := &allowSet{patterns: append([]*regexp.Regexp(nil), patterns...)}
+	for _, re := range patterns {
+		if v, ok := literalAllowValue(re.String()); ok {
+			if set.hosts == nil {
+				set.hosts = map[string]bool{}
+			}
+			set.hosts[strings.ToLower(v)] = true
+		}
+	}
+	return set
+}
+
+// literalAllowValue returns the literal value of a pattern written as
+// "(?i)^" + regexp.QuoteMeta(value) + "$", and false for anything else.
+func literalAllowValue(src string) (string, bool) {
+	inner, ok := strings.CutPrefix(src, "(?i)^")
+	if !ok {
+		return "", false
+	}
+	inner, ok = strings.CutSuffix(inner, "$")
+	if !ok || inner == "" {
+		return "", false
+	}
+	var b strings.Builder
+	for i := 0; i < len(inner); i++ {
+		if inner[i] == '\\' && i+1 < len(inner) {
+			i++
+		}
+		b.WriteByte(inner[i])
+	}
+	v := b.String()
+	if regexp.QuoteMeta(v) != inner {
+		return "", false
+	}
+	return v, true
 }
 
 // SetDebugLogger sets (or replaces) the optional debug sink; see
@@ -108,8 +162,7 @@ func (e *Engine) SetDetectors(detectors []Detector) {
 // Also bumps the cache generation and clears the tokenize cache, for the
 // identical reason SetDetectors does; see its doc comment.
 func (e *Engine) SetAllowPatterns(patterns []*regexp.Regexp) {
-	cp := append([]*regexp.Regexp(nil), patterns...)
-	e.allowPatterns.Store(&cp)
+	e.allowPatterns.Store(newAllowSet(patterns))
 	e.gen.Add(1)
 	e.cache.clear()
 }
@@ -133,6 +186,14 @@ func (e *Engine) SetAllowPatterns(patterns []*regexp.Regexp) {
 // would be noise, not signal, so a cache hit is deliberately silent;
 // the first call already logged the real detail.
 func (e *Engine) Tokenize(text string) (string, error) {
+	out, _, err := e.tokenizeKept(text)
+	return out, err
+}
+
+// tokenizeKept is Tokenize that also returns the result's kept values
+// (see anyKnownNow), for a caller that caches text containing this
+// text's result: tokenizeEscapedDots.
+func (e *Engine) tokenizeKept(text string) (string, []string, error) {
 	// Read once, use for both the lookup below and the store at the end;
 	// see Engine.gen's doc comment. Capturing it up front (rather than
 	// re-reading at put time) means a concurrent SetDetectors/
@@ -145,12 +206,24 @@ func (e *Engine) Tokenize(text string) (string, error) {
 	// `tokens remove` (the running proxy's console does this live) a
 	// cached output can hold a token whose mapping is gone. Both counters
 	// only grow, so their sum identifies a configuration-and-store state
-	// no earlier entry can share. So does the label-only version (see
-	// knownValueDetections): text cached before a secret became known
-	// must be scanned again for it.
-	gen := e.gen.Load() + e.store.DeleteCount() + e.store.LabelOnlyVersion()
-	if cached, ok := e.cache.get(text, gen); ok {
-		return cached, nil
+	// no earlier entry can share.
+	//
+	// The label-only version (see knownValueDetections) is kept apart:
+	// it moves every time a new password or other label-only secret is
+	// minted, and treating that as a miss rescanned the whole history on
+	// the next request, seconds per request in a long session. Text
+	// cached before a secret became known is scanned again only if it
+	// contains that secret; otherwise the cached output is still exact.
+	gen := e.gen.Load() + e.store.DeleteCount()
+	labelVer := e.store.LabelOnlyVersion()
+	if cached, ver, kept, ok := e.cache.get(text, gen); ok && !e.anyKnownNow(kept) {
+		if ver == labelVer {
+			return cached, kept, nil
+		}
+		if !e.knownAddedSinceIn(text, ver) && !e.knownAddedInBase64(text, ver) {
+			e.cache.put(text, cached, kept, gen, labelVer)
+			return cached, kept, nil
+		}
 	}
 
 	// A detector's regex slices a byte span straight out of text without
@@ -168,48 +241,115 @@ func (e *Engine) Tokenize(text string) (string, error) {
 	// repeat of the same text (Claude Code resends full conversation
 	// history on every turn) would be pure waste.
 	if !utf8.ValidString(text) {
-		return "", fmt.Errorf("text contains invalid UTF-8")
+		return "", nil, fmt.Errorf("text contains invalid UTF-8")
 	}
 
-	dets, err := e.collectDetections(text)
+	key := text // the cache key: the text as given, before the backstop rewrites it
+	text, keptPre, err := e.domainBackstopPass(text)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	dets = append(dets, e.knownValueDetections(text)...)
-	dets = e.filterAllowed(dets)
-	dets = e.filterAlreadyTokenized(dets, text)
-	dets = resolveOverlaps(dets)
 
-	result, cacheable, err := e.applyDetections(text, dets)
+	result, kept, open, err := e.mainPass(text)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
+	// The pass looks for known label-only values (passwords and the like)
+	// before it mints anything, so one learnt from its label in this very
+	// text was missed where the text repeats it without the label, or
+	// matched there as an older, shorter known value. When the call added
+	// such a value, run the pass again: everything it minted is in the
+	// store now, so this gives exactly what a later call would. Such a call
+	// writes its replacements to the debug log twice; it is rare, and only
+	// the first pass logs the new values.
+	if e.store.LabelOnlyVersion() != labelVer {
+		if result, kept, open, err = e.mainPass(text); err != nil {
+			return "", nil, err
+		}
+	}
+	kept = append(kept, keptPre...)
 
 	// Unconditional final pass: re-scan the block patterns against the
 	// already-substituted output; see blockListSafetyPass's doc comment
 	// for why this needs to exist as a SEPARATE pass rather than relying
 	// on resolveOverlaps above to have already handled it.
-	result, err = e.blockListSafetyPass(result)
+	result, err = e.blockListSafetyPass(result, open)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 
-	if cacheable {
-		e.cache.put(text, result, gen)
+	// Names written with escaped dots, after the passes above so that
+	// they see the text as given: a detector that matched a whole value
+	// containing such a name ("password=foo\.bar") has replaced it, and
+	// must not find a token in it instead (see tokenizeEscapedDots).
+	if hasDotForm(result) {
+		var keptEsc []string
+		result, keptEsc, err = e.tokenizeEscapedDots(result)
+		if err != nil {
+			return "", nil, err
+		}
+		kept = append(kept, keptEsc...)
 	}
-	return result, nil
+
+	if hasLDAPName(result) {
+		var keptNames []string
+		result, keptNames, err = e.tokenizeLDAPNames(result)
+		if err != nil {
+			return "", nil, err
+		}
+		kept = append(kept, keptNames...)
+	}
+
+	// Last: the name in front of an "@" whose domain was cut off but
+	// still got replaced; see cutEmailLocalPass.
+	result, err = e.cutEmailLocalPass(result)
+	if err != nil {
+		return "", nil, err
+	}
+
+	e.cache.put(key, result, kept, gen, labelVer)
+	return result, kept, nil
+}
+
+// anyKnownNow reports whether any of kept, the path-segment domains and
+// version-shaped networks a cached result left as plain text (see
+// PreserveIfUnknown), has a token
+// now. Such a result is exact only while none of them does: the first
+// one minted anywhere turns that text's copy of it into a token too.
+// The store only gains values between two equal generations (a removal
+// bumps the generation), so checking these few values is all a hit needs.
+func (e *Engine) anyKnownNow(kept []string) bool {
+	for _, real := range kept {
+		if _, ok := e.store.LookupToken(real); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // applyDetections substitutes every detection in dets (already
 // allow-filtered and overlap-resolved by the caller) into text, minting
-// whatever tokens are new. Returns the substituted text and whether the
-// result is safe to cache; see Tokenize's doc comment on
-// PreserveIfUnknown for why that's sometimes false. Factored out of
+// whatever tokens are new. Returns the substituted text and the real
+// values of the PreserveIfUnknown detections it left as plain text: the
+// result stays exact only while none of those has a token (see
+// Engine.anyKnownNow). Factored out of
 // Tokenize so blockListSafetyPass's final pass can reuse the exact same
 // mint/format/debug-log path rather than a second, subtly-divergent copy
 // of it.
-func (e *Engine) applyDetections(text string, dets []Detection) (result string, cacheable bool, err error) {
-	cacheable = true
+func (e *Engine) applyDetections(text string, dets []Detection) (result string, kept []string, err error) {
+	result, kept, _, err = e.applyDetectionsOpen(text, dets)
+	return result, kept, err
+}
+
+// applyDetectionsOpen is applyDetections that also returns, in result's
+// coordinates, the parts of each replacement that are the input's own
+// text passed through unchanged: the subdomain labels a domain keeps in
+// front of its token ("zorblax." in "zorblax.tok<hex>.com"). They sit
+// inside the replacement's registered span but no token covers them;
+// they are what blockListSafetyPass may still rewrite (see
+// filterInsideTokens). Everything else in a replacement is this tool's
+// own output, which the restore expects exactly as written.
+func (e *Engine) applyDetectionsOpen(text string, dets []Detection) (result string, kept []string, open []tokenstore.Span, err error) {
 
 	// PreserveIfUnknown's own contract is "established ... in this call
 	// or a prior one" (see its doc comment), but dets is processed
@@ -249,7 +389,6 @@ func (e *Engine) applyDetections(text string, dets []Detection) (result string, 
 	last := 0
 	for _, d := range dets {
 		if d.PreserveIfUnknown {
-			cacheable = false
 			_, inStore := e.store.LookupToken(d.Lookups[0].Real)
 			if !inStore && !establishedThisCall[d.Lookups[0].Real] {
 				// Not already an established real value elsewhere (this
@@ -257,6 +396,7 @@ func (e *Engine) applyDetections(text string, dets []Detection) (result string, 
 				// domain-shaped path segment, not a real second domain.
 				// Leave it as literal text: don't write a replacement,
 				// don't advance last, don't mint a token for it.
+				kept = append(kept, d.Lookups[0].Real)
 				continue
 			}
 		}
@@ -297,7 +437,7 @@ func (e *Engine) applyDetections(text string, dets []Detection) (result string, 
 		// coverage, not something to paper over.
 		tokens, mintErr := e.store.MintAndRegisterSpan(reals, types, buildSpan)
 		if mintErr != nil {
-			return "", false, fmt.Errorf("tokenize %q: %w", text[d.Start:d.End], mintErr)
+			return "", nil, nil, fmt.Errorf("tokenize %q: %w", text[d.Start:d.End], mintErr)
 		}
 		replacement := buildSpan(tokens)
 		// NewValue is logged AFTER Format runs (not inside the mint loop
@@ -322,11 +462,52 @@ func (e *Engine) applyDetections(text string, dets []Detection) (result string, 
 		// the logged text itself already carries the full picture.
 		dbg.Replacement("tokenize", string(d.Lookups[0].Type), text[d.Start:d.End], replacement)
 		sb.WriteString(text[last:d.Start])
+		open = appendKeptPrefixes(open, sb.Len(), text[d.Start:d.End], replacement)
 		sb.WriteString(replacement)
 		last = d.End
 	}
 	sb.WriteString(text[last:])
-	return sb.String(), cacheable, nil
+	return sb.String(), kept, open, nil
+}
+
+// appendKeptPrefixes adds to open, offset by at, the labels replacement
+// keeps unchanged from orig at its start and, for an email, at the
+// start of its host after the "@".
+func appendKeptPrefixes(open []tokenstore.Span, at int, orig, replacement string) []tokenstore.Span {
+	if n := keptPrefixLen(orig, replacement); n > 0 {
+		open = append(open, tokenstore.Span{Start: at, End: at + n})
+	}
+	i, j := strings.LastIndexByte(orig, '@'), strings.LastIndexByte(replacement, '@')
+	if i >= 0 && j >= 0 {
+		if n := keptPrefixLen(orig[i+1:], replacement[j+1:]); n > 0 {
+			open = append(open, tokenstore.Span{Start: at + j + 1, End: at + j + 1 + n})
+		}
+	}
+	return open
+}
+
+// keptPrefixLen is the length of the whole dot-separated labels that
+// replacement starts with unchanged from orig, the matched text it
+// replaces (ASCII case ignored: the domain detector writes kept labels
+// in lower case). It stops at the last "." before the first changed
+// byte, so a label the replacement altered, a token or an address
+// placeholder, is never part of it.
+func keptPrefixLen(orig, replacement string) int {
+	n := 0
+	for n < len(orig) && n < len(replacement) && asciiLower(orig[n]) == asciiLower(replacement[n]) {
+		n++
+	}
+	if n == len(replacement) {
+		return 0 // nothing replaced: not a kept prefix
+	}
+	return strings.LastIndexByte(replacement[:n], '.') + 1
+}
+
+func asciiLower(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+	return c
 }
 
 // blockListSafetyPass is an unconditional final backstop: after every
@@ -361,7 +542,10 @@ func (e *Engine) applyDetections(text string, dets []Detection) (result string, 
 // all (the literal text is already gone), so this is a no-op; it only
 // fires on genuine survivors. See
 // TestEngine_BlockListSafetyPass_CatchesOrgNameInPreservedSubdomainLabel.
-func (e *Engine) blockListSafetyPass(text string) (string, error) {
+//
+// open is the main pass's applyDetectionsOpen result for text: the only
+// parts of its replacements this pass may rewrite.
+func (e *Engine) blockListSafetyPass(text string, open []tokenstore.Span) (string, error) {
 	var patterns []*regexp.Regexp
 	for _, d := range *e.detectors.Load() {
 		if bd, ok := d.(blockDetector); ok {
@@ -387,14 +571,156 @@ func (e *Engine) blockListSafetyPass(text string) (string, error) {
 	// detections were -- see filterAlreadyTokenized's doc comment. That
 	// precedence/protection can't be allowed to quietly differ between
 	// the two passes.
-	dets = e.filterAllowed(dets)
-	dets = e.filterAlreadyTokenized(dets, text)
+	dets = e.filterAllowed(dets, text)
+	dets = e.filterInsideTokens(dets, text, open)
 	if len(dets) == 0 {
 		return text, nil
 	}
 	dets = resolveOverlaps(dets) // in case two block patterns overlap each other
 	result, _, err := e.applyDetections(text, dets)
 	return result, err
+}
+
+// mainPass runs every detector and the known-value search over text and
+// substitutes the result; see applyDetections for kept and
+// applyDetectionsOpen for open.
+func (e *Engine) mainPass(text string) (string, []string, []tokenstore.Span, error) {
+	dets, err := e.allDetections(text)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	dets, keptEncoded, err := e.addBase64(e.filterAlreadyTokenized(dets, text), text)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	result, kept, open, err := e.applyDetectionsOpen(text, resolveOverlaps(dets))
+	return result, append(kept, keptEncoded...), open, err
+}
+
+// domainBackstopPass replaces the operator's --domain values where they
+// sit as labels inside another host (see NewDomainBackstop), before the
+// main pass. Done first because the main pass would otherwise take the
+// whole host as one domain under its own registrable part (edgekey.net,
+// cloudflare.net) and keep, or mangle, the client's labels in it.
+func (e *Engine) domainBackstopPass(text string) (string, []string, error) {
+	var dets []Detection
+	for _, d := range *e.detectors.Load() {
+		if b, ok := d.(domainBackstop); ok {
+			dets = append(dets, b.backstopDetections(text)...)
+		}
+	}
+	if len(dets) == 0 {
+		return text, nil, nil
+	}
+	dets = e.filterAllowed(dets, text)
+	dets = e.filterAlreadyTokenized(dets, text)
+	if len(dets) == 0 {
+		return text, nil, nil
+	}
+	return e.applyDetections(text, resolveOverlaps(dets))
+}
+
+// cutEmailLocalRe finds "name@" directly followed by a domain token or a
+// block-list token, in text that has already been through every other
+// pass. Group 1 is the name, group 2 the token. The "@" may also be
+// written encoded, as in a URL ("jdoe%40acme.com"; "%2540" when encoded
+// twice) or HTML ("jdoe&#64;acme.com"), where the email detector does
+// not see an address at all and only the domain gets replaced. The name
+// may have its dots escaped, as in a regex ("jane\.roe@acme\.com").
+var cutEmailLocalRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9._%+\-])((?:[A-Za-z0-9._%+\-]|\\{1,2}[.+])*[A-Za-z0-9](?:[A-Za-z0-9._%+\-]|\\{1,2}[.+])*?)(?:@|\[@\]|\[at\]|%(?:25)?40|&#0*64;|&#[xX]0*40;|&commat;)(` +
+	regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}|` +
+	regexp.QuoteMeta(tokenstore.TokenCustomBlockPrefix) + `[0-9a-f]{32})`)
+
+// cutEmailLocalPass replaces the name of an email address whose domain
+// is not a complete domain but was still replaced. Output that cuts
+// values into fixed-length pieces (SQL injection dumps do) gives
+// "jane.roe@acmecorp-fix": the email detector skips it, because
+// "acmecorp-fix" has no TLD, and only the block rule for "acmecorp"
+// fires, so "jane.roe@" would reach the model as written.
+//
+// It acts only where another pass has already decided that what follows
+// the "@" is sensitive, so a cut address at a domain nobody flagged is
+// still left alone, as are versions, decorators and other "x@y" text.
+// The name is keyed by "name@" plus the token's real value: for a domain
+// token that is the registrable domain, which gives the same key, and so
+// the same token, as the whole address would have.
+func (e *Engine) cutEmailLocalPass(text string) (string, error) {
+	// Both token kinds cutEmailLocalRe takes start with "tok"; the regex
+	// itself can't skip ahead, so most text is ruled out here.
+	if !strings.Contains(text, "@"+tokenstore.TokenDomainPrefix) && !strings.Contains(text, "40"+tokenstore.TokenDomainPrefix) &&
+		!strings.Contains(text, ";"+tokenstore.TokenDomainPrefix) && !strings.Contains(text, "]"+tokenstore.TokenDomainPrefix) {
+		return text, nil
+	}
+	matches := cutEmailLocalRe.FindAllStringSubmatchIndex(text, -1)
+	if matches == nil {
+		return text, nil
+	}
+	var dets []Detection
+	for _, m := range matches {
+		start, end := m[2], m[3]
+		if start > 0 && text[start-1] == '\\' {
+			switch text[start] {
+			case '.', '+':
+				continue // the "\.com" of the address before ("a@b\.com@c"), not a name
+			case 'n', 'r', 't':
+				start++ // the letter of a written line break or tab
+			}
+			if start == end {
+				continue
+			}
+		}
+		local := text[start:end]
+		if ownEmailLocalTokenRe.MatchString(strings.ToLower(local)) {
+			continue // already a token
+		}
+		if orig := e.Detokenize(local); orig != local {
+			// The name runs on from another value, already replaced:
+			// "198.18.0.3_jane.roe@". What is stored must hold no
+			// placeholder, so it is all put back and replaced as one.
+			if !e.leavesWords(local) {
+				continue // nothing but placeholders
+			}
+			local = orig
+		} else {
+			local = strings.ToLower(local)
+		}
+		real, ok := e.store.LookupReal(text[m[4]:m[5]])
+		if !ok {
+			continue // not one of this store's tokens
+		}
+		dets = append(dets, simpleDetection(start, end, local+"@"+strings.ToLower(strings.ReplaceAll(real, "@", " ")), tokenstore.EntityEmailLocal))
+	}
+	dets = e.filterAllowed(dets, text)
+	if len(dets) == 0 {
+		return text, nil
+	}
+	result, _, err := e.applyDetections(text, dets)
+	return result, err
+}
+
+// leavesWords reports whether s holds a letter or digit outside the
+// placeholders in it.
+func (e *Engine) leavesWords(s string) bool {
+	covered := make([]bool, len(s))
+	mark := func(start, end int) {
+		for i := start; i < end; i++ {
+			covered[i] = true
+		}
+	}
+	for _, sp := range e.store.AlreadyTokenizedSpans(s) {
+		mark(sp.Start, sp.End)
+	}
+	for _, sp := range coreMatches(escapedDotRunCore, s) {
+		if run := s[sp.start:sp.end]; e.Detokenize(run) != run {
+			mark(sp.start, sp.end)
+		}
+	}
+	for i := range len(s) {
+		if !covered[i] && isAlnumByte(s[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 // collectDetections runs every active detector concurrently, one
@@ -448,28 +774,70 @@ func (e *Engine) collectDetections(text string) ([]Detection, error) {
 }
 
 // filterAllowed drops every Detection with at least one Lookup whose
-// Real value matches an allow-list pattern (see SetAllowPatterns).
-func (e *Engine) filterAllowed(dets []Detection) []Detection {
-	patterns := *e.allowPatterns.Load()
+// Real value matches an allow-list pattern (see SetAllowPatterns). For a
+// host with an IPv4 address in it, the domain and the address are
+// decided separately.
+//
+// A domain Lookup holds only the registrable domain, so on its own an
+// allow entry for "mylab.internal" covers every host under it while one
+// for a single host, "box.mylab.internal", matched nothing at all. For
+// a detection that carries a domain, the host it matched (the part after
+// any "@") is therefore checked too, so a host entry covers that host.
+// Only literal entries are compared with the host (see allowSet.hosts).
+func (e *Engine) filterAllowed(dets []Detection, text string) []Detection {
+	set := e.allowPatterns.Load()
+	patterns := set.patterns
 	if len(patterns) == 0 {
 		return dets
 	}
+	matches := func(v string) bool {
+		for _, re := range patterns {
+			if re.MatchString(v) {
+				return true
+			}
+		}
+		return false
+	}
 	out := dets[:0]
 	for _, d := range dets {
-		allowed := false
+		// A host with an address in it carries two values, and allowing
+		// one says nothing about the other: an allowed network leaves the
+		// domain to replace, an allowed domain leaves the address. Only
+		// an entry for that very host covers both.
+		ip := d.hostIP
+		if ip != nil && matches(ip.network) {
+			d, ip = ip.without, nil
+		}
+		allowed, whole := false, false
+		hasDomain := false
 		for _, lk := range d.Lookups {
-			for _, re := range patterns {
-				if re.MatchString(lk.Real) {
-					allowed = true
-					break
-				}
+			if lk.Type == tokenstore.EntityDomain {
+				hasDomain = true
 			}
-			if allowed {
+			if ip != nil && lk.Type == tokenstore.EntityIPNetwork {
+				continue // decided above
+			}
+			if matches(lk.Real) {
+				allowed = true
 				break
 			}
 		}
-		if !allowed {
+		if (!allowed || ip != nil) && hasDomain && d.Start >= 0 && d.End <= len(text) && d.Start < d.End {
+			host := text[d.Start:d.End]
+			if at := strings.LastIndexByte(host, '@'); at >= 0 {
+				host = host[at+1:]
+			}
+			if set.hosts[strings.ToLower(host)] {
+				allowed, whole = true, true
+			}
+		}
+		switch {
+		case !allowed:
 			out = append(out, d)
+		case ip != nil && !whole:
+			if only, ok := ip.alone(d, text); ok {
+				out = append(out, only)
+			}
 		}
 	}
 	return out
@@ -530,6 +898,47 @@ func (e *Engine) filterAlreadyTokenized(dets []Detection, text string) []Detecti
 	return out
 }
 
+// filterInsideTokens is filterAlreadyTokenized for the safety pass. A
+// registered span can hold real text as well as tokens: a domain keeps
+// the labels left of the one it replaces ("zorblax.tok<hex>.com" for
+// zorblax.somevendor.com), so dropping every hit that overlaps a span
+// would let a block-listed name in such a label through. A hit inside a
+// span is therefore kept only when it lies wholly in open, the text the
+// main pass passed through unchanged (see applyDetectionsOpen). The rest
+// of a span, its tokens and the real text a token keeps after it (a
+// public suffix such as "bank.in", an address's host number), is this
+// tool's own output: rewriting any of it breaks the restore, so a hit
+// that touches it is dropped, exactly as filterAlreadyTokenized does.
+func (e *Engine) filterInsideTokens(dets []Detection, text string, open []tokenstore.Span) []Detection {
+	spans := e.store.AlreadyTokenizedSpans(text)
+	if len(spans) == 0 {
+		return dets
+	}
+	out := dets[:0]
+	for _, d := range dets {
+		keep := true
+		for _, s := range spans {
+			if d.Start < s.End && s.Start < d.End && !withinAny(d, open) {
+				keep = false
+				break
+			}
+		}
+		if keep {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func withinAny(d Detection, spans []tokenstore.Span) bool {
+	for _, s := range spans {
+		if s.Start <= d.Start && d.End <= s.End {
+			return true
+		}
+	}
+	return false
+}
+
 // resolveOverlaps sorts detections by start position (longest match first
 // among ties) and greedily keeps only non-overlapping ones: later,
 // shorter, or later-starting matches that overlap an already-accepted
@@ -568,6 +977,12 @@ func resolveOverlaps(dets []Detection) []Detection {
 		if c := cmp.Compare(a.Start, b.Start); c != 0 {
 			return c
 		}
+		if a.exact != b.exact {
+			if a.exact {
+				return -1
+			}
+			return 1
+		}
 		return cmp.Compare(b.End-b.Start, a.End-a.Start) // longest match first
 	})
 
@@ -582,7 +997,7 @@ func resolveOverlaps(dets []Detection) []Detection {
 	return accepted
 }
 
-// Every detokenize pattern below (domainTokenRe, emailLocalTokenRe,
+// Every detokenize pattern below (domainTokenCore, emailLocalTokenCore,
 // tokenPatterns, intlPhoneTokenRe) that anchors on a leading boundary at
 // all uses the same underscore-safe boundary as domainLabelUnicodeRe in unicode_domain.go
 // (never a bare \b) and no trailing one. Both asymmetries were found
@@ -593,9 +1008,9 @@ func resolveOverlaps(dets []Detection) []Detection {
 //     filename like "hdr_tok<hex>.com", a genuinely common pattern) never
 //     got a \b to fire on, and detokenization silently skipped it
 //     entirely: the raw token, not the real value, reached the
-//     operator's own terminal. See wrapDetokenizeBoundary's doc comment
-//     for the fix, the same capture-group workaround domainLabelUnicodeRe uses (RE2
-//     has no lookbehind).
+//     operator's own terminal. RE2 has no lookbehind, so the boundary is
+//     checked in code on the character before each match; see
+//     boundaryCore in detokenize_gate.go.
 //   - Trailing: a model reusing an already-known token to construct a new
 //     compound identifier (e.g. taking a known "tok-blocked-<hash>" for
 //     "widgetcorp" and writing "tok-blocked-<hash>subsidiary.example" to
@@ -612,16 +1027,16 @@ func resolveOverlaps(dets []Detection) []Detection {
 //     hex/digit characters that ISN'T actually one of this tool's own
 //     minted tokens by coincidence is astronomically unlikely.
 //
-// domainTokenRe matches just the org-token itself, "tok" + 16 hex chars,
+// domainTokenCore matches just the org-token itself, "tok" + 16 hex chars,
 // with none of its trailing preserved-suffix labels captured. Unlike
 // the other token patterns below, the domain token needs custom
 // detokenize logic (see detokenizeDomainTokens), because the number of
 // trailing labels to consume (".com" is one, ".co.uk" is two) depends on
 // the real value being restored, not on anything visible in the token
 // text itself.
-var domainTokenRe = regexp.MustCompile(`(?:^|[^0-9A-Za-z])(` + regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16})`)
+var domainTokenCore = splitBoundary(`\b` + regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}`)
 
-// emailLocalTokenRe also needs custom handling, not the generic
+// emailLocalTokenCore also needs custom handling, not the generic
 // tokenPatterns loop: its stored "real" value is the FULL lowercased
 // email address, not just the local part (see redact.emailDetector;
 // keying by the whole address is what stops two different mailboxes at
@@ -629,15 +1044,22 @@ var domainTokenRe = regexp.MustCompile(`(?:^|[^0-9A-Za-z])(` + regexp.QuoteMeta(
 // the looked-up value in place of just the local-part span would paste
 // the whole "local@domain" where only "local" belongs, duplicating the
 // domain that the domain-token pass already restored beside it.
-var emailLocalTokenRe = regexp.MustCompile(`(?:^|[^0-9A-Za-z])(` + regexp.QuoteMeta(tokenstore.TokenEmailLocalPrefix) + `[0-9a-f]{12})`)
+var emailLocalTokenCore = splitBoundary(`\b` + regexp.QuoteMeta(tokenstore.TokenEmailLocalPrefix) + `[0-9a-f]{12}`)
+
+// The same two in capitals. A model writes a Kerberos realm or a Windows
+// domain that way. Only the full length counts, and only one that is in
+// the store, so no ordinary text is touched.
+var (
+	upperDomainTokenCore = boundaryCore{re: regexp.MustCompile(`TOK[0-9A-F]{16}`), boundary: true}
+	upperEmailLocalCore  = boundaryCore{re: regexp.MustCompile(`USER-[0-9A-F]{12}`), boundary: true}
+)
 
 // tokenPatterns match this tool's own generated token formats that are
-// fully self-contained: a straight regex match is the whole token, so
-// plain ReplaceAllStringFunc is enough. Domain, email-local, IPv4, IPv6,
-// and international-phone tokens are NOT here: those carry a preserved-
-// structure piece of variable length or position (see the dedicated
-// detokenizeXxx methods below) that a single fixed-shape pattern can't
-// express.
+// fully self-contained: a match is the whole token. Domain, email-local,
+// IPv4, IPv6, and international-phone tokens are NOT here: those carry a
+// preserved-structure piece of variable length or position (see the
+// dedicated detokenizeXxx methods below) that a single fixed-shape
+// pattern can't express.
 var tokenPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\b\d{3}-` + regexp.QuoteMeta(tokenstore.TokenPhonePrefix) + `\d{2}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenJWTPrefix) + `[0-9a-f]{8}\.[0-9a-f]{32}\.[0-9a-f]{32}`),
@@ -672,90 +1094,14 @@ var tokenPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenAnthropicPrefix) + `[0-9a-f]{88}AA`),
 	regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(tokenstore.TokenRazorpayPrefix) + `[0-9a-f]{10}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenItsdangerousPrefix) + `[0-9a-f]{32}`),
-	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenCustomBlockPrefix) + `[0-9a-f]{32}`),
+	// No leading boundary: a block rule matches inside a word ("acme" in
+	// "myacme"), so this tool itself writes the token glued to letters
+	// ("mytok-blocked-<hex>"), and with a boundary it was never restored.
+	regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenCustomBlockPrefix) + `[0-9a-f]{32}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenPasswordHashPrefix) + `[0-9a-f]{48}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenADMachineAccountPrefix) + `[0-9a-f]{12}\$`),
 	regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenGPPCPasswordPrefix) + `[0-9a-f]{48}`),
 	regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenPasswordPrefix) + `[0-9a-f]{24}`),
-}
-
-// wrapDetokenizeBoundary rewrites one tokenPatterns entry's source into
-// a self-contained alternative for combinedTokenPatternRe: a leading \b
-// (if present) is replaced with the same underscore-safe boundary
-// domainLabelUnicodeRe uses in unicode_domain.go (RE2 treats "_" as a word character, so a
-// bare \b never fires between an underscore and this token's first
-// character; see this file's doc comment above domainTokenRe), and
-// EVERY pattern gets its own capture group around its actual content,
-// whether or not it needed a boundary rewrite. That uniformity is what
-// lets replaceFirstNonEmptyGroup below identify, for any match anywhere
-// in the combined alternation, exactly which captured span is the real
-// token text: group 0 (the whole match) may also include a consumed
-// boundary character ahead of it, which must NOT be treated as part of
-// the token.
-//
-// The capture group also still gives every sub-pattern its own group
-// boundary for the (?i) case-insensitive-flag-scoping reason the
-// previous non-capturing-group version existed for (RE2 scopes an
-// inline flag to its enclosing group; without one, Razorpay's leading
-// "(?i)" would silently apply to every pattern listed after it too).
-func wrapDetokenizeBoundary(pattern string) string {
-	if rest, ok := strings.CutPrefix(pattern, `\b`); ok {
-		return `(?:^|[^0-9A-Za-z])(` + rest + `)`
-	}
-	return `(` + pattern + `)`
-}
-
-// combinedTokenPatternRe merges every tokenPatterns entry into ONE
-// compiled alternation so Detokenize does a single full-text scan
-// instead of one pass per credential format; every sub-pattern's
-// callback is identical (just store.LookupReal, nothing
-// pattern-specific), so there's no need for separate passes at all.
-var combinedTokenPatternRe = regexp.MustCompile(func() string {
-	parts := make([]string, len(tokenPatterns))
-	for i, re := range tokenPatterns {
-		parts[i] = wrapDetokenizeBoundary(re.String())
-	}
-	return strings.Join(parts, "|")
-}())
-
-// replaceFirstNonEmptyGroup finds every match of re in text and replaces
-// EACH with repl(capturedText), where capturedText comes from the first
-// capture group that actually matched (exactly one fires per match, by
-// construction; see wrapDetokenizeBoundary). Everything outside that
-// group, including a consumed boundary character ahead of it, which
-// group 0 (the whole match) spans but the token's own group doesn't,
-// is copied through unchanged. Needed instead of the stdlib's
-// ReplaceAllStringFunc (which always hands the callback the WHOLE
-// match) because these patterns can consume a boundary character ahead
-// of the real token as part of matching "a non-alnum character counts
-// as a boundary, not just \b's narrower definition."
-func replaceFirstNonEmptyGroup(re *regexp.Regexp, text string, repl func(string) string) string {
-	matches := re.FindAllStringSubmatchIndex(text, -1)
-	if matches == nil {
-		return text
-	}
-	var sb strings.Builder
-	last := 0
-	for _, m := range matches {
-		if m[0] < last {
-			continue // overlapped a previous match; skip
-		}
-		groupStart, groupEnd := -1, -1
-		for g := 1; 2*g+1 < len(m); g++ {
-			if m[2*g] != -1 {
-				groupStart, groupEnd = m[2*g], m[2*g+1]
-				break
-			}
-		}
-		if groupStart == -1 {
-			continue // shouldn't happen -- every alternative wraps its content in exactly one group
-		}
-		sb.WriteString(text[last:groupStart])
-		sb.WriteString(repl(text[groupStart:groupEnd]))
-		last = groupEnd
-	}
-	sb.WriteString(text[last:])
-	return sb.String()
 }
 
 // intlPhoneTokenRe matches a preserved-country-code international phone
@@ -776,9 +1122,12 @@ var intlPhoneTokenRe = regexp.MustCompile(`\+\d{1,3}-` + regexp.QuoteMeta(tokens
 // Group 1 is the network token as stored, in any of its three ranges
 // (see tokenstore.ipNetworkToken): "198.18.<n>", "198.19.<n>" or
 // "240.<a>.<b>". Group 2 is the host octet.
-var ipNetworkTokenRe = regexp.MustCompile(`\b((?:` +
+//
+// It has no boundary of its own: it takes apart what ipNetworkTokenCores,
+// which check for one, have matched.
+var ipNetworkTokenRe = regexp.MustCompile(`((?:` +
 	regexp.QuoteMeta(tokenstore.TokenIPNetworkPrefix) + `|` + regexp.QuoteMeta(tokenstore.TokenIPNetworkPrefix2) + `)\d{1,3}|` +
-	regexp.QuoteMeta(tokenstore.TokenIPNetworkOverflowPrefix) + `\d{1,3}\.\d{1,3})\.(\d{1,3})\b`)
+	regexp.QuoteMeta(tokenstore.TokenIPNetworkOverflowPrefix) + `\d{1,3}\.\d{1,3})\.(\d{1,3})`)
 
 // ipv6TokenCandidateRe finds anything starting with the fixed IPv6 token
 // prefix and greedily consumes the rest of a plausible address. Unlike
@@ -800,13 +1149,166 @@ var ipv6TokenCandidateRe = regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenI
 // against a fake hostname, which is visibly wrong to the operator, not a
 // silent PII leak.
 func (e *Engine) Detokenize(text string) string {
+	if hasDotForm(text) {
+		text = e.detokenizeEscapedDots(text)
+	}
+	return e.detokenizeText(text)
+}
+
+// escapedDotsRe finds a dotted name, for one written with its dots
+// escaped, as in a regex or sed pattern ("portal\.acme\.com",
+// "10\.20\.30\.40"), or escaped twice inside a JSON string, or defanged, as
+// reports write a hostile host ("acme[.]com"). Hand-written ones often
+// miss a dot ("10\.20.30\.40"), so each may be plain; a match with only
+// plain dots is no concern of this pass. The detectors need plain dots, so
+// such a name went out as written.
+var escapedDotsRe = regexp.MustCompile(`[A-Za-z0-9-]+(?:` + dotForms + `[A-Za-z0-9-]+)+`)
+
+const dotForms = `(?:\\{0,2}\.|\[\.\]|\[dot\])`
+
+var dotFormRe = regexp.MustCompile(dotForms)
+
+// hasDotForm reports whether text may hold a name for this pass.
+func hasDotForm(text string) bool {
+	return strings.Contains(text, `\.`) || strings.Contains(text, "[.]") || strings.Contains(text, "[dot]")
+}
+
+// splitDots returns name with plain dots, and each dot as it was written.
+func splitDots(name string) (plain string, dots []string) {
+	return dotFormRe.ReplaceAllString(name, "."), dotFormRe.FindAllString(name, -1)
+}
+
+// joinDots is the reverse: name with its dots written as in dots, in
+// order. A name that now has another number of them can take them only if
+// they are all alike; otherwise ok is false.
+func joinDots(name string, dots []string) (written string, ok bool) {
+	if strings.Count(name, ".") != len(dots) {
+		for _, d := range dots {
+			if d != dots[0] {
+				return "", false
+			}
+		}
+		return strings.ReplaceAll(name, ".", dots[0]), true
+	}
+	var b strings.Builder
+	for _, d := range dots {
+		label, rest, _ := strings.Cut(name, ".")
+		b.WriteString(label + d)
+		name = rest
+	}
+	b.WriteString(name)
+	return b.String(), true
+}
+
+// tokenizeEscapedDots tokenizes each escapedDotsRe run with its dots
+// unescaped, then escapes the result's dots the same way. detokenizing
+// it (see detokenizeEscapedDots) gives the original back. It also
+// returns the kept values of the runs it tokenized (see anyKnownNow). An
+// error means a value was found that could not be replaced; the caller
+// must block the text, as for the same value written with plain dots.
+func (e *Engine) tokenizeEscapedDots(text string) (string, []string, error) {
+	var kept []string
+	var firstErr error
+	out := escapedDotsRe.ReplaceAllStringFunc(text, func(m string) string {
+		if firstErr != nil || !hasDotForm(m) {
+			return m
+		}
+		plain, escapes := splitDots(m)
+		out, k, err := e.tokenizeKept(plain)
+		if err != nil {
+			firstErr = err
+			return m
+		}
+		if out == plain {
+			return m
+		}
+		escaped, ok := joinDots(out, escapes)
+		if real := e.Detokenize(m); !ok || !strings.EqualFold(e.Detokenize(escaped), real) {
+			// Something in it was found but would not come back the same
+			// this way. Replace the run as one opaque value, which does.
+			whole, _, err := e.applyDetections(m, []Detection{simpleDetection(0, len(m), real, tokenstore.EntityCustomBlock)})
+			if err != nil {
+				firstErr = err
+				return m
+			}
+			return whole
+		}
+		kept = append(kept, k...)
+		return escaped
+	})
+	if firstErr != nil {
+		return "", nil, firstErr
+	}
+	return out, kept, nil
+}
+
+// escapedDotRunCore finds a domain or IPv4 placeholder written with its
+// dots escaped, as a model writes it in a regex or sed pattern
+// ("tok<hex>\.com", "198\.18\.0\.40"), or escaped twice inside a JSON
+// string. The plain passes would restore "tok<hex>" alone and leave the
+// echoed "\.com" after the real domain ("acme.com\.com"). As in
+// escapedDotsRe, not every dot need be escaped. Bounded, as no
+// placeholder's name has more labels.
+var escapedDotRunCore = boundaryCore{re: regexp.MustCompile(`(?:` + regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}|TOK[0-9A-F]{16}|198|240)(?:` + dotForms + `[A-Za-z0-9-]+){1,12}`), boundary: true}
+
+// detokenizeEscapedDots restores each escapedDotRunCore run with its dots
+// unescaped, then escapes the restored value's dots the same way.
+func (e *Engine) detokenizeEscapedDots(text string) string {
+	return replaceSpans(text, coreMatches(escapedDotRunCore, text), func(m string) string {
+		if !hasDotForm(m) {
+			return m
+		}
+		plain, escapes := splitDots(m)
+		restored := e.detokenizeText(plain)
+		if restored == plain {
+			return m
+		}
+		if escaped, ok := joinDots(restored, escapes); ok {
+			return escaped
+		}
+		return m
+	})
+}
+
+// macTokenCore is a MAC placeholder in any of the forms macDetector writes,
+// and in either letter case.
+var macTokenCore = boundaryCore{re: regexp.MustCompile(`(?i)02(?::00:00:[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}|-00-00-[0-9a-f]{2}-[0-9a-f]{2}-[0-9a-f]{2}|00\.00[0-9a-f]{2}\.[0-9a-f]{4})`), boundary: true, end: true}
+
+// detokenizeMACs restores MAC addresses, written as the placeholder is.
+func (e *Engine) detokenizeMACs(text string, dbg *debuglog.Logger) string {
+	if !strings.Contains(text, "02:00:00:") && !strings.Contains(text, "02-00-00-") && !strings.Contains(text, "0200.00") {
+		return text
+	}
+	return replaceSpans(text, coreMatches(macTokenCore, text), func(m string) string {
+		mac, _ := canonicalMAC(m)
+		real, ok := e.store.LookupReal(mac)
+		if !ok {
+			return m
+		}
+		real = writeMACLike(real, m)
+		dbg.Replacement("detokenize", "mac", real, m)
+		return real
+	})
+}
+
+func (e *Engine) detokenizeText(text string) string {
 	dbg := e.debug.Load()
+	if hasLDAPName(text) {
+		text = e.detokenizeLDAPNames(text, dbg)
+	}
 	text = e.detokenizeDomainTokens(text, dbg)
 	text = e.detokenizeEmailLocalTokens(text, dbg)
+	text = e.detokenizeIPv4Wildcards(text, dbg)
 	text = e.detokenizeIPv4Tokens(text, dbg)
+	text = e.detokenizeDashedIPv4Tokens(text, dbg)
 	text = e.detokenizeIPv6Tokens(text, dbg)
 	text = e.detokenizeIntlPhoneTokens(text, dbg)
-	text = replaceFirstNonEmptyGroup(combinedTokenPatternRe, text, func(tok string) string {
+	text = e.detokenizeMACs(text, dbg)
+	mask := tokenPatternMask(text) // see detokenize_gate.go
+	if mask == 0 {
+		return text
+	}
+	text = replaceSpans(text, tokenMatches(text, mask), func(tok string) string {
 		real, ok := e.store.LookupReal(tok)
 		if !ok {
 			return tok
@@ -826,21 +1328,78 @@ func (e *Engine) Detokenize(text string) string {
 // before the request that could produce this response was ever sent, so
 // there's nothing here Claude could echo that isn't already a known,
 // exact, complete string.
+//
+// A defanged placeholder ("tok<hex>[.]com") is written with brackets, at
+// which text is cut otherwise, so one still arriving is held back here.
 func (e *Engine) SafeFlushPoint(buf []byte) int {
-	return e.store.SafeFlushPoint(buf)
+	n := e.store.SafeFlushPoint(buf)
+	from := max(0, len(buf)-maxDefangedLen)
+	if tail := buf[from:]; bytes.IndexByte(tail, '[') >= 0 {
+		if loc := defangedTailRe.FindIndex(tail); loc != nil {
+			n = min(n, from+loc[0])
+		}
+	}
+	return n
+}
+
+const maxDefangedLen = 200
+
+// defangedTailRe is a defanged placeholder at the end of a text, whole or
+// up to any point after its first bracket.
+var defangedTailRe = regexp.MustCompile(`(?:` + regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}|TOK[0-9A-F]{16}|198|240)(?:(?:\.|\[\.\]|\[dot\])[A-Za-z0-9-]+){0,12}(?:\.|\[(?:\.\]?|d(?:o(?:t\]?)?)?)?)?$`)
+
+// KeepWholeSpans moves a flush point n back to the start of any
+// complete known span in buf that it would cut. A caller that lowers
+// SafeFlushPoint's answer (to a word boundary, say) can land inside a
+// span SafeFlushPoint itself let through whole: a PEM placeholder
+// ("...REDACTED PRIVATE KEY-----") holds spaces, and its closing
+// "-----" is also how the next one would begin, so a word-boundary cut
+// split it into "...PRIVATE " and "KEY-----", neither restorable.
+func (e *Engine) KeepWholeSpans(buf []byte, n int) int {
+	if n <= 0 || n >= len(buf) {
+		return n
+	}
+	for _, sp := range e.store.AlreadyTokenizedSpans(string(buf)) {
+		if sp.Start < n && n < sp.End {
+			n = sp.Start
+		}
+	}
+	// Placeholders written another way than registered: with escaped dots
+	// ("198\.18\.0\.40", where an email's local part is then on its own)
+	// or as a wildcard ("198.18.0.*").
+	for _, re := range []*regexp.Regexp{escapedDotRunCore.re, ipNetworkWildcardCore.re, emailLocalTokenCore.re, upperEmailLocalCore.re, upperDomainTokenCore.re, ldapTokenRe} {
+		for _, loc := range re.FindAllIndex(buf, -1) {
+			if loc[0] < n && n < loc[1] {
+				n = loc[0]
+			}
+		}
+	}
+	return n
+}
+
+// isASCIILetter reports whether c is an ASCII letter.
+func isASCIILetter(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
 }
 
 // detokenizeEmailLocalTokens restores "user-<hex>" to the real local
 // part alone. The stored value behind the token is the full lowercased
-// email address (see emailLocalTokenRe for why), so this extracts just
+// email address (see emailLocalTokenCore for why), so this extracts just
 // the piece before "@" rather than substituting the whole thing, which
 // would duplicate the domain the domain-token pass already restores next
 // to it.
 func (e *Engine) detokenizeEmailLocalTokens(text string, dbg *debuglog.Logger) string {
-	return replaceFirstNonEmptyGroup(emailLocalTokenRe, text, func(tok string) string {
-		real, ok := e.store.LookupReal(tok)
+	cands := emailLocalTokenCore.candidates(text, 0, nil)
+	if strings.Contains(text, "USER-") {
+		cands = upperEmailLocalCore.candidates(text, 1, cands)
+	}
+	return replaceSpans(text, pickMatches(cands), func(tok string) string {
+		real, ok := e.store.LookupReal(strings.ToLower(tok))
 		if !ok {
 			return tok
+		}
+		if tok != strings.ToLower(tok) {
+			real = strings.ToUpper(real)
 		}
 		dbg.Replacement("detokenize", "email_local", real, tok)
 		if at := strings.LastIndexByte(real, '@'); at != -1 {
@@ -854,11 +1413,76 @@ func (e *Engine) detokenizeEmailLocalTokens(text string, dbg *debuglog.Logger) s
 // "<a>.<b>.<c>.<host>": the network portion is looked up, the host
 // octet is carried straight through from the match, unchanged.
 func (e *Engine) detokenizeIPv4Tokens(text string, dbg *debuglog.Logger) string {
-	return ipNetworkTokenRe.ReplaceAllStringFunc(text, func(m string) string {
+	if !strings.Contains(text, tokenstore.TokenIPNetworkPrefix) && !strings.Contains(text, tokenstore.TokenIPNetworkPrefix2) &&
+		!strings.Contains(text, tokenstore.TokenIPNetworkOverflowPrefix) {
+		return text
+	}
+	var cands []tokenSpan
+	for i, c := range ipNetworkTokenCores {
+		cands = c.candidates(text, i, cands)
+	}
+	return replaceSpans(text, pickMatches(cands), func(m string) string {
 		sub := ipNetworkTokenRe.FindStringSubmatch(m)
 		netToken := sub[1]
 		if realNet, ok := e.store.LookupReal(netToken); ok {
 			real := realNet + "." + sub[2]
+			dbg.Replacement("detokenize", "ip_network", real, m)
+			return real
+		}
+		return m
+	})
+}
+
+// ipNetworkWildcardCore is a network placeholder followed by ".*", the
+// form ipv4WildcardRe's detections take ("198.18.0.*").
+var ipNetworkWildcardCore = boundaryCore{re: regexp.MustCompile(`(?:` +
+	regexp.QuoteMeta(tokenstore.TokenIPNetworkPrefix) + `|` + regexp.QuoteMeta(tokenstore.TokenIPNetworkPrefix2) + `)\d{1,3}\.\*|` +
+	regexp.QuoteMeta(tokenstore.TokenIPNetworkOverflowPrefix) + `\d{1,3}\.\d{1,3}\.\*`), boundary: true}
+
+// detokenizeIPv4Wildcards restores a network placeholder written as a
+// wildcard range to the real network, keeping the ".*".
+func (e *Engine) detokenizeIPv4Wildcards(text string, dbg *debuglog.Logger) string {
+	if !strings.Contains(text, ".*") {
+		return text
+	}
+	return replaceSpans(text, coreMatches(ipNetworkWildcardCore, text), func(m string) string {
+		netToken := strings.TrimSuffix(m, ".*")
+		if realNet, ok := e.store.LookupReal(netToken); ok {
+			dbg.Replacement("detokenize", "ip_network", realNet+".*", m)
+			return realNet + ".*"
+		}
+		return m
+	})
+}
+
+// ipNetworkTokenCores match what ipNetworkTokenRe matches, one placeholder
+// range each, so Go's matcher can jump to the fixed start; see
+// boundaryCore. A "_" on either side is a boundary: the placeholder may
+// stand in a file name ("nmap_198.18.0.3.xml", "198.18.0.3_scan.txt").
+var ipNetworkTokenCores = []boundaryCore{
+	{re: regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenIPNetworkPrefix) + `\d{1,3}\.\d{1,3}`), boundary: true, end: true},
+	{re: regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenIPNetworkPrefix2) + `\d{1,3}\.\d{1,3}`), boundary: true, end: true},
+	{re: regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenIPNetworkOverflowPrefix) + `\d{1,3}\.\d{1,3}\.\d{1,3}`), boundary: true, end: true},
+}
+
+// ipNetworkDashedTokenRe is ipNetworkTokenRe with dashes for dots: an
+// IPv4 placeholder written into a host label ("ip-198-18-0-40.ec2…"; see
+// withHostIP).
+var ipNetworkDashedTokenRe = regexp.MustCompile(`((?:198-18-|198-19-)\d{1,3}|240-\d{1,3}-\d{1,3})-(\d{1,3})\b`)
+
+var ipNetworkDashedTokenCore = boundaryCore{re: ipNetworkDashedTokenRe, word: true}
+
+// detokenizeDashedIPv4Tokens restores a dashed IPv4 placeholder to the
+// real address, dashed the same way. Text with no "198-1" or "240-" in
+// it, nearly all of it, skips the regex.
+func (e *Engine) detokenizeDashedIPv4Tokens(text string, dbg *debuglog.Logger) string {
+	if !strings.Contains(text, "198-1") && !strings.Contains(text, "240-") {
+		return text
+	}
+	return replaceSpans(text, coreMatches(ipNetworkDashedTokenCore, text), func(m string) string {
+		sub := ipNetworkDashedTokenRe.FindStringSubmatch(m)
+		if realNet, ok := e.store.LookupReal(strings.ReplaceAll(sub[1], "-", ".")); ok {
+			real := strings.ReplaceAll(realNet, ".", "-") + "-" + sub[2]
 			dbg.Replacement("detokenize", "ip_network", real, m)
 			return real
 		}
@@ -879,24 +1503,34 @@ func (e *Engine) detokenizeIPv4Tokens(text string, dbg *debuglog.Logger) string 
 // generator originally minted can be reconstructed byte-for-byte.
 func (e *Engine) detokenizeIPv6Tokens(text string, dbg *debuglog.Logger) string {
 	return ipv6TokenCandidateRe.ReplaceAllStringFunc(text, func(m string) string {
-		addr, err := netip.ParseAddr(m)
-		if err != nil {
-			return m // over-matched a trailing character or similar; not a fully valid address
+		// A log's "address: message" colon follows the placeholder; see
+		// ipv6Detector. Restore the address and keep the colon.
+		if strings.HasSuffix(m, ":") && !strings.HasSuffix(m, "::") {
+			return e.detokenizeIPv6Token(m[:len(m)-1], dbg) + ":"
 		}
-		b := addr.As16()
-		netToken := fmt.Sprintf("%s%02x%02x:%02x%02x", tokenstore.TokenIPv6NetworkPrefix, b[4], b[5], b[6], b[7])
-		realNetHex, ok := e.store.LookupReal(netToken)
-		if !ok {
-			return m
-		}
-		full := hexToIPv6Groups(realNetHex) + ":" + formatIPv6Groups(b[8:])
-		result := full
-		if realAddr, err := netip.ParseAddr(full); err == nil {
-			result = realAddr.String()
-		}
-		dbg.Replacement("detokenize", "ipv6_network", result, m)
-		return result
+		return e.detokenizeIPv6Token(m, dbg)
 	})
+}
+
+// detokenizeIPv6Token restores one IPv6 placeholder m, or returns m.
+func (e *Engine) detokenizeIPv6Token(m string, dbg *debuglog.Logger) string {
+	addr, err := netip.ParseAddr(m)
+	if err != nil {
+		return m // over-matched a trailing character or similar; not a fully valid address
+	}
+	b := addr.As16()
+	netToken := fmt.Sprintf("%s%02x%02x:%02x%02x", tokenstore.TokenIPv6NetworkPrefix, b[4], b[5], b[6], b[7])
+	realNetHex, ok := e.store.LookupReal(netToken)
+	if !ok {
+		return m
+	}
+	full := hexToIPv6Groups(realNetHex) + ":" + formatIPv6Groups(b[8:])
+	result := full
+	if realAddr, err := netip.ParseAddr(full); err == nil {
+		result = realAddr.String()
+	}
+	dbg.Replacement("detokenize", "ipv6_network", result, m)
+	return result
 }
 
 // detokenizeIntlPhoneTokens restores "+<cc>-555-<nnnn>" to the real E.164
@@ -917,6 +1551,9 @@ func (e *Engine) detokenizeIPv6Tokens(text string, dbg *debuglog.Logger) string 
 // below restores just the "555-01XX" portion via its own dedicated
 // regex, keeping the literal prefix intact instead of swallowing it.
 func (e *Engine) detokenizeIntlPhoneTokens(text string, dbg *debuglog.Logger) string {
+	if !strings.Contains(text, tokenstore.TokenIntlPhonePrefix) {
+		return text
+	}
 	return intlPhoneTokenRe.ReplaceAllStringFunc(text, func(m string) string {
 		i := strings.Index(m, tokenstore.TokenIntlPhonePrefix)
 		if i == -1 {
@@ -959,7 +1596,11 @@ func hexToIPv6Groups(h string) string {
 // looks the real value up first, then checks how much of the text
 // immediately following the token matches that value's own suffix.
 func (e *Engine) detokenizeDomainTokens(text string, dbg *debuglog.Logger) string {
-	matches := domainTokenRe.FindAllStringSubmatchIndex(text, -1)
+	cands := domainTokenCore.candidates(text, 0, nil)
+	if strings.Contains(text, "TOK") {
+		cands = upperDomainTokenCore.candidates(text, 1, cands)
+	}
+	matches := pickMatches(cands)
 	if matches == nil {
 		return text
 	}
@@ -969,8 +1610,8 @@ func (e *Engine) detokenizeDomainTokens(text string, dbg *debuglog.Logger) strin
 	for _, m := range matches {
 		// m[2],m[3] is capture group 1 -- the token itself, excluding
 		// whatever boundary character group 0 (the whole match) may have
-		// consumed ahead of it. See domainTokenRe's doc comment.
-		start, tokEnd := m[2], m[3]
+		// consumed ahead of it. See domainTokenCore's doc comment.
+		start, tokEnd := m.start, m.end
 		if start < last {
 			continue // overlapped a previous (extended) match; skip
 		}
@@ -978,8 +1619,14 @@ func (e *Engine) detokenizeDomainTokens(text string, dbg *debuglog.Logger) strin
 		end := tokEnd
 		replacement := tok // fail open: unrecognized token stays literal
 
-		if real, ok := e.store.LookupReal(tok); ok {
+		if real, ok := e.store.LookupReal(strings.ToLower(tok)); ok {
+			// Written in capitals, as for a Kerberos realm, it is restored
+			// in capitals.
+			if tok != strings.ToLower(tok) {
+				real = strings.ToUpper(real)
+			}
 			replacement = real
+			real = strings.ToLower(real)
 			suffix := ""
 			if parts, ok := splitTenantSubdomainSaaS(real); ok {
 				suffix = parts.suffix
@@ -1003,10 +1650,24 @@ func (e *Engine) detokenizeDomainTokens(text string, dbg *debuglog.Logger) strin
 				// onto the wire, without needing to have stored it
 				// separately.
 				suffix = parts.suffix
+			} else if _, rest, ok := strings.Cut(real, "."); ok {
+				// A block-listed name on a suffix the public list does
+				// not know ("acmecorp.test"): the block rules split it
+				// at its first dot (NewDomainBackstop), so the placeholder
+				// carries everything after that dot.
+				suffix = rest
 			}
 			if suffix != "" {
 				echoed := "." + suffix
-				if strings.HasPrefix(text[end:], echoed) {
+				// Only a whole suffix: "tok….company" must not lose
+				// ".com" and come back as "acmecorp.company". Only a
+				// letter continues it, since a suffix never goes on
+				// with a digit: "tok….com-subs.txt" and "tok….com1" are
+				// the suffix followed by something else.
+				if after := text[end:]; len(after) >= len(echoed) && strings.EqualFold(after[:len(echoed)], echoed) &&
+					(len(after) == len(echoed) || !isASCIILetter(after[len(echoed)]) || startsWithScheme(after[len(echoed):])) {
+					// The ending as the model wrote it: "tok<hex>.COM".
+					replacement = replacement[:len(replacement)-len(echoed)] + after[:len(echoed)]
 					end += len(echoed)
 				}
 			}

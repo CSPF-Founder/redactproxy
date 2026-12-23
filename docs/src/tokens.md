@@ -76,7 +76,7 @@ process can hold tokens.db open at a time; type "show" directly into that
 proxy's own terminal instead
 ```
 
-Stopping the proxy to fix a mapping would drop whatever Claude Code
+Stopping the proxy to fix a mapping would drop whatever agent
 request is in flight and force it to time out. So the proxy reads
 commands from its own stdin instead, operating on the store it already
 has open.
@@ -109,15 +109,21 @@ CLI, so they behave identically. Two differences worth knowing:
 
 - The console's `block`/`allow` are the simplified form. Everything
   after the verb is one literal value, so `rules block XYZ Another Corp`
-  works without quoting, but there is no `--regex`, `--domain` or
-  `--note`. Use the standalone CLI in a second terminal for those.
+  works without quoting (one pair of quotes around the value, typed
+  from habit, is removed), but there is no `--regex`, `--domain` or
+  `--note`, and no `--engagement` or `--data-dir` (the console always
+  works on its own proxy's engagement). The console refuses any of
+  these, wherever they appear in the line, rather than saving them as
+  text. Use the standalone CLI in a second terminal for those.
 - `rules` commands would work from another terminal anyway, since
   `rules.json` is not lock-held. They are here for parity. The token
   commands are the ones that genuinely need the console.
 
 The console only activates when stdin is a real terminal. A
-`nohup`/systemd/background launch never treats redirected or piped stdin
-as commands.
+`nohup`/systemd launch never treats redirected or piped stdin as
+commands. A proxy started with `&` keeps serving requests in the
+background, and its console starts reading once you bring it back with
+`fg`.
 
 ## Reading the log lines
 
@@ -125,11 +131,16 @@ The proxy logs to stderr. Warnings and errors are printed in red when
 stderr is a terminal, because the ones that matter are easy to miss
 otherwise. The ones worth reacting to:
 
-- `current directory matches a block-list pattern and WILL be sent to
-  the upstream API unredacted`: your folder is named after the client.
-  See [Known gaps](./security/gaps.md).
+- `current directory matches a block-list pattern`: your folder is named
+  after the client. With Claude Code the message goes on `and WILL be sent
+  to the upstream API unredacted`; with OpenCode on the Messages API it
+  says that requests from there are refused, or sent if the proxy runs
+  with `--allow-unscanned-system`.
+  See [Coverage and limits](./security/gaps.md).
 - `detection category disabled: real values in this category will NOT be
   redacted`: a detector is off, either from `rules.json` or `--disable`.
+  Secrets it already replaced stay redacted; see
+  [Turning detectors on and off](./rules.md#turning-detectors-on-and-off).
 - `allowlist category disabled: values normally exempted by this
   allowlist will now be redacted instead`: the inverted case, more gets
   redacted rather than less.

@@ -1,10 +1,14 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/CSPF-Founder/redactproxy/internal/redact"
 	"github.com/CSPF-Founder/redactproxy/internal/rules"
@@ -24,6 +28,22 @@ func warnDroppedCategories(dropped []string) {
 		fmt.Fprintf(os.Stderr, "note: rules.json had a category %q this build doesn't recognize, so it was dropped. If it was meant to match an existing category, check for a typo (case matters) and run the command again. Otherwise this is expected, and the category was retired in a newer build. See `redactproxy rules show` for the current list.\n", key)
 	}
 }
+
+// withRulesLock is rules.WithLock for a command: what fn writes to out is
+// printed once the lock is released. Printing can end the process (a
+// closed pipe, as in "rules show | head"), which must not happen halfway
+// through a change.
+func withRulesLock(path string, fn func(out io.Writer) error) error {
+	var out bytes.Buffer
+	err := rules.WithLock(path, func() error { return fn(&out) })
+	if _, werr := os.Stdout.Write(out.Bytes()); err == nil {
+		err = werr
+	}
+	return err
+}
+
+func sayf(out io.Writer, format string, args ...any) { _, _ = fmt.Fprintf(out, format, args...) } // a buffer, or stdout
+func sayln(out io.Writer, args ...any)               { _, _ = fmt.Fprintln(out, args...) }
 
 // runRules implements `redactproxy rules <subcommand>`. Two clearly
 // separate target kinds, kept as separate commands rather than one
@@ -58,14 +78,16 @@ func runRules(args []string) error {
 		return rulesAdd(args[1:], true)
 	case "remove":
 		return rulesRemove(args[1:])
+	case "attachments", "images", "video", "audio":
+		return rulesMedia(args[0], args[1:])
 	case "-h", "-help", "--help", "help":
 		printRulesUsage()
 		return nil
 	default:
 		if strings.HasPrefix(args[0], "-") {
-			return fmt.Errorf("no rules subcommand given (got the flag %q first); the subcommand (show, validate, enable, disable, block, allow, or remove) must come immediately after \"rules\", before any flags, e.g. \"redactproxy rules show --engagement foo\"", args[0])
+			return fmt.Errorf("no rules subcommand given (got the flag %q first); the subcommand (show, validate, enable, disable, block, allow, remove, attachments, images, video, or audio) must come immediately after \"rules\", before any flags, e.g. \"redactproxy rules show --engagement foo\"", args[0])
 		}
-		return fmt.Errorf("unknown rules subcommand %q (want show, validate, enable, disable, block, allow, or remove; run `redactproxy rules` with no arguments for details)", args[0])
+		return fmt.Errorf("unknown rules subcommand %q (want show, validate, enable, disable, block, allow, remove, attachments, images, video, or audio; run `redactproxy rules` with no arguments for details)", args[0])
 	}
 }
 
@@ -73,7 +95,9 @@ func printRulesUsage() {
 	fmt.Println(`redactproxy rules: inspect or edit a saved rules.json. Changes reach an
 already-running proxy for the same engagement within a couple of seconds, with
 no restart needed, since rules.json isn't lock-held the way tokens.db is. The
-same commands also work typed directly into a running proxy's own console.
+same commands also work typed directly into a running proxy's own console,
+where block and allow take a plain literal value only (no --regex, --domain
+or --note).
 
 There are two kinds of thing you can name here. They're always separate
 commands, never guessed from the argument, since guessing wrong would
@@ -83,16 +107,36 @@ silently do the wrong thing:
   ("allowlist.wellknown_platforms"); see the list ` + "`rules show`" + ` prints.
     redactproxy rules enable  [--engagement NAME] [--data-dir DIR] <category>
     redactproxy rules disable [--engagement NAME] [--data-dir DIR] <category>
+      a bare prefix ("cloud") switches every subcategory under it.
 
   A VALUE: a literal string or (--regex) pattern you add by hand.
-    redactproxy rules block  [--engagement NAME] [--data-dir DIR] [--regex] [--note "..."] <value>
+    redactproxy rules block  [--engagement NAME] [--data-dir DIR] [--regex] [--domain] [--note "..."] <value>
       always redact this: matches ANY text CONTAINING it (case-insensitive
       substring), so "XyzExampleCorp" also catches "XyzExampleCorporation".
+      A --regex value is used as written: case-sensitive unless it starts
+      with (?i). --domain treats the value as a base domain, so its subdomains, emails
+      and URLs get domain-shaped placeholders too.
     redactproxy rules allow  [--engagement NAME] [--data-dir DIR] [--regex] [--note "..."] <value>
       never redact this: matches ONLY this EXACT value (case-insensitive),
-      deliberately narrower than block since this reduces protection.
+      deliberately narrower than block since this reduces protection. A
+      domain also covers the hosts under it ("mylab.internal" covers
+      "box.mylab.internal"); a host covers only that host. A --regex allow
+      entry is used as written (unanchored, case-sensitive) against what a
+      detector found (a domain, email, IP or secret), never a whole host
+      name: "dev" would exempt any of those containing "dev", so anchor it,
+      e.g. '^mylab\.internal$'.
     redactproxy rules remove [--engagement NAME] [--data-dir DIR] <value>
       removes the value from block and/or allow, whichever it's in.
+
+  ATTACHMENTS, IMAGES, VIDEO AND AUDIO: a PDF or another file, an image, a
+  video or a recording, whose contents the proxy cannot read, so cannot
+  redact. Text around and inside attachments is redacted either way.
+    redactproxy rules attachments [--engagement NAME] [--data-dir DIR] allow|block
+    redactproxy rules images      [--engagement NAME] [--data-dir DIR] allow|block
+    redactproxy rules video       [--engagement NAME] [--data-dir DIR] allow|block
+    redactproxy rules audio       [--engagement NAME] [--data-dir DIR] allow|block
+      block (the default) refuses any request carrying one; allow sends
+      them as they are.
 
 Also: ` + "`rules validate`" + ` (checks rules.json without starting the proxy).
 
@@ -144,7 +188,79 @@ func showRulesCore(engagement, path string) error {
 	printEntries("Block", cfg.Block, cfg.Allow, true)
 	fmt.Println()
 	printEntries("Allow", cfg.Allow, cfg.Block, false)
+	fmt.Println()
+	for _, kind := range mediaKindOrder {
+		fmt.Printf("%s: %s\n", mediaKinds[kind].label, mediaSetting(cfg, kind))
+	}
 	return nil
+}
+
+// mediaKindOrder is the order rules show lists the media settings in.
+var mediaKindOrder = []string{"attachments", "images", "video", "audio"}
+
+// mediaKinds are the settings `rules attachments|images|video|audio`
+// change: for each, how rules show describes it, and its field.
+var mediaKinds = map[string]struct {
+	label string
+	field func(*rules.Config) *string
+}{
+	"attachments": {"File attachments (PDFs and other files the proxy cannot redact)", func(c *rules.Config) *string { return &c.Attachments }},
+	"images":      {"Images (screenshots and pictures, which can show client data)", func(c *rules.Config) *string { return &c.Images }},
+	"video":       {"Video (which can show client data)", func(c *rules.Config) *string { return &c.Video }},
+	"audio":       {"Audio (recorded speech, which can name clients and hosts)", func(c *rules.Config) *string { return &c.Audio }},
+}
+
+// mediaSetting is one of cfg's media settings as rules show prints it.
+func mediaSetting(cfg *rules.Config, kind string) string {
+	if rules.MediaBlocked(*mediaKinds[kind].field(cfg)) {
+		return "block (requests carrying one are refused)"
+	}
+	return "allow (sent as they are)"
+}
+
+func rulesMedia(kind string, args []string) error {
+	ef := newEngagementFlags("redactproxy rules " + kind)
+	_, path, err := ef.parse(args, rulesPathFor)
+	if err != nil {
+		return err
+	}
+	if ef.fs.NArg() != 1 {
+		return fmt.Errorf("usage: redactproxy rules %s allow|block; flags must come before the value", kind)
+	}
+	return setMediaCore(path, kind, ef.fs.Arg(0))
+}
+
+// setMediaCore sets one of the engagement's media settings (kind)
+// to value, "allow" or "block". Split out so the running proxy's console
+// can call it too; see showRulesCore.
+func setMediaCore(path, kind, value string) error {
+	mk, ok := mediaKinds[kind]
+	if !ok {
+		return fmt.Errorf("unknown setting %q", kind)
+	}
+	if value != rules.MediaAllow && value != rules.MediaBlock {
+		return fmt.Errorf("%s must be %q or %q, not %q", kind, rules.MediaAllow, rules.MediaBlock, value)
+	}
+	return withRulesLock(path, func(out io.Writer) error {
+		cfg, err := rules.Load(path)
+		if err != nil {
+			return err
+		}
+		// Compared with what is written, so "block" on an unset setting
+		// (block by default) is saved explicitly.
+		field := mk.field(cfg)
+		if *field == value {
+			sayf(out, "%s are already set to %s, nothing to do\n", kind, value)
+			return nil
+		}
+		*field = value
+		if err := cfg.Save(path); err != nil {
+			return err
+		}
+		sayf(out, "%s: %s\n", mk.label, mediaSetting(cfg, kind))
+		sayln(out, "if redactproxy is already running for this engagement, this applies within a couple of seconds, no restart needed")
+		return nil
+	})
 }
 
 // printCategories prints every category's current state, description,
@@ -281,7 +397,7 @@ func toggleCategoryCore(path, category string, enable bool) error {
 	// Whole Load-inspect-modify-Save cycle under one lock; see
 	// rules.WithLock's doc comment for the concurrent-writer data-loss
 	// this closes.
-	return rules.WithLock(path, func() error {
+	return withRulesLock(path, func(out io.Writer) error {
 		cfg, err := rules.Load(path)
 		if err != nil {
 			return err
@@ -317,7 +433,7 @@ func toggleCategoryCore(path, category string, enable bool) error {
 		}
 
 		if len(toggled) == 0 {
-			fmt.Printf("%q is already %sd, nothing to do\n", category, verb)
+			sayf(out, "%q is already %sd, nothing to do\n", category, verb)
 			return nil
 		}
 
@@ -325,11 +441,11 @@ func toggleCategoryCore(path, category string, enable bool) error {
 			return err
 		}
 		if len(toggled) == 1 && toggled[0] == category {
-			fmt.Printf("%sd %q\n", verb, category)
+			sayf(out, "%sd %q\n", verb, category)
 		} else {
-			fmt.Printf("%sd %d categor%s under %q: %s\n", verb, len(toggled), plural(len(toggled)), category, strings.Join(toggled, ", "))
+			sayf(out, "%sd %d categor%s under %q: %s\n", verb, len(toggled), plural(len(toggled)), category, strings.Join(toggled, ", "))
 		}
-		fmt.Println("if redactproxy is already running for this engagement, this applies within a couple of seconds, no restart needed")
+		sayln(out, "if redactproxy is already running for this engagement, this applies within a couple of seconds, no restart needed")
 		return nil
 	})
 }
@@ -341,8 +457,13 @@ func rulesAdd(args []string, allow bool) error {
 	}
 	ef := newEngagementFlags("redactproxy rules " + name)
 	isRegex := ef.fs.Bool("regex", false, "treat the value as a regular expression instead of a literal string")
-	isDomain := ef.fs.Bool("domain", false, "block only: value is a domain, so it gets the same structure-preserving token treatment as any domain this tool finds on its own, everywhere it appears (subdomains, emails, URLs included), not just this exact literal text. Pass the BASE domain only (no \"www.\", no subdomain)")
+	domainHelp := "value"
+	if allow {
+		domainHelp = "not for allow entries, and refused here: an allow entry on a domain already covers the hosts under it. On block, the value"
+	}
+	isDomain := ef.fs.Bool("domain", false, domainHelp+" is a domain, so it gets the same structure-preserving token treatment as any domain this tool finds on its own, everywhere it appears (subdomains, emails, URLs included), not just this exact literal text. Pass the BASE domain only (no \"www.\", no subdomain)")
 	note := ef.fs.String("note", "", "optional note explaining why this entry exists")
+	force := ef.fs.Bool("force", false, "add a block value of one or two characters without asking; it also matches inside other words")
 	_, path, err := ef.parse(args, rulesPathFor)
 	if err != nil {
 		return err
@@ -357,7 +478,20 @@ func rulesAdd(args []string, allow bool) error {
 		// repeating the usage string, is the difference between this
 		// error teaching the fix and just repeating the same command
 		// shape that already failed.
-		return fmt.Errorf("usage: redactproxy rules %s [--regex] [--domain] [--note \"...\"] <value>; flags must come before the value, e.g. \"rules %s --domain widgetcorp.do\", not \"rules %s widgetcorp.do --domain\"", name, name, name)
+		if allow {
+			return fmt.Errorf("usage: redactproxy rules allow [--regex] [--note \"...\"] <value>; flags must come before the value, e.g. \"rules allow --regex '^mylab\\.internal$'\", not \"rules allow '^mylab\\.internal$' --regex\"")
+		}
+		return fmt.Errorf("usage: redactproxy rules block [--regex] [--domain] [--note \"...\"] <value>; flags must come before the value, e.g. \"rules block --domain widgetcorp.do\", not \"rules block widgetcorp.do --domain\"")
+	}
+	if value := ef.fs.Arg(0); !allow && !*isRegex && !*force && isShortValue(value) {
+		if !stdinIsTerminal() {
+			return fmt.Errorf("%s Nothing was added; use --force to add it anyway", shortValueWarning(value))
+		}
+		fmt.Println(shortValueWarning(value))
+		if !promptYesNo(bufio.NewReader(os.Stdin), "Add it anyway?", false) {
+			fmt.Println("nothing was added")
+			return nil
+		}
 	}
 	return addRuleValueCore(path, ruleAddRequest{
 		Value:    ef.fs.Arg(0),
@@ -366,6 +500,15 @@ func rulesAdd(args []string, allow bool) error {
 		IsDomain: *isDomain,
 		Note:     *note,
 	})
+}
+
+// isShortValue reports a block value of one or two characters.
+func isShortValue(value string) bool {
+	return utf8.RuneCountInString(strings.TrimSpace(value)) <= 2
+}
+
+func shortValueWarning(value string) string {
+	return fmt.Sprintf("%q is very short: a block entry also matches inside other words, so it would be replaced in nearly every line.", value)
 }
 
 // ruleAddRequest is one `rules block`/`rules allow` addition. A struct
@@ -398,6 +541,9 @@ func addRuleValueCore(path string, req ruleAddRequest) error {
 	if allow {
 		name = "allow"
 	}
+	if allow && isDomain {
+		return fmt.Errorf("--domain is for block entries only; an allow entry on a domain already covers the hosts under it, so add it without --domain")
+	}
 	entry := rules.Entry{Value: value, Regex: isRegex, IsDomain: isDomain, Note: req.Note}
 	probe := &rules.Config{Block: []rules.Entry{entry}}
 	if allow {
@@ -414,7 +560,7 @@ func addRuleValueCore(path string, req ruleAddRequest) error {
 	// two concurrent adds could each Load a snapshot without the
 	// other's not-yet-saved entry, both pass the conflict check, and
 	// the second Save would silently discard the first's change.
-	return rules.WithLock(path, func() error {
+	return withRulesLock(path, func(out io.Writer) error {
 		cfg, err := rules.Load(path)
 		if err != nil {
 			return err
@@ -435,7 +581,7 @@ func addRuleValueCore(path string, req ruleAddRequest) error {
 		}
 
 		if _, found := rules.FindEntry(sameList, value); found {
-			fmt.Printf("%q is already in the %s list, nothing to do\n", value, sameName)
+			sayf(out, "%q is already in the %s list, nothing to do\n", value, sameName)
 			return nil
 		}
 		if conflicting, found := rules.FindEntry(oppositeList, value); found {
@@ -443,7 +589,7 @@ func addRuleValueCore(path string, req ruleAddRequest) error {
 				value, aOrAn(oppositeName), oppositeName, describeConflicting(conflicting), value, name, value)
 		}
 		if cat, ok := matchesKnownCategoryName(value); ok {
-			fmt.Printf("note: %q is also the name of a detector category (%s); if you meant to toggle that detector instead of adding a literal value, use `redactproxy rules disable %s` (or `enable`)\n", value, cat, cat)
+			sayf(out, "note: %q is also the name of a detector category (%s); if you meant to toggle that detector instead of adding a literal value, use `redactproxy rules disable %s` (or `enable`)\n", value, cat, cat)
 		}
 
 		if allow {
@@ -454,10 +600,13 @@ func addRuleValueCore(path string, req ruleAddRequest) error {
 		if err := cfg.Save(path); err != nil {
 			return err
 		}
-		fmt.Printf("added to %s list: %q\n", name, value)
-		fmt.Println("if redactproxy is already running for this engagement, this applies within a couple of seconds, no restart needed")
+		sayf(out, "added to %s list: %q\n", name, value)
+		sayln(out, "if redactproxy is already running for this engagement, this applies within a couple of seconds, no restart needed")
 		if !allow && !isRegex && isDomain {
-			printDomainBlockAdvice(value)
+			printDomainBlockAdvice(out, value)
+		}
+		if !allow {
+			printNameFormHint(out, entry, cfg.Block)
 		}
 		return nil
 	})
@@ -472,21 +621,21 @@ func addRuleValueCore(path string, req ruleAddRequest) error {
 // a subdomain) doesn't get that upgrade -- warn, since that's the
 // single most likely mistake here, and the fix is just re-adding the
 // bare form.
-func printDomainBlockAdvice(value string) {
+func printDomainBlockAdvice(out io.Writer, value string) {
 	registrable, isBare, ok := redact.DomainRegistrablePart(value)
 	if ok {
 		if isBare {
-			fmt.Printf("recognized as a domain: this will be tokenized as a structured domain value (subdomains and the real suffix stay visible to Claude) everywhere %q appears, not just this exact form.\n", value)
+			sayf(out, "recognized as a domain: this will be tokenized as a structured domain value (subdomains and the real suffix stay visible to Claude) everywhere %q appears, not just this exact form.\n", value)
 			return
 		}
-		fmt.Printf("note: %q is a subdomain, not the base domain. It resolves to the base domain %q, which gets the full treatment everywhere it appears, so nothing is lost. Enter %q directly next time to skip the extra step.\n", value, registrable, registrable)
+		sayf(out, "note: %q is a subdomain, not the base domain. It resolves to the base domain %q, which gets the full treatment everywhere it appears, so nothing is lost. Enter %q directly next time to skip the extra step.\n", value, registrable, registrable)
 		return
 	}
 	if redact.LooksLikeHostname(value) {
-		fmt.Printf("recognized as a domain: %q isn't on any public suffix list, so it looks like an internal-only name such as an AD forest or a private naming scheme. It will still be tokenized as a structured domain value everywhere it appears, trusting that you know it's a real domain in this engagement.\n", value)
+		sayf(out, "recognized as a domain: %q isn't on any public suffix list, so it looks like an internal-only name such as an AD forest or a private naming scheme. It will still be tokenized as a structured domain value everywhere it appears, trusting that you know it's a real domain in this engagement.\n", value)
 		return
 	}
-	fmt.Printf("warning: %q doesn't look like a real domain at all; added anyway, but it will only work as an ordinary literal block value (no domain-token treatment, matches only this exact text).\n", value)
+	sayf(out, "warning: %q doesn't look like a real domain at all; added anyway, but it will only work as an ordinary literal block value (no domain-token treatment, matches only this exact text).\n", value)
 }
 
 func rulesRemove(args []string) error {
@@ -507,7 +656,7 @@ func rulesRemove(args []string) error {
 func removeRuleValueCore(path, value string) error {
 	// Whole Load-modify-Save cycle under one lock; see rules.WithLock's
 	// doc comment for the concurrent-writer data-loss bug this closes.
-	return rules.WithLock(path, func() error {
+	return withRulesLock(path, func(out io.Writer) error {
 		cfg, err := rules.Load(path)
 		if err != nil {
 			return err
@@ -525,13 +674,13 @@ func removeRuleValueCore(path, value string) error {
 
 		switch {
 		case fromBlock && fromAllow:
-			fmt.Printf("removed %q from both the block and allow lists\n", value)
+			sayf(out, "removed %q from both the block and allow lists\n", value)
 		case fromBlock:
-			fmt.Printf("removed %q from the block list\n", value)
+			sayf(out, "removed %q from the block list\n", value)
 		case fromAllow:
-			fmt.Printf("removed %q from the allow list\n", value)
+			sayf(out, "removed %q from the allow list\n", value)
 		}
-		fmt.Println("if redactproxy is already running for this engagement, this applies within a couple of seconds, no restart needed")
+		sayln(out, "if redactproxy is already running for this engagement, this applies within a couple of seconds, no restart needed")
 		return nil
 	})
 }

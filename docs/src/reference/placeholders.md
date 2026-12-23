@@ -5,7 +5,8 @@ collide with, a real value. Where the structure of a value carries
 context that is useful but not identifying, that structure is preserved.
 
 This is the same material `redactproxy memory` puts into an engagement's
-`CLAUDE.md`, in more detail and written for you rather than for Claude.
+`CLAUDE.md` or `AGENTS.md`, in more detail and written for you rather
+than for the model.
 If you are wondering whether a strange-looking string in a session is a
 placeholder, this is the page.
 
@@ -31,8 +32,30 @@ rahul.menon@xyzcorp-...        ->  user-428791a054d2@tok5198ede8bdbb1ada.interna
 10.42.7.19                     ->  198.18.0.19
 ```
 
+An address written into a host name is replaced inside it, in the same
+form: `ip-10-42-7-19.ec2.internal` becomes `ip-198-18-0-19.tok….internal`,
+and `grafana.10.42.7.19.nip.io` becomes `grafana.198.18.0.19.tok….io`.
+
+A subdomain that repeats the organization's name would give the name
+away, so such a host gets one token for the whole name instead:
+`target-admin.target-corp.com` becomes `tok….com`. That token is not
+the one `www.target-corp.com` gets, so the model cannot tell the two
+hosts belong to the same organization.
+
+Names and addresses written with escaped dots, as in a `grep` or `sed`
+pattern or a JSON string, are replaced the same way with the escapes
+kept: `portal\.xyzcorp-fixture\.com` becomes `portal\.tok…\.com`. A /24
+written as a wildcard keeps its `.*` and shares the network's
+placeholder: with `10.42.7.19` already `198.18.0.19`, `10.42.7.*`
+becomes `198.18.0.*`. Defanged names keep their brackets:
+`portal[.]xyzcorp-fixture[.]com` becomes `portal[.]tok…[.]com`.
+
+In an LDAP name only the organization's label is replaced:
+`DC=corp,DC=xyzcorp,DC=com` becomes `DC=corp,DC=tok…,DC=com`, with the
+same placeholder `xyzcorp.com` has.
+
 The subdomain, the shared org token across hostname and email, and the
-host octet all survive. That is what lets Claude reason about
+host octet all survive. That is what lets the model reason about
 relationships between hosts without ever seeing whose they are.
 
 ### Why these ranges
@@ -51,9 +74,10 @@ relationships between hosts without ever seeing whose they are.
   `240.<a>.<b>.<host>`. The RFC 5737 documentation ranges (TEST-NET) are
   never used for placeholders.
 
-An address that is already inside one of these ranges is never redacted,
-because it cannot be told apart from a placeholder. That is harmless for
-`198.18.0.0/15` and for `240.0.0.0/8`, which real targets do not use.
+  An address already inside `198.18.0.0/15` or `240.0.0.0/8` (the part
+  of class E placeholders use, since they always start with `240.`) is
+  never redacted, because it cannot be told apart from a placeholder.
+  That is harmless: real targets do not use either range.
 - **`fd00::/8`** is RFC 4193 Unique Local Address space, never a real
   global address.
 - **`555-01XX`** is the NANP exchange reserved for fictional use under
@@ -69,7 +93,7 @@ because it cannot be told apart from a placeholder. That is harmless for
 > finding on a real external target.
 >
 > The shape invites the opposite inference, which is why the
-> `redactproxy memory` note tells Claude explicitly not to discount or
+> `redactproxy memory` note tells the model explicitly not to discount or
 > deprioritize one. A report that reaches you with placeholders still in
 > it describes real targets, not lab hosts.
 
@@ -120,7 +144,7 @@ visually distinct.
 
 | Value | Placeholder | Why it cannot be real |
 |---|---|---|
-| MAC address | `02:00:00:xx:xx:xx` | `02` sets IEEE 802's locally-administered bit, so it can never be a real vendor OUI |
+| MAC address | `02:00:00:xx:xx:xx`, with the separators the address was written with | `02` sets IEEE 802's locally-administered bit, so it can never be a real vendor OUI |
 | Password hash | `FAKEHASH<hex>` | `K`, `H` and `S` are not hex digits |
 | Aadhaar | `0000 <4 digits> <4 digits>` | UIDAI never issues a number starting with 0 or 1 |
 | PAN | `FAKEP<4 digits><letter>` | `E` is not a valid holder-type code in position 4 |
@@ -134,6 +158,15 @@ visually distinct.
 
 **Stable.** The same real value always maps to the same placeholder for
 the life of the engagement.
+
+**Domains come back in lower case.** `ACME.LOCAL` and `Mail.AcmeCorp.com`
+are restored as `acme.local` and `mail.acmecorp.com`. DNS doesn't care,
+but a few things do: a Kerberos realm is case-sensitive, so a `krb5.conf`
+or `kinit user@ACME.LOCAL` the model writes back can name `acme.local`
+and fail to find the realm. Check the case before running those. If the
+model itself writes the whole placeholder in capitals, as it often does
+for a realm, the domain is restored in capitals. The name part of an email address is lower-cased the same way:
+`Admin@AcmeCorp.com` comes back as `admin@acmecorp.com`.
 
 **Random, not derived.** Placeholders come from `crypto/rand`. There is
 nothing in one to reverse, and no information about the value it stands
@@ -154,7 +187,7 @@ its job, or an over-redaction of something merely domain-shaped
 value is substituted before execution, on every response rather than
 just the first, so the command runs correctly regardless. The real
 filesystem is ground truth here, since the proxy only ever inspects API
-traffic, which is why the memory note points Claude at `Bash` and `Read`
+traffic, which is why the memory note points the model at `Bash` and `Read`
 rather than at reasoning around the token.
 
 ## Capacity limits
@@ -166,7 +199,9 @@ of them is finite:
   /24 gets one, all in `198.18.0.0/15`. A request that needs a 513th
   fails closed rather than reusing a placeholder, and the proxy's log
   names the fix: restart it with `--extended-ipv4-pool`, which adds
-  65,536 more in `240.0.0.0/4`. A sweep of a whole /16 needs that flag.
+  65,536 more in `240.0.0.0/8`. A single /16 is 256 networks and fits;
+  output that spans several /16s, such as a sweep of a whole `10.0.0.0/8`,
+  needs the flag.
   Slots are not reused, so `tokens remove` does not free one. Turning
   the flag off again later is safe: placeholders already issued, in
   either range, keep working.

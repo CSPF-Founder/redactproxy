@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/netip"
@@ -259,7 +260,13 @@ var randomTokenShapes = map[EntityType]func() string{
 	EntityPEMKey:       func() string { return TokenPEMKeyBeginMarker + randomHex(24) + TokenPEMKeyEndMarker },
 	EntityPasswordHash: func() string { return TokenPasswordHashPrefix + randomHex(24) },
 	EntityMAC: func() string {
-		return fmt.Sprintf("%s%s:%s:%s", TokenMACPrefix, randomHex(1), randomHex(1), randomHex(1))
+		// With at least one letter, so that the placeholder can show the
+		// letter case the address was written in.
+		h := randomHex(3)
+		for !strings.ContainsAny(h, "abcdef") {
+			h = randomHex(3)
+		}
+		return TokenMACPrefix + h[0:2] + ":" + h[2:4] + ":" + h[4:6]
 	},
 	EntityAadhaar:         func() string { return TokenAadhaarPrefix + randomDigits(4) + " " + randomDigits(4) },
 	EntityPAN:             func() string { return TokenPANPrefix + randomDigits(4) + randomUpperLetter() },
@@ -395,6 +402,11 @@ func IsIPv4PlaceholderAddr(addr netip.Addr) bool {
 	return (b[0] == 198 && (b[1] == 18 || b[1] == 19)) || b[0] == 240
 }
 
+// ErrIPv4Exhausted is returned when every IPv4 network placeholder is in
+// use; the proxy tells the client, since only a restart with a larger
+// pool lets the engagement continue.
+var ErrIPv4Exhausted = errors.New("exhausted the IPv4 network token space")
+
 // nextIPNetwork mints a fake /24-network token; see ipNetworkToken for
 // the ranges, used in order, and limit for how far into them this store
 // may go. Real value key (chosen by the caller, redact.ipv4Detector) is
@@ -413,9 +425,9 @@ func nextIPNetwork(tx *bolt.Tx, existingTokens map[string]string, limit uint32) 
 	}
 	if n > limit {
 		if limit < ExtendedIPNetworks {
-			return "", fmt.Errorf("exhausted the IPv4 network token space (%d networks in 198.18.0.0/15); restart the proxy with --extended-ipv4-pool to continue in 240.0.0.0/4", limit)
+			return "", fmt.Errorf("%w (%d networks in 198.18.0.0/15); restart the proxy with --extended-ipv4-pool to continue in 240.0.0.0/8", ErrIPv4Exhausted, limit)
 		}
-		return "", fmt.Errorf("exhausted the IPv4 network token space (%d networks)", limit)
+		return "", fmt.Errorf("%w (%d networks)", ErrIPv4Exhausted, limit)
 	}
 	candidate := ipNetworkToken(n - 1) // n is 1-indexed
 	if _, taken := existingTokens[candidate]; taken {

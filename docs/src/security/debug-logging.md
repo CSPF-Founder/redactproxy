@@ -35,7 +35,7 @@ $HOME/.redactproxy/engagements/eng-2026-014/debug.log
 ```
 
 That location is chosen deliberately. It defaults to `$HOME`, outside
-any project working directory, so a Claude Code session browsing its own
+any project working directory, so an agent session browsing its own
 folder cannot stumble into it.
 
 If you point `--data-dir` somewhere inside the current working
@@ -43,16 +43,23 @@ directory and turn on debug logging, the proxy warns:
 
 ```text
 level=WARN msg="debug.log will contain real client values, and --data-dir
-resolves inside the current working directory. If Claude Code runs from here,
+resolves inside the current working directory. If a coding agent runs from here,
 it may be able to read this file"
 ```
 
-The wizard also adds a `permissions.deny` rule for the file's exact
-path, so Claude Code will not read it via `Read` or via `cat`/`head`/
-`tail`/`sed` in `Bash`. That rule is about stopping an accidental
+For Claude Code the wizard always adds a `permissions.deny` rule for
+this file's exact path, whether or not you ever turn debug logging on,
+so Claude Code will not read it via `Read` or via `cat`/`head`/
+`tail`/`sed` in `Bash`. The path comes from the data directory the
+wizard ran with: if you later start the proxy with a different
+`--data-dir`, run the wizard again so the rule follows. That rule is about stopping an accidental
 context load, not about stopping you: loosen it, or point a separate
 unrestricted session at the file, if you actually want a session to
 analyze the log.
+
+OpenCode gets no such rule from the wizard. Keep the data directory in
+its default place, outside the project folder, and an OpenCode session
+has no reason to find the file.
 
 ## Rotation
 

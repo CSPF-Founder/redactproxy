@@ -17,11 +17,11 @@ import (
 func isReservedDomain(lower string) bool {
 	switch lower {
 	case "example.com", "example.net", "example.org", "example.edu",
-		"test", "example", "invalid", "localhost":
+		"test", "example", "invalid", "localhost", "localhost.localdomain":
 		return true
 	}
 	for _, suf := range []string{".example.com", ".example.net", ".example.org", ".example.edu",
-		".test", ".example", ".invalid", ".localhost"} {
+		".test", ".example", ".invalid", ".localhost", ".localhost.localdomain"} {
 		if strings.HasSuffix(lower, suf) {
 			return true
 		}
@@ -31,6 +31,9 @@ func isReservedDomain(lower string) bool {
 
 // isReservedIP reports whether ip is one of the ranges that can never be
 // a real pentest target: loopback (RFC 5735 127.0.0.0/8, RFC 4291 ::1),
+// "this network" (RFC 1122 0.0.0.0/8: no host has such an address, and
+// "0.0.0.0" is the bind-all address in every server config and netstat
+// listing),
 // and the IETF documentation ranges that exist specifically so examples
 // never collide with a real address: RFC 5737 (192.0.2.0/24 "TEST-NET-1",
 // 198.51.100.0/24 "TEST-NET-2", 203.0.113.0/24 "TEST-NET-3") and RFC 3849
@@ -45,6 +48,8 @@ func isReservedIP(ip netip.Addr) bool {
 	if ip.Is4() {
 		b := ip.As4()
 		switch {
+		case b[0] == 0: // 0.0.0.0/8
+			return true
 		case b[0] == 192 && b[1] == 0 && b[2] == 2: // 192.0.2.0/24
 			return true
 		case b[0] == 198 && b[1] == 51 && b[2] == 100: // 198.51.100.0/24

@@ -1,15 +1,16 @@
 package rules
 
 import (
+	"fmt"
 	"os"
 	"time"
 )
 
 // Watcher polls a rules config file's mtime and calls onChange with the
 // newly loaded Config whenever it changes (including the file being
-// created after the watcher starts, or removed; a removed file reloads
-// to an empty Config, not an error, matching Load's own "missing file
-// isn't an error" contract).
+// created after the watcher starts). A file removed while watched is
+// reported through onError and the previous rules stay in force; see
+// checkOnce.
 //
 // Polling instead of a filesystem-event library (fsnotify, inotify):
 // this file changes at human-editing or CLI-subcommand speed, not a
@@ -21,6 +22,7 @@ type Watcher struct {
 	onChange func(*Config)
 	onError  func(error)
 	lastMod  time.Time
+	lastErr  string // the last one reported, until a load succeeds
 	stop     chan struct{}
 	done     chan struct{}
 }
@@ -75,10 +77,16 @@ func (w *Watcher) checkOnce() {
 	if err != nil {
 		if os.IsNotExist(err) {
 			if !w.lastMod.IsZero() {
-				// File existed, now doesn't; reload to the empty
-				// config rather than leaving stale rules active.
+				// File existed, now doesn't. Keep the rules already in
+				// force: an editor that saves by delete-then-rename
+				// passes through this state, and treating it as "no
+				// rules" sent every block-listed name out until the next
+				// edit. Reported once; the file coming back (any mtime
+				// is newer than zero) reloads it.
 				w.lastMod = time.Time{}
-				w.onChange(&Config{})
+				if w.onError != nil {
+					w.onError(fmt.Errorf("%s was removed; keeping the previous rules until it is back (restart the proxy to run without it)", w.path))
+				}
 			}
 			return
 		}
@@ -106,11 +114,14 @@ func (w *Watcher) checkOnce() {
 		// good" again and retries automatically, self-healing within one
 		// poll cycle instead of getting stuck indefinitely. See
 		// TestWatcher_TornReadDuringWriteLeavesStaleRulesStuck.
-		if w.onError != nil {
+		// Every poll tries again, but says so once.
+		if w.onError != nil && err.Error() != w.lastErr {
 			w.onError(err)
 		}
+		w.lastErr = err.Error()
 		return
 	}
+	w.lastErr = ""
 	w.lastMod = info.ModTime()
 	w.onChange(cfg)
 }

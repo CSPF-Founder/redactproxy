@@ -1,7 +1,10 @@
 package redact
 
 import (
+	"fmt"
+	"math/rand"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -111,5 +114,187 @@ func TestKnownValues_SurviveRestartAndRemoval(t *testing.T) {
 	}
 	if out, _ := e.Tokenize(in); out != in {
 		t.Fatalf("removed value still redacted without its label: %q", out)
+	}
+}
+
+// A text cached before a label-only secret became known is scanned again
+// when it contains that secret, and kept from the cache when it does not.
+func TestKnownValues_CacheAfterNewSecret(t *testing.T) {
+	e, store := newTestEngine(t)
+	early := "the backup script mentions Summer#2031q somewhere"
+	other := "nothing secret in this tool output at all"
+	for _, s := range []string{early, other} {
+		out, err := e.Tokenize(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out != s {
+			t.Fatalf("setup: %q was changed to %q", s, out)
+		}
+	}
+	if _, err := e.Tokenize("password: Summer#2031q"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := e.Tokenize(early)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "Summer#2031q") {
+		t.Fatalf("cached text served without the newly known secret: %q", out)
+	}
+	if out2, _ := e.Tokenize(other); out2 != other {
+		t.Fatalf("unrelated text changed: %q", out2)
+	}
+	gen := e.gen.Load() + store.DeleteCount()
+	if _, ver, _, ok := e.cache.get(other, gen); !ok || ver != store.LabelOnlyVersion() {
+		t.Fatalf("unrelated text should stay cached and move to the new version: ok %v ver %d want %d", ok, ver, store.LabelOnlyVersion())
+	}
+}
+
+// A block rule added by hand after a text was cached applies to that text
+// on its next request, also when label-only secrets were found in between
+// (the cache entry is then behind on both counts).
+func TestKnownValues_CacheThenManualBlock(t *testing.T) {
+	e, _ := newTestEngine(t)
+	text := "status page for Zorgonex shows build 41 healthy"
+	if out, err := e.Tokenize(text); err != nil || out != text {
+		t.Fatalf("setup: %q, %v", out, err)
+	}
+	if _, err := e.Tokenize("password: Autumn#2032z"); err != nil {
+		t.Fatal(err)
+	}
+	e.SetDetectors(append(DefaultDetectors(), NewBlockDetector([]*regexp.Regexp{regexp.MustCompile(`(?i)zorgonex`)})))
+	out, err := e.Tokenize(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "Zorgonex") {
+		t.Fatalf("manual block not applied to cached text: %q", out)
+	}
+}
+
+// A secret removed with `tokens remove` and then found by its label again
+// must be redacted in a text that was cached while it was gone, when the
+// text still holds it in clear. Found in review: the cache remembered only
+// when a value was first seen, so the re-added value looked old.
+func TestKnownValues_CacheAfterRemoveAndReadd(t *testing.T) {
+	e, store := newTestEngine(t)
+	const secret = "Winter#2024x"
+	if _, err := e.Tokenize("password: " + secret); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Tokenize("warm up"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := store.Delete(secret); err != nil || !ok {
+		t.Fatalf("delete: %v %v", ok, err)
+	}
+	text := "the decoded file says it is " + secret + " here"
+	if out, _ := e.Tokenize(text); out != text {
+		t.Fatalf("while removed the value is not known, so the text stays as is: %q", out)
+	}
+	if _, err := e.Tokenize("password: " + secret); err != nil {
+		t.Fatal(err)
+	}
+	out, err := e.Tokenize(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, secret) {
+		t.Fatalf("cached text served with the re-added secret in clear: %q", out)
+	}
+}
+
+// Random runs of new secrets, removals, re-adds and history texts: the
+// cached engine must always give what a fresh engine on the same store
+// gives, which has no cache.
+func TestKnownValues_CacheMatchesRescan(t *testing.T) {
+	secrets := []string{"Winter#2024x", "Autumn#2031y", "Spring$2027z", "Ce1lar!Door9"}
+	for seed := int64(1); seed <= 25; seed++ {
+		rng := rand.New(rand.NewSource(seed))
+		e, store := newTestEngine(t)
+		var texts []string
+		for i := 0; i < 8; i++ {
+			text := fmt.Sprintf("history %d:", i)
+			for _, s := range secrets {
+				if rng.Intn(2) == 0 {
+					text += " notes mention " + s + ","
+				}
+			}
+			texts = append(texts, text)
+		}
+		for step := 0; step < 120; step++ {
+			s := secrets[rng.Intn(len(secrets))]
+			switch rng.Intn(4) {
+			case 0:
+				if _, err := e.Tokenize("password: " + s); err != nil {
+					t.Fatal(err)
+				}
+			case 1:
+				if _, err := store.Delete(s); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				text := texts[rng.Intn(len(texts))]
+				got, err := e.Tokenize(text)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want, err := New(store, DefaultDetectors()...).Tokenize(text)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got != want {
+					t.Fatalf("seed %d step %d: cached %q, rescan %q", seed, step, got, want)
+				}
+			}
+		}
+	}
+}
+
+// TestKnownValue_RepeatInSameTextFirstTime: a password learnt from its
+// label is also replaced where the same text repeats it without one, on
+// the first request, and both places get the same placeholder.
+func TestKnownValue_RepeatInSameTextFirstTime(t *testing.T) {
+	e, store := newCorpusEngine(t)
+	in := "password: Winter2026!xY\nlater: Winter2026!xY was reused on 10.42.17.23\n"
+	out, err := e.Tokenize(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "Winter2026") {
+		t.Fatalf("unlabelled repeat sent in clear: %q", out)
+	}
+	tok, ok := store.LookupToken("Winter2026!xY")
+	if !ok || strings.Count(out, tok) != 2 {
+		t.Fatalf("expected the same placeholder twice, got %q", out)
+	}
+	if got := e.Detokenize(out); got != in {
+		t.Fatalf("round trip: %q", got)
+	}
+	if again, _ := e.Tokenize(in); again != out {
+		t.Fatalf("second call differs: %q vs %q", again, out)
+	}
+}
+
+// TestKnownValue_LongerNewPasswordInSameText: with "Winter2026!" already
+// known, a text that labels "Winter2026!xY" and repeats it must not match
+// the repeat as the shorter value and send "xY" in clear.
+func TestKnownValue_LongerNewPasswordInSameText(t *testing.T) {
+	e, store := newCorpusEngine(t)
+	if _, err := e.Tokenize("password: Winter2026!"); err != nil {
+		t.Fatal(err)
+	}
+	in := "password: Winter2026!xY\nlater: Winter2026!xY was reused\n"
+	out, err := e.Tokenize(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, ok := store.LookupToken("Winter2026!xY")
+	if !ok || strings.Count(out, tok) != 2 || strings.Contains(out, "xY") {
+		t.Fatalf("repeat not replaced as the new value: %q", out)
+	}
+	if got := e.Detokenize(out); got != in {
+		t.Fatalf("round trip: %q", got)
 	}
 }

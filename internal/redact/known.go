@@ -30,6 +30,14 @@ type knownValues struct {
 	ver uint64
 	re  *regexp.Regexp
 	typ map[string]tokenstore.EntityType
+	// order lists every eligible value in the order this type saw it
+	// arrive, with orderVer the store version it arrived at: never lower
+	// than the version that added it. A value removed (`tokens remove`)
+	// and added again is appended again, at its new version: a text
+	// cached while it was gone holds it in clear and must be rescanned.
+	// See knownAddedSinceIn.
+	order    []string
+	orderVer []uint64
 }
 
 // knownValueMinLen and knownValueEligible keep this pass from turning a
@@ -75,10 +83,31 @@ func (k *knownValues) current(store *tokenstore.Store) (*regexp.Regexp, map[stri
 	values, ver := store.LabelOnlyValues()
 	typ := make(map[string]tokenstore.EntityType, len(values))
 	var alts []string
-	for v, t := range values {
-		if knownValueEligible(v) {
+	add := func(v string, t tokenstore.EntityType) {
+		if _, ok := typ[v]; !ok && knownValueEligible(v) {
 			typ[v] = t
 			alts = append(alts, v)
+		}
+	}
+	for v, t := range values {
+		add(v, t)
+	}
+	// A connection string is stored as "user:pass@host", and its password
+	// is repeated without the rest. The whole login is looked for only when
+	// the password is too weak for that ("root:root"): with both, a text
+	// sent with the password's placeholder in it would change later to the
+	// login's, and the provider's prompt cache would miss.
+	for v, t := range values {
+		if t != tokenstore.EntityConnString {
+			continue
+		}
+		login := v[:max(0, strings.LastIndexByte(v, '@'))]
+		if _, pass, ok := strings.Cut(login, ":"); ok {
+			if knownValueEligible(pass) {
+				add(pass, tokenstore.EntityPassword)
+			} else {
+				add(login, t)
+			}
 		}
 	}
 	// Longest first, so a value that contains another wins the match.
@@ -91,8 +120,37 @@ func (k *knownValues) current(store *tokenstore.Store) (*regexp.Regexp, map[stri
 		}
 		re = regexp.MustCompile(strings.Join(quoted, "|"))
 	}
+	// Appended when absent from the previous set, not only when never
+	// seen before. A removal between two calls is always observed: a text
+	// cached in between was tokenized, which calls current.
+	for _, a := range alts {
+		if _, had := k.typ[a]; !had {
+			k.order = append(k.order, a)
+			k.orderVer = append(k.orderVer, ver)
+		}
+	}
 	k.ver, k.re, k.typ = ver, re, typ
 	return re, typ
+}
+
+// knownAddedSinceIn reports whether text contains a value that became known
+// after store version since. Tokenize's output depends on the known
+// values only through the ones its text contains, so a result cached at
+// version since is still exact when this is false; see Engine.Tokenize.
+// A plain substring test, looser than knownValueDetections' boundary
+// rules, so it can only send a text to a full rescan it did not need.
+func (e *Engine) knownAddedSinceIn(text string, since uint64) bool {
+	e.known.current(e.store)
+	k := &e.known
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	i, _ := slices.BinarySearch(k.orderVer, since+1)
+	for ; i < len(k.order); i++ {
+		if strings.Contains(text, k.order[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 // knownValueDetections returns a detection for every occurrence in text

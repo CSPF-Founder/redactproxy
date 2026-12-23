@@ -3,6 +3,7 @@ package proxyserver
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -104,7 +105,7 @@ const maxHeldTokenRunBytes = 128
 // shape of any of this tool's token prefixes even before one has ever
 // been seen whole.
 func textFlushBoundary(buf []byte) int {
-	safe := bytes.LastIndexAny(buf, string(textBoundaryChars)) + 1 // -1+1=0 if none found
+	safe := lastTextBoundary(buf)
 	if held := len(buf) - safe; held > maxHeldTokenRunBytes {
 		safe = len(buf) - maxHeldTokenRunBytes
 		// The natural-boundary case above always lands right after an
@@ -126,8 +127,37 @@ func textFlushBoundary(buf []byte) int {
 		for safe > 0 && !utf8.RuneStart(buf[safe]) {
 			safe--
 		}
+		// Nor inside an escape ("\n", "%40"): its last character would
+		// start the next piece and look like part of the token after it.
+		from := max(0, safe-8)
+		if i := bytes.LastIndexAny(buf[from:safe], `\%`); i >= 0 && from+i > 0 {
+			safe = from + i
+		}
 	}
 	return safe
+}
+
+// wideBoundaryChars are the CJK counterparts of textBoundaryChars: a
+// reply in Chinese or Japanese has no ASCII separators to cut at.
+const wideBoundaryChars = "，。、；：！？（）「」『』【】《》\u3000"
+
+// lastTextBoundary returns the position after the last boundary character
+// in buf, 0 if there is none. The "[" of a terminal color code does not
+// count: cut there, "31m" would start the next piece and look like part
+// of the token after it.
+func lastTextBoundary(buf []byte) int {
+	for {
+		i := bytes.LastIndexAny(buf, string(textBoundaryChars)+wideBoundaryChars)
+		if i < 0 {
+			return 0
+		}
+		if buf[i] == '[' && i > 0 && bytes.IndexByte([]byte("\x1bbB3e"), buf[i-1]) >= 0 {
+			buf = buf[:i]
+			continue
+		}
+		_, size := utf8.DecodeRune(buf[i:])
+		return i + size
+	}
 }
 
 // proxySSE streams an upstream SSE response to w, detokenizing text and
@@ -158,8 +188,9 @@ func (s *Server) proxySSE(w http.ResponseWriter, resp *http.Response, path strin
 	for {
 		event, data, ok, err := readSSEFrame(reader)
 		if err != nil {
-			s.logger.Error("sse read error", "err", err)
+			s.logSSEReadError(err)
 			s.flushOpenBlocks(w, flusher, blocks, path)
+			s.abortBrokenStream(w, flusher, err, path, true)
 			return
 		}
 		if !ok {
@@ -196,6 +227,9 @@ func (s *Server) proxySSE(w http.ResponseWriter, resp *http.Response, path strin
 		case "message_delta", "message_stop", "error":
 			// Each ends the message (see flushOpenBlocks).
 			s.flushOpenBlocks(w, flusher, blocks, path)
+			if typ == "error" {
+				data = string(jsonwalk.Detokenize([]byte(data), s.engine.Detokenize))
+			}
 			writeSSEFrame(w, event, data)
 			flusher.Flush()
 		default:
@@ -271,7 +305,7 @@ func (s *Server) handleBlockDelta(w http.ResponseWriter, flusher http.Flusher, e
 		// always accumulates in one buffer before it's ever checked,
 		// regardless of how finely upstream chunks its own output.
 		if boundary := textFlushBoundary(st.textBuf); boundary < flushLen {
-			flushLen = boundary
+			flushLen = s.engine.KeepWholeSpans(st.textBuf, boundary)
 		}
 		if flushLen > 0 {
 			toFlush := string(st.textBuf[:flushLen])
@@ -429,6 +463,39 @@ func indexOf(evt map[string]any) int {
 		return int(f)
 	}
 	return -1
+}
+
+// logSSEReadError logs a failed read of an upstream stream. A read
+// canceled because the client hung up is the client's choice, not a
+// fault, so it is logged at debug level; anything else is an error.
+func (s *Server) logSSEReadError(err error) {
+	if errors.Is(err, context.Canceled) {
+		s.logger.Debug("client closed the stream before it ended", "err", err)
+		return
+	}
+	s.logger.Error("the provider's stream broke off before it finished (connection lost?); the agent is told, so it can retry", "err", err)
+}
+
+// abortBrokenStream ends a reply whose upstream stream broke off. Just
+// returning would end the agent's response cleanly, so a cut-off reply
+// could pass for a finished one (a half-written tool call included).
+// Instead the connection to the agent is broken as well, which is what
+// the agent would see talking to the provider directly when the
+// network drops, so its own retry handling takes over. On the Messages
+// API an "error" event, the form Anthropic uses for a failure mid-
+// stream, goes first so the reason shows. Nothing is done when the
+// agent itself hung up.
+func (s *Server) abortBrokenStream(w io.Writer, flusher http.Flusher, err error, path string, messages bool) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	if messages {
+		payload := `{"type":"error","error":{"type":"api_error","message":"the local proxy lost its connection to the provider mid-reply (network change?)"}}`
+		s.debug.FullSSEFrame(path, "client", "error", payload)
+		_, _ = io.WriteString(w, "event: error\ndata: "+payload+"\n\n")
+		flusher.Flush()
+	}
+	panic(http.ErrAbortHandler)
 }
 
 // readSSEFrame reads one SSE frame (a run of "event:"/"data:" lines

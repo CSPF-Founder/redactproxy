@@ -5,6 +5,9 @@
 package tokenstore
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -200,6 +203,7 @@ type Store struct {
 	real2token map[string]string
 	token2real map[string]string
 
+	adds atomic.Uint64 // see AddCount
 	// deletes counts successful Delete calls; see DeleteCount.
 	deletes atomic.Uint64
 
@@ -278,12 +282,37 @@ func IsLockTimeout(err error) bool {
 	return errors.Is(err, bolterrors.ErrTimeout)
 }
 
+// longKeyPrefix marks a key that stands for a value too long to be one:
+// bbolt takes keys of up to 32 KB, and a file sent as base64 is longer.
+// The value itself is then only in bucketTokenToReal.
+const longKeyPrefix = "\x00sha256:"
+
+// keyOf returns the key real is stored under in bucketRealToToken and
+// bucketMeta.
+func keyOf(real string) []byte {
+	if len(real) <= bolt.MaxKeySize {
+		return []byte(real)
+	}
+	sum := sha256.Sum256([]byte(real))
+	return append([]byte(longKeyPrefix), hex.EncodeToString(sum[:])...)
+}
+
+// realOf returns the value stored under key, which belongs to token.
+func realOf(tx *bolt.Tx, key []byte, token string) string {
+	if bytes.HasPrefix(key, []byte(longKeyPrefix)) {
+		if real := tx.Bucket(bucketTokenToReal).Get([]byte(token)); real != nil {
+			return string(real)
+		}
+	}
+	return string(key)
+}
+
 func (s *Store) loadAll() error {
 	return s.db.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket(bucketRealToToken)
 		if err := b.ForEach(func(k, v []byte) error {
-			real := string(k)
 			token := string(v)
+			real := realOf(tx, k, token)
 			s.real2token[real] = token
 			s.token2real[token] = real
 			return nil
@@ -294,7 +323,7 @@ func (s *Store) loadAll() error {
 		if err := tx.Bucket(bucketMeta).ForEach(func(k, v []byte) error {
 			var meta entityMeta
 			if json.Unmarshal(v, &meta) == nil {
-				s.noteLabelOnly(string(k), meta.EntityType)
+				s.noteLabelOnly(realOf(tx, k, string(b.Get(k))), meta.EntityType)
 			}
 			return nil
 		}); err != nil {
@@ -363,18 +392,19 @@ func (s *Store) GetOrCreateToken(real string, et EntityType) (string, error) {
 			return err
 		}
 
-		if err := tx.Bucket(bucketRealToToken).Put([]byte(real), []byte(token)); err != nil {
+		if err := tx.Bucket(bucketRealToToken).Put(keyOf(real), []byte(token)); err != nil {
 			return err
 		}
 		if err := tx.Bucket(bucketTokenToReal).Put([]byte(token), []byte(real)); err != nil {
 			return err
 		}
-		return tx.Bucket(bucketMeta).Put([]byte(real), metaBytes)
+		return tx.Bucket(bucketMeta).Put(keyOf(real), metaBytes)
 	})
 	if err != nil {
 		return "", fmt.Errorf("create token for %s: %w", et, err)
 	}
 
+	s.adds.Add(1)
 	s.real2token[real] = token
 	s.token2real[token] = real
 	s.noteLabelOnly(real, et)
@@ -397,6 +427,7 @@ var labelOnlyTypes = map[EntityType]bool{
 	EntityGPPCPassword:      true,
 	EntityBitbucket:         true,
 	EntityItsdangerousToken: true,
+	EntityConnString:        true, // by the URL or the "Server=" around it
 }
 
 // noteLabelOnly records real if et is a label-only type. Callers hold mu
@@ -459,9 +490,10 @@ func (s *Store) List() ([]Entry, error) {
 			if err := json.Unmarshal(v, &m); err != nil {
 				return fmt.Errorf("decode meta for %q: %w", k, err)
 			}
+			token := string(r2t.Get(k))
 			entries = append(entries, Entry{
-				Real:       string(k),
-				Token:      string(r2t.Get(k)),
+				Real:       realOf(tx, k, token),
+				Token:      token,
 				EntityType: m.EntityType,
 				FirstSeen:  m.FirstSeen,
 			})
@@ -492,13 +524,13 @@ func (s *Store) Delete(real string) (bool, error) {
 	}
 
 	err := s.db.Update(func(tx *bolt.Tx) error {
-		if err := tx.Bucket(bucketRealToToken).Delete([]byte(real)); err != nil {
+		if err := tx.Bucket(bucketRealToToken).Delete(keyOf(real)); err != nil {
 			return err
 		}
 		if err := tx.Bucket(bucketTokenToReal).Delete([]byte(token)); err != nil {
 			return err
 		}
-		return tx.Bucket(bucketMeta).Delete([]byte(real))
+		return tx.Bucket(bucketMeta).Delete(keyOf(real))
 	})
 	if err != nil {
 		return false, fmt.Errorf("delete %q: %w", real, err)
@@ -529,6 +561,11 @@ func (s *Store) ipNetworkLimit() uint32 {
 	}
 	return DefaultIPNetworks
 }
+
+// AddCount changes whenever a mapping is added. A text tokenized before
+// may then come out differently: a value left readable as long as it was
+// unknown is known now.
+func (s *Store) AddCount() uint64 { return s.adds.Load() }
 
 // DeleteCount reports how many mappings have been deleted from this
 // store since it was opened. It only ever grows. Anything that caches

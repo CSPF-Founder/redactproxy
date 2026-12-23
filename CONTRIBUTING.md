@@ -27,7 +27,7 @@ make check            # vet + race
 cmd/redactproxy/       the CLI: proxy startup, wizard, rules/tokens/memory subcommands
 internal/redact/       detection + tokenize/detokenize engine (the core logic)
 internal/tokenstore/   persistent real<->token mapping, backed by bbolt
-internal/jsonwalk/     finds/rewrites just the content-carrying strings in a Messages API body
+internal/jsonwalk/     finds/rewrites just the content-carrying strings in a Messages or Chat Completions body
 internal/proxyserver/  the HTTP proxy itself (net/http handler, SSE streaming)
 internal/rules/        per-engagement config: enabled categories, custom block/allow entries
 internal/debuglog/     opt-in diagnostic logging (contains real values; see its doc comment)
@@ -188,13 +188,24 @@ without a regex shape), and more Windows/AD artifacts (UNC paths,
 
 `--upstream` is a plain URL flag with no Anthropic-specific logic beyond
 its default, and every client header is forwarded untouched, so any
-Anthropic-Messages-API-compatible provider already works with no code
-changes. What the wizard offers is deliberately narrower: real Claude,
-z.ai, or a placeholder skeleton you fill in yourself. A wrong guess at,
-say, which auth header some provider expects fails silently rather than
-loudly. Adding another fully-supported provider means a new
-`offerXSettings` function in `cmd/redactproxy/wizard.go` following the
-same shape, not a config option.
+provider with an Anthropic Messages or OpenAI Chat Completions API
+already works with no code changes. What the wizard offers is
+deliberately narrower: real Claude, z.ai, or a placeholder skeleton you
+fill in yourself. A wrong guess at, say, which auth header some provider
+expects fails silently rather than loudly. Adding another
+fully-supported provider means a new `offerXSettings` function in
+`cmd/redactproxy/wizard.go` following the same shape, and for OpenCode
+its settings in `wizard_clients.go`, not a config option.
+
+## Adding an API format
+
+Each format has its own walker in `internal/jsonwalk` (`walk.go` for
+Messages, `chat.go` for Chat Completions), its own streaming relay in
+`internal/proxyserver`, and a route in `walkedAPI` (`server.go`). A body
+sent to a path with no walker is refused, never forwarded, so a new
+format is unsupported until all three exist. The Chat Completions
+walker is the model for a new one: it refuses any field it does not
+know rather than skipping it.
 
 ## Commit messages
 

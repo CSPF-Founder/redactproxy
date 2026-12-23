@@ -34,6 +34,7 @@ import (
 	"regexp"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -98,6 +99,8 @@ func run(args []string) error {
 			return runTokens(args[1:])
 		case "memory":
 			return runMemory(args[1:])
+		case "check":
+			return runCheck(args[1:])
 		case "version", "-version", "--version":
 			// Handled here rather than as a runProxy flag so that it
 			// answers identically whether it's typed as a subcommand or a
@@ -128,7 +131,7 @@ func run(args []string) error {
 			// defaults, which in a folder with an existing engagement
 			// marker looks like a normal successful start.
 			if !strings.HasPrefix(args[0], "-") {
-				return fmt.Errorf("unknown subcommand %q (want wizard, rules, tokens, memory, or a proxy flag, which starts with a dash; run 'redactproxy -h' for usage)", args[0])
+				return fmt.Errorf("unknown subcommand %q (want wizard, rules, tokens, memory, check, or a proxy flag, which starts with a dash; run 'redactproxy -h' for usage)", args[0])
 			}
 		}
 	}
@@ -136,24 +139,28 @@ func run(args []string) error {
 }
 
 func printTopLevelUsage() {
-	fmt.Println(`redactproxy: local redaction proxy between Claude Code and its upstream API
+	fmt.Println(`redactproxy: local redaction proxy between a coding agent (Claude Code, OpenCode, or
+another agent on the Anthropic Messages or OpenAI Chat Completions API) and its provider
 (Claude/Anthropic by default; z.ai or another provider if configured; see 'redactproxy wizard').
 
 Usage:
   redactproxy [flags]              start the proxy (flags listed below)
   redactproxy wizard [flags]       interactively set up an engagement (customer names/domains,
-                                    CLAUDE.md note, .claude/settings.local.json); start here
-  redactproxy rules <subcommand>   show|validate|enable|disable|block|allow|remove against a saved rules.json
+                                    media settings, provider, the agent's settings and
+                                    placeholder note); start here
+  redactproxy rules <subcommand>   show|validate|enable|disable|block|allow|remove, and
+                                    attachments|images|video|audio allow|block
   redactproxy tokens <subcommand>  show|remove against an engagement's already-minted token store
-  redactproxy memory [--write ...] print (or write) the placeholder-value CLAUDE.md note
+  redactproxy memory [--write|--update P]  print, add or update the placeholder note for CLAUDE.md or AGENTS.md
+  redactproxy check [file]         show a file or stdin as the provider would see it
   redactproxy version              print the build this binary was made from
 
 Run any of the above with -h for its own flags, e.g. 'redactproxy wizard -h'.
 
 Typical first run in a new engagement folder:
-  redactproxy wizard --engagement xyz-example-corp
+  redactproxy wizard --engagement eng-2026-014
   redactproxy
-  claude   (in another shell, or automatically, if the wizard configured .claude/settings.local.json)
+  claude  or  opencode   (in another shell, in the same folder; the wizard configured it)
 
 You only need to pass --engagement explicitly once per folder. It's remembered
 in a local .redactproxy-engagement marker, so later commands run from the same
@@ -193,21 +200,23 @@ func setUsage(fs *flag.FlagSet) {
 }
 
 func runProxy(args []string) error {
+	ignoreBackgroundTerminalWrite()
 	fs := flag.NewFlagSet("redactproxy", flag.ExitOnError)
 	setUsage(fs)
 	var (
 		listen         = fs.String("listen", defaultListenAddr, "address to listen on (loopback only unless --allow-non-loopback is also given)")
 		allowNonLoop   = fs.Bool("allow-non-loopback", false, "allow --listen on a non-loopback address (a LAN IP, 0.0.0.0, the bare \":8787\" shorthand). The proxy has no authentication: anyone who can reach the port can use it and get this engagement's REAL values back in responses. Logs a warning at startup. Only for a network you fully control")
-		allowHost      = fs.String("allow-host", "", "comma-separated DNS names clients may use to reach this proxy, e.g. buildbox.lan. Only needed with --allow-non-loopback when clients connect by name: requests addressed to localhost or to any IP address are always accepted, and any other Host is refused as a possible browser DNS-rebinding attack")
-		extendedIPv4   = fs.Bool("extended-ipv4-pool", false, "allow fake IPv4 networks from 240.0.0.0/4 (reserved class E space) once the default pool is used up. By default each distinct real /24 gets a placeholder from 198.18.0.0/15, which holds 512; after that a request naming a new network is blocked. With this flag placeholders continue as 240.x.x.x, for 65,536 more networks. Placeholders already issued keep working either way")
+		allowHost      = fs.String("allow-host", "", "comma-separated DNS names clients may use to reach this proxy, e.g. buildbox.lan. Requests addressed to localhost or to any IP address are always accepted; any other Host is refused as a possible browser DNS-rebinding attack, whatever --listen is. Needed only when a client reaches the proxy by such a name, usually another machine with --allow-non-loopback")
+		extendedIPv4   = fs.Bool("extended-ipv4-pool", false, "allow fake IPv4 networks from 240.0.0.0/8 (part of the reserved class E space) once the default pool is used up. By default each distinct real /24 gets a placeholder from 198.18.0.0/15, which holds 512; after that a request naming a new network is blocked. With this flag placeholders continue as 240.x.x.x, for 65,536 more networks. Placeholders already issued keep working either way")
+		allowSystem    = fs.Bool("allow-unscanned-system", false, "send a Messages request whose system prompt holds something this proxy would redact. The proxy never changes that field, so by default such a request is blocked, unless it comes from Claude Code, which only gets a warning. OpenCode puts the folder path and AGENTS.md there")
 		engagementFlag = fs.String("engagement", "", "engagement name; each engagement gets its own persistent token store. Remembered per-folder after the first explicit use (see .redactproxy-engagement), so you don't have to repeat it on every run from the same folder.")
 		dataDir        = fs.String("data-dir", "", "base directory for engagement data (default: $HOME/.redactproxy)")
 		upstream       = fs.String("upstream", "", "the real API base URL to proxy to (default: https://api.anthropic.com, or whatever 'redactproxy wizard' saved for this engagement in upstream.txt under its data dir)")
-		maxBodyMB      = fs.Int64("max-body-mb", proxyserver.DefaultMaxBodyBytes>>20, "maximum request/response body size this proxy will buffer, in MiB")
-		maxConcurrent  = fs.Int("max-concurrent", proxyserver.DefaultMaxConcurrent, "maximum number of requests actively buffering a body at once")
-		disable        = fs.String("disable", "", "comma-separated detector categories/subcategories to disable for this run only, e.g. cloud.aws,network.mac; merged with rules.json's own disabled list, not a replacement for it. For a persisted change, use 'redactproxy rules disable <category>' instead")
+		maxBodyMB      = fs.Int64("max-body-mb", proxyserver.DefaultMaxBodyBytes>>20, "maximum request/response body size this proxy will buffer, in MiB (0 uses the default)")
+		maxConcurrent  = fs.Int("max-concurrent", proxyserver.DefaultMaxConcurrent, "maximum number of requests actively buffering a body at once; more get a 503 until one finishes (0 uses the default)")
+		disable        = fs.String("disable", "", "comma-separated detector categories/subcategories to disable for this run only, e.g. cloud.aws,network.mac; merged with rules.json's own disabled list, not a replacement for it, and kept across rule reloads. An unknown name stops startup. For a persisted change, use 'redactproxy rules disable <category>' instead")
 		debugLevelStr  = fs.String("debug-level", "off", "debug logging verbosity: off, new (first-seen real values), replacements (every substitution), or full (entire request/response bodies, real and tokenized). Every level above 'off' writes REAL client values to debug.log in plain text. Levels are cumulative: each one includes everything the level before it logs.")
-		debugLogMaxMB  = fs.Int64("debug-log-max-mb", debuglog.DefaultMaxLogBytes>>20, "size, in MiB, at which debug.log is gzip-archived as a timestamp-named part (e.g. debug.log.<when>.gz) and a fresh debug.log is started; 'full' level especially can grow large fast, since every logged request body is the whole conversation history so far")
+		debugLogMaxMB  = fs.Int64("debug-log-max-mb", debuglog.DefaultMaxLogBytes>>20, "size, in MiB, at which debug.log is gzip-archived as a timestamp-named part (e.g. debug.log.<when>.gz) and a fresh debug.log is started; 'full' level especially can grow large fast, since every logged request body is the whole conversation history so far (0 uses the default)")
 	)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -236,8 +245,14 @@ func runProxy(args []string) error {
 	if err := checkMiBFlag("--debug-log-max-mb", *debugLogMaxMB, debuglog.DefaultMaxLogBytes>>20); err != nil {
 		return err
 	}
+	if *maxConcurrent < 0 {
+		return fmt.Errorf("--max-concurrent must not be negative, got %d; 0 uses the default of %d", *maxConcurrent, proxyserver.DefaultMaxConcurrent)
+	}
 
-	engagement, err := resolveEngagement(*engagementFlag)
+	// The folder's marker is written only once the proxy is listening
+	// (see below): a start that fails (a refused --listen, the engagement
+	// already running) must not switch the folder to another engagement.
+	engagement, err := resolveEngagementFor(*engagementFlag, false)
 	if err != nil {
 		return err
 	}
@@ -247,6 +262,16 @@ func runProxy(args []string) error {
 		logWriter = coloredWarnWriter{w: os.Stderr}
 	}
 	logger := slog.New(slog.NewTextHandler(logWriter, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	// Checked before anything is created on disk, so a refused address
+	// leaves no new engagement behind.
+	exposed, err := checkListenAddr(*listen, *allowNonLoop)
+	if err != nil {
+		return err
+	}
+	if exposed {
+		logger.Warn(nonLoopbackWarning, "listen", *listen)
+	}
 
 	debugLevel, err := debuglog.ParseLevel(*debugLevelStr)
 	if err != nil {
@@ -267,11 +292,13 @@ func runProxy(args []string) error {
 	// comment) before falling back further to the real Anthropic API.
 	// An explicit --upstream always wins outright, matching --disable's
 	// same "CLI flag is a this-run-only override" convention.
+	upstreamFromFile := false
 	if *upstream == "" {
 		if persisted, ok, err := readPersistedUpstream(upstreamPath); err != nil {
 			return err
 		} else if ok {
 			*upstream = persisted
+			upstreamFromFile = true
 		} else {
 			*upstream = "https://api.anthropic.com"
 		}
@@ -286,7 +313,7 @@ func runProxy(args []string) error {
 	if debugLevel != debuglog.Off {
 		if cwd, cwdErr := os.Getwd(); cwdErr == nil {
 			if rel, relErr := filepath.Rel(cwd, engagementPath); relErr == nil && !strings.HasPrefix(rel, "..") {
-				logger.Warn("debug.log will contain real client values, and --data-dir resolves inside the current working directory. If Claude Code runs from here, it may be able to read this file",
+				logger.Warn("debug.log will contain real client values, and --data-dir resolves inside the current working directory. If a coding agent runs from here, it may be able to read this file",
 					"debug_log", debugLogPath, "cwd", cwd)
 			}
 		}
@@ -346,13 +373,8 @@ func runProxy(args []string) error {
 	if upstreamURL.Scheme != "http" && upstreamURL.Scheme != "https" {
 		return fmt.Errorf("--upstream must use http or https, got scheme %q in %q", upstreamURL.Scheme, *upstream)
 	}
-
-	exposed, err := checkListenAddr(*listen, *allowNonLoop)
-	if err != nil {
+	if err := checkUpstreamPlaceholder(upstreamURL, upstreamFromFile, upstreamPath); err != nil {
 		return err
-	}
-	if exposed {
-		logger.Warn(nonLoopbackWarning, "listen", *listen)
 	}
 
 	// CLI --disable entries are a one-off addition on top of whatever
@@ -363,6 +385,9 @@ func runProxy(args []string) error {
 	if *disable != "" {
 		for s := range strings.SplitSeq(*disable, ",") {
 			if s = strings.TrimSpace(s); s != "" {
+				if !knownCategoryName(s) {
+					return fmt.Errorf("--disable: %q is not a known category or category.subcategory; run `redactproxy rules show` for the list", s)
+				}
 				cliDisabled = append(cliDisabled, s)
 			}
 		}
@@ -409,13 +434,11 @@ func runProxy(args []string) error {
 	engine := redact.New(store, buildDetectors(compiled)...)
 	engine.SetAllowPatterns(effectiveAllowPatterns(compiled))
 	engine.SetDebugLogger(debugLogger)
+	engine.SetLogger(logger)
 	logRulesState(logger, "loaded", nil, compiled)
 
 	if cwd, err := os.Getwd(); err == nil {
-		warnIfCWDMayLeak(cwd, compiled, func(matched, pattern string) {
-			logger.Warn("current directory matches a block-list pattern and WILL be sent to the upstream API unredacted. Claude Code embeds this path in its own system prompt, which this proxy never scans. Consider running from a differently-named folder",
-				"cwd", matched, "matched_pattern", pattern)
-		})
+		warnIfCWDMayLeak(cwd, compiled, cwdLeakLogger(logger, *listen))
 	}
 
 	proxy := proxyserver.New(proxyserver.Config{
@@ -426,7 +449,13 @@ func runProxy(args []string) error {
 		Logger:        logger,
 		DebugLogger:   debugLogger,
 		AllowedHosts:  splitHostList(*allowHost),
+
+		AllowUnscannedSystem: *allowSystem,
 	})
+	proxy.SetBlockAttachments(compiled.BlockAttachments)
+	proxy.SetBlockImages(compiled.BlockImages)
+	proxy.SetBlockVideo(compiled.BlockVideo)
+	proxy.SetBlockAudio(compiled.BlockAudio)
 
 	httpServer := &http.Server{
 		Addr:              *listen,
@@ -437,6 +466,9 @@ func runProxy(args []string) error {
 	ln, err := net.Listen("tcp", *listen)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", *listen, err)
+	}
+	if *engagementFlag != "" {
+		_ = rememberEngagement(engagement)
 	}
 
 	// Watch rules.json for changes (edits, `rules block`/`allow`,
@@ -454,6 +486,10 @@ func runProxy(args []string) error {
 		}
 		engine.SetDetectors(buildDetectors(newCompiled))
 		engine.SetAllowPatterns(effectiveAllowPatterns(newCompiled))
+		proxy.SetBlockAttachments(newCompiled.BlockAttachments)
+		proxy.SetBlockImages(newCompiled.BlockImages)
+		proxy.SetBlockVideo(newCompiled.BlockVideo)
+		proxy.SetBlockAudio(newCompiled.BlockAudio)
 		logRulesState(logger, "reloaded", prevCompiled, newCompiled)
 		prevCompiled = newCompiled
 
@@ -461,13 +497,10 @@ func runProxy(args []string) error {
 		// added block entry (e.g. a customer name added mid-engagement)
 		// can start matching a cwd that didn't match before.
 		if cwd, err := os.Getwd(); err == nil {
-			warnIfCWDMayLeak(cwd, newCompiled, func(matched, pattern string) {
-				logger.Warn("current directory matches a block-list pattern and WILL be sent to the upstream API unredacted. Claude Code embeds this path in its own system prompt, which this proxy never scans. Consider running from a differently-named folder",
-					"cwd", matched, "matched_pattern", pattern)
-			})
+			warnIfCWDMayLeak(cwd, newCompiled, cwdLeakLogger(logger, *listen))
 		}
 	}, func(err error) {
-		logger.Error("rules.json watch error", "error", err)
+		logger.Error("rules.json could not be read again; the previous rules stay active", "error", err)
 	})
 	watcher.Start()
 	defer watcher.Stop()
@@ -488,24 +521,81 @@ func runProxy(args []string) error {
 		fmt.Fprintln(os.Stderr, "values back out of it. Firewall the port, and stop the proxy when you are done.")
 		fmt.Fprintln(os.Stderr)
 	}
-	if projectAlreadyConfiguredFor(ln.Addr().String()) {
+	claudeConfigured := projectAlreadyConfiguredFor(ln.Addr().String())
+	openCodeConfigured := projectOpenCodeConfiguredFor(ln.Addr().String())
+	if claudeConfigured {
 		fmt.Fprintln(os.Stderr, "redactproxy is running. This folder's Claude Code is already configured to use it")
 		fmt.Fprintln(os.Stderr, "(.claude/settings.local.json), so just run `claude` here, no export needed.")
-	} else {
-		fmt.Fprintf(os.Stderr, "redactproxy is running. In another shell, run:\n\n  export ANTHROPIC_BASE_URL=http://%s\n  claude\n\n", ln.Addr().String())
+	}
+	if openCodeConfigured {
+		if !claudeConfigured {
+			fmt.Fprint(os.Stderr, "redactproxy is running. ")
+		}
+		fmt.Fprintln(os.Stderr, "This folder's OpenCode is configured to use it (opencode.json), so just run `opencode` here.")
+	}
+	// A folder the wizard set up for an agent it does not configure
+	// (OpenCode on a non-z.ai provider, or another agent) has only the
+	// AGENTS.md note: no Claude Code instructions or warning there.
+	otherAgentFolder := !claudeConfigured && !openCodeConfigured &&
+		projectHasMemoryNoteIn("AGENTS.md") && !projectHasClaudeMemoryNote()
+	_, openCodeProblems := projectOpenCodeConfig()
+	switch {
+	case len(openCodeProblems) > 0 && !claudeConfigured:
+		// An OpenCode folder whose config this cannot read: not a Claude
+		// Code folder to give Claude Code instructions for.
+		fmt.Fprintln(os.Stderr, "redactproxy is running.")
+	case otherAgentFolder:
+		fmt.Fprintf(os.Stderr, "redactproxy is running. Point your agent's base URL at http://%s (with the\n", ln.Addr().String())
+		fmt.Fprintln(os.Stderr, "API path the wizard printed), then start it here.")
+	case !claudeConfigured && !openCodeConfigured:
+		fmt.Fprintf(os.Stderr, "redactproxy is running. In another shell, run:\n\n  export ANTHROPIC_BASE_URL=http://%s%s\n  claude\n\n", ln.Addr().String(), claudeBasePathFor(upstreamURL.String()))
 		fmt.Fprintln(os.Stderr, "(or run `redactproxy wizard` to set this up automatically next time)")
 	}
-	if !projectHasClaudeMemoryNote() {
+	if !projectHasClaudeMemoryNote() && !projectHasMemoryNoteIn("AGENTS.md") {
 		fmt.Fprintln(os.Stderr, "Tip: the model sees placeholder values (tokens) instead of real ones. Run")
-		fmt.Fprintln(os.Stderr, "`redactproxy memory` for a suggested CLAUDE.md note explaining what they mean.")
+		fmt.Fprintln(os.Stderr, "`redactproxy memory` for a suggested CLAUDE.md or AGENTS.md note explaining what they mean.")
 	}
-	if missing := missingSecuritySettings(); len(missing) > 0 {
+	if missing := missingSecuritySettings(); len(missing) > 0 && (claudeConfigured || (!openCodeConfigured && !otherAgentFolder && len(openCodeProblems) == 0)) {
 		fmt.Fprintln(os.Stderr, "WARNING: this folder's Claude Code isn't fully hardened against channels that")
 		fmt.Fprintln(os.Stderr, "bypass this proxy entirely. The Artifact tool, for example, publishes straight")
 		fmt.Fprintln(os.Stderr, "to claude.ai, completely unredacted. Run `redactproxy wizard` here to fix that")
 		fmt.Fprintln(os.Stderr, "automatically, or add the following to .claude/settings.local.json by hand:")
 		for _, m := range missing {
 			fmt.Fprintf(os.Stderr, "  - %s\n", m)
+		}
+	}
+	if len(openCodeProblems) > 0 {
+		fmt.Fprintf(os.Stderr, "WARNING: could not read this folder's OpenCode config: %s.\n", strings.Join(openCodeProblems, "; "))
+		fmt.Fprintln(os.Stderr, "Whether OpenCode uses this proxy, and its lockdown (sharing off, only providers")
+		fmt.Fprintln(os.Stderr, "through this proxy), were not checked. Fix the file, or run `redactproxy wizard`.")
+	}
+	if openCodeConfigured {
+		missing, webSearch := openCodeLockdownGaps(ln.Addr().String())
+		if len(missing) > 0 {
+			fmt.Fprintln(os.Stderr, "WARNING: this folder's OpenCode can send data around this proxy. Run")
+			fmt.Fprintln(os.Stderr, "`redactproxy wizard` here to fix that, or set in opencode.json by hand:")
+			for _, m := range missing {
+				fmt.Fprintf(os.Stderr, "  - %s\n", m)
+			}
+		}
+		if webSearch {
+			fmt.Fprintln(os.Stderr, "NOTE: OpenCode's web search is on in this folder. It sends search text, with")
+			fmt.Fprintln(os.Stderr, "real client values, straight to a search service, not through this proxy.")
+		}
+		if ids := openCodeMessagesProviders(ln.Addr().String()); len(ids) > 0 {
+			fmt.Fprintf(os.Stderr, "WARNING: this folder's OpenCode uses the Anthropic Messages API (%s). Its\n", strings.Join(ids, ", "))
+			fmt.Fprintln(os.Stderr, "system prompt, with the working directory and the whole AGENTS.md, is not redacted;")
+			if *allowSystem {
+				fmt.Fprintln(os.Stderr, "with --allow-unscanned-system it is sent whatever it holds.")
+			} else {
+				fmt.Fprintln(os.Stderr, "a request with client data in it is blocked.")
+			}
+			if slices.Equal(ids, []string{openCodeAnthropicProvider}) {
+				// Claude has no Chat Completions API to switch to.
+				fmt.Fprintln(os.Stderr, "Keep client names out of AGENTS.md and the folder path.")
+			} else {
+				fmt.Fprintln(os.Stderr, "To have it redacted, run `redactproxy wizard` here and choose Chat Completions.")
+			}
 		}
 	}
 	fmt.Fprintln(os.Stderr)
@@ -535,6 +625,13 @@ func runProxy(args []string) error {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := httpServer.Shutdown(shutdownCtx); err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				// A request still open after the wait, such as one on a
+				// connection a network change left hanging, is cut off.
+				_ = httpServer.Close()
+				logger.Info("stopped; requests still open after 10s were cut off")
+				return nil
+			}
 			return fmt.Errorf("graceful shutdown: %w", err)
 		}
 		return nil
@@ -564,7 +661,7 @@ func newEngagementFlags(command string) *engagementFlags {
 	return &engagementFlags{
 		fs:         fs,
 		engagement: fs.String("engagement", "", "engagement name (remembered per-folder; see .redactproxy-engagement)"),
-		dataDir:    fs.String("data-dir", "", "base directory for engagement data"),
+		dataDir:    fs.String("data-dir", "", "base directory for engagement data (default: $HOME/.redactproxy)"),
 	}
 }
 
@@ -647,6 +744,13 @@ func rememberEngagement(name string) error {
 // when neither of these has an answer; see promptForEngagement in
 // wizard.go, rather than just erroring like this does.)
 func resolveEngagement(explicit string) (string, error) {
+	return resolveEngagementFor(explicit, true)
+}
+
+// resolveEngagementFor is resolveEngagement; remember false leaves an
+// explicit name out of the folder's marker, for a caller that writes it
+// itself once it has succeeded.
+func resolveEngagementFor(explicit string, remember bool) (string, error) {
 	if explicit != "" {
 		// Validate before remembering, not after: engagementDir would
 		// catch an invalid name too, but only once something actually
@@ -658,7 +762,9 @@ func resolveEngagement(explicit string) (string, error) {
 		if !validEngagementNameRe.MatchString(explicit) {
 			return "", fmt.Errorf("invalid engagement name %q; must be 1-64 characters, letters/digits/underscore/hyphen only (no \".\", \"/\", or \"\\\")", explicit)
 		}
-		_ = rememberEngagement(explicit)
+		if remember {
+			_ = rememberEngagement(explicit)
+		}
 		return explicit, nil
 	}
 	name, ok, err := engagementFromMarker()
@@ -737,23 +843,27 @@ func buildDetectors(compiled *rules.Compiled) []redact.Detector {
 	if len(compiled.Block) > 0 {
 		dets = append(dets, redact.NewBlockDetector(compiled.Block))
 	}
+	if len(compiled.ForcedDomains) > 0 {
+		dets = append(dets, redact.NewDomainBackstop(compiled.ForcedDomains))
+	}
 	return dets
 }
 
 // warnIfCWDMayLeak checks whether cwd's full path matches any compiled
 // Block pattern, and reports each match via warn if so.
 //
-// Why this check exists at all: Claude Code embeds its own working
-// directory (and a project-memory directory path derived from it,
-// e.g. "-home-user-engagements-xyz-example/memory/") into the Messages API
-// "system" field on every request. This proxy deliberately never scans
-// "system" (see jsonwalk's collectPaths doc comment: real operator
+// Why this check exists at all: Claude Code puts a project-memory
+// directory name built from its working directory (e.g.
+// "-home-user-engagements-xyz-example/memory/") into the Messages API
+// "system" field on every request, and OpenCode on the Messages API puts
+// the path itself there. This proxy checks but never
+// rewrites "system" (see jsonwalk's collectPaths doc comment: real operator
 // content lives in "messages", and blanket-scanning Anthropic's own
 // tool-description boilerplate there does more harm than good). That
 // means an engagement folder named after the client leaks that name to
 // the upstream API on every single request, completely bypassing every
 // block/allow rule, no matter how thorough the rest of rules.json is;
-// the redaction engine never even sees this text. A rule-list match
+// for Claude Code the check only warns. A rule-list match
 // alone can't fix this (there's nothing to tokenize a directory path
 // against; it isn't part of the request body this proxy edits), so the
 // only real fix is not naming the working directory after the client;
@@ -764,6 +874,63 @@ func warnIfCWDMayLeak(cwd string, compiled *rules.Compiled, warn func(matched, p
 		if re.MatchString(cwd) {
 			warn(cwd, re.String())
 		}
+	}
+}
+
+// cwdLeakAgent names who sends the working directory to the provider in a
+// part of the request this proxy never rewrites: the top-level system field
+// of a Messages API request. Claude Code puts a name built from the path
+// there; OpenCode on the Messages API puts the path itself. OpenCode on
+// Chat Completions sends it in an ordinary system message, which is
+// scanned, so a block rule matching the path redacts it: "" then. With no
+// agent configured for the proxy in this folder the agent is unknown, and
+// the path is assumed to leak.
+func cwdLeakAgent(claude, openCodeMessages, openCodeChat bool) string {
+	switch {
+	case claude:
+		return "Claude Code"
+	case openCodeMessages:
+		return "OpenCode"
+	case openCodeChat:
+		return ""
+	default:
+		return "unknown"
+	}
+}
+
+// cwdLeakReason says, for an agent from cwdLeakAgent, why the path is not
+// redacted.
+func cwdLeakReason(agent string) string {
+	switch agent {
+	case "Claude Code":
+		return "Claude Code puts a name built from this path in its own system prompt. It is checked but not rewritten, so the name is sent."
+	case "OpenCode":
+		return "OpenCode on the Anthropic Messages API puts this path in the system prompt. It is checked but not rewritten: requests from here are refused, or sent with the path in them if the proxy runs with --allow-unscanned-system."
+	default:
+		return "Claude Code, and other agents on the Anthropic Messages API, put this path in the system prompt. It is checked but not rewritten: Claude Code's requests WILL be sent with it, unredacted; other agents' are refused, or sent if the proxy runs with --allow-unscanned-system."
+	}
+}
+
+// cwdLeakLogger returns the warnIfCWDMayLeak callback for the proxy,
+// worded for the agents this folder is set up for at addr (re-read on
+// every call, so a rerun of the wizard is picked up on the next reload).
+func cwdLeakLogger(logger *slog.Logger, addr string) func(matched, pattern string) {
+	return func(matched, pattern string) {
+		openCode := projectOpenCodeConfiguredFor(addr)
+		messages := len(openCodeMessagesProviders(addr)) > 0
+		agent := cwdLeakAgent(projectAlreadyConfiguredFor(addr), messages, openCode && !messages)
+		if agent == "" {
+			logger.Info("current directory matches a block-list pattern. This folder's OpenCode uses Chat Completions, which scans the path, so it is redacted there; Claude Code run in this folder would send it unredacted",
+				"cwd", matched, "matched_pattern", pattern)
+			return
+		}
+		if agent != "Claude Code" {
+			logger.Warn("current directory matches a block-list pattern. "+cwdLeakReason(agent)+" Use a differently-named folder",
+				"cwd", matched, "matched_pattern", pattern)
+			return
+		}
+		logger.Warn("current directory matches a block-list pattern and WILL be sent to the upstream API unredacted. "+cwdLeakReason(agent)+" Consider running from a differently-named folder",
+			"cwd", matched, "matched_pattern", pattern)
 	}
 }
 
@@ -789,7 +956,14 @@ func logRulesState(logger *slog.Logger, verb string, prev, cur *rules.Compiled) 
 	logger.Info("rules "+verb,
 		"disabled_count", len(cur.Disabled),
 		"block_entries", len(cur.Block),
+		// Domain entries (rules block --domain) are compiled apart from
+		// the other block entries, so block_entries alone undercounts.
+		"domain_entries", len(cur.ForcedDomains),
 		"allow_entries", len(cur.Allow),
+		"block_attachments", cur.BlockAttachments,
+		"block_images", cur.BlockImages,
+		"block_video", cur.BlockVideo,
+		"block_audio", cur.BlockAudio,
 	)
 	prevDisabled := map[string]bool{}
 	if prev != nil {
@@ -918,6 +1092,32 @@ func debugLogPathFor(dataDir, engagement string) (string, error) {
 	return filepath.Join(dir, "debug.log"), nil
 }
 
+// knownCategoryName reports whether name is a category ("cloud") or a
+// category.subcategory ("cloud.aws") that exists, the same names
+// `rules disable` accepts.
+func knownCategoryName(name string) bool {
+	for _, c := range redact.AllCategoryInfo() {
+		if name == c.Category || name == c.Category+"."+c.Subcategory {
+			return true
+		}
+	}
+	return false
+}
+
+// checkUpstreamPlaceholder refuses the wizard's manual-provider
+// skeleton URL (manualUpstreamPlaceholder) left unedited, so the proxy
+// stops at startup with what to edit instead of starting and failing on
+// the agent's first request.
+func checkUpstreamPlaceholder(u *url.URL, fromFile bool, upstreamPath string) error {
+	if !strings.Contains(strings.ToUpper(u.Host), manualValuePlaceholder) {
+		return nil
+	}
+	if fromFile {
+		return fmt.Errorf("the upstream in %s is still the wizard's placeholder (%s): put your provider's base URL there, or run 'redactproxy wizard' again", upstreamPath, u.Redacted())
+	}
+	return fmt.Errorf("--upstream %s is the wizard's placeholder, not a provider URL", u.Redacted())
+}
+
 // upstreamPathFor returns where this engagement's persisted --upstream
 // override (if any) lives. Same directory as tokens.db/rules.json: an
 // engagement talking to a non-Anthropic provider (e.g. z.ai) needs that
@@ -991,7 +1191,365 @@ func projectAlreadyConfiguredFor(addr string) bool {
 	if err := json.Unmarshal(data, &settings); err != nil {
 		return false
 	}
-	return settings.Env["ANTHROPIC_BASE_URL"] == "http://"+addr
+	base := settings.Env["ANTHROPIC_BASE_URL"]
+	return base == "http://"+addr || strings.HasPrefix(base, "http://"+addr+"/")
+}
+
+// openCodeConfigFiles are the config files OpenCode reads in a folder, in
+// the order they are merged here: a key in the later one wins.
+var openCodeConfigFiles = []string{"opencode.jsonc", "opencode.json"}
+
+// projectOpenCodeConfig is openCodeConfigAt for the current directory.
+func projectOpenCodeConfig() (merged []byte, problems []string) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil, nil
+	}
+	return openCodeConfigAt(cwd)
+}
+
+// openCodeConfigAt reads the OpenCode config files that apply in dir and
+// returns them merged into one plain JSON object in the older (V1) key
+// names (nil if there are none). problems names each file that exists but
+// could not be read.
+//
+// The order is OpenCode's: the files of the folders above, up to the git
+// root, then dir's own, then the same files in the .opencode folders,
+// which win. Checked with OpenCode 2.0.29: a provider URL in
+// .opencode/opencode.json is used over the one in opencode.json, so a
+// check of the latter alone could call a folder safe whose requests go
+// around the proxy. The user-level config is not read: it applies under
+// all of these, and the check asks for each setting to be in the folder.
+func openCodeConfigAt(dir string) (merged []byte, problems []string) {
+	dirs := []string{dir}
+	for d := dir; ; d = filepath.Dir(d) {
+		if d != dir {
+			dirs = append([]string{d}, dirs...)
+		}
+		if _, err := os.Stat(filepath.Join(d, ".git")); err == nil {
+			break
+		}
+		if filepath.Dir(d) == d {
+			dirs = []string{dir} // not in a repository: only this folder counts
+			break
+		}
+	}
+	var paths []string
+	for _, sub := range []string{"", ".opencode"} {
+		for _, d := range dirs {
+			for _, name := range openCodeConfigFiles {
+				paths = append(paths, filepath.Join(d, sub, name))
+			}
+		}
+	}
+	cfg := map[string]any{}
+	found := false
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		var one map[string]any
+		if err == nil {
+			err = json.Unmarshal(stripJSONC(data), &one)
+		}
+		if err != nil {
+			name, relErr := filepath.Rel(dir, path)
+			if relErr != nil {
+				name = path
+			}
+			problems = append(problems, fmt.Sprintf("%s (%v)", name, err))
+			continue
+		}
+		found = true
+		mergeJSON(cfg, openCodeV1Keys(one))
+	}
+	if !found {
+		return nil, problems
+	}
+	merged, _ = json.Marshal(cfg)
+	return merged, problems
+}
+
+// mergeJSON puts add's keys into into, objects key by key, anything else
+// replaced.
+func mergeJSON(into, add map[string]any) {
+	for k, v := range add {
+		old, _ := into[k].(map[string]any)
+		if sub, ok := v.(map[string]any); ok && old != nil {
+			mergeJSON(old, sub)
+			continue
+		}
+		into[k] = v
+	}
+}
+
+// openCodeV1Keys returns cfg with OpenCode 2's names for what the checks
+// here read put under the older ones, which OpenCode 2 still takes:
+// providers.<id>.settings and .package for provider.<id>.options and
+// .npm, and agents.title.model for small_model. Where a file has both,
+// OpenCode uses the new one.
+func openCodeV1Keys(cfg map[string]any) map[string]any {
+	if v2, ok := cfg["providers"].(map[string]any); ok {
+		v1 := map[string]any{}
+		for id, p := range v2 {
+			entry, _ := p.(map[string]any)
+			as := map[string]any{}
+			if o, ok := entry["settings"].(map[string]any); ok {
+				as["options"] = o
+			}
+			if n, ok := entry["package"]; ok {
+				as["npm"] = n
+			}
+			v1[id] = as
+		}
+		mergeJSON(cfg, map[string]any{"provider": v1})
+	}
+	agents, _ := cfg["agents"].(map[string]any)
+	title, _ := agents["title"].(map[string]any)
+	if m, ok := title["model"].(string); ok {
+		cfg["small_model"] = m
+	}
+	return cfg
+}
+
+// stripJSONC turns JSON with comments ("//" and "/* */") and trailing
+// commas, as OpenCode accepts, into plain JSON. Text inside strings is
+// kept as it is. Comments go first, so a comma followed by a comment and
+// then a closing bracket is still seen as trailing.
+func stripJSONC(in []byte) []byte {
+	return dropTrailingCommas(dropJSONComments(in))
+}
+
+// jsonStringEnd returns the index just past the string starting at in[i]
+// (a '"'), or len(in) if it is not closed.
+func jsonStringEnd(in []byte, i int) int {
+	for j := i + 1; j < len(in); j++ {
+		switch in[j] {
+		case '\\':
+			j++
+		case '"':
+			return j + 1
+		}
+	}
+	return len(in)
+}
+
+func dropJSONComments(in []byte) []byte {
+	out := make([]byte, 0, len(in))
+	for i := 0; i < len(in); {
+		switch {
+		case in[i] == '"':
+			end := jsonStringEnd(in, i)
+			out = append(out, in[i:end]...)
+			i = end
+		case bytes.HasPrefix(in[i:], []byte("//")):
+			for i < len(in) && in[i] != '\n' {
+				i++
+			}
+		case bytes.HasPrefix(in[i:], []byte("/*")):
+			end := bytes.Index(in[i+2:], []byte("*/"))
+			if end < 0 {
+				return out
+			}
+			i += end + 4
+		default:
+			out = append(out, in[i])
+			i++
+		}
+	}
+	return out
+}
+
+func dropTrailingCommas(in []byte) []byte {
+	out := make([]byte, 0, len(in))
+	for i := 0; i < len(in); {
+		switch in[i] {
+		case '"':
+			end := jsonStringEnd(in, i)
+			out = append(out, in[i:end]...)
+			i = end
+		case ',':
+			rest := bytes.TrimLeft(in[i+1:], " \t\r\n")
+			if len(rest) == 0 || (rest[0] != '}' && rest[0] != ']') {
+				out = append(out, ',')
+			}
+			i++
+		default:
+			out = append(out, in[i])
+			i++
+		}
+	}
+	return out
+}
+
+// projectOpenCodeConfiguredFor reports whether the current working
+// directory's OpenCode config has a provider whose base URL is this proxy
+// at addr, as `redactproxy wizard` writes it.
+func projectOpenCodeConfiguredFor(addr string) bool {
+	data, _ := projectOpenCodeConfig()
+	providers, _ := openCodeProviders(data)
+	for _, p := range providers {
+		if strings.HasPrefix(p.baseURL, "http://"+addr+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// openCodeProvider is what the checks below need of one provider.
+type openCodeProvider struct{ npm, baseURL string }
+
+// openCodeProviders reads the providers of an OpenCode config, each field
+// on its own, so that one of an unexpected type hides nothing else.
+// unread names the providers, or "provider" itself, with such a field.
+func openCodeProviders(data []byte) (providers map[string]openCodeProvider, unread []string) {
+	var cfg struct {
+		Provider json.RawMessage `json:"provider"`
+	}
+	if json.Unmarshal(data, &cfg) != nil || cfg.Provider == nil {
+		return nil, nil
+	}
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(cfg.Provider, &raw) != nil {
+		return nil, []string{"provider"}
+	}
+	providers = map[string]openCodeProvider{}
+	for id, data := range raw {
+		var fields struct {
+			NPM     json.RawMessage `json:"npm"`
+			Options json.RawMessage `json:"options"`
+		}
+		var options struct {
+			BaseURL json.RawMessage `json:"baseURL"`
+		}
+		var p openCodeProvider
+		ok := json.Unmarshal(data, &fields) == nil
+		ok = readField(fields.Options, &options) && ok
+		ok = readField(fields.NPM, &p.npm) && ok
+		ok = readField(options.BaseURL, &p.baseURL) && ok
+		if !ok {
+			unread = append(unread, "provider."+id)
+		}
+		providers[id] = p
+	}
+	slices.Sort(unread)
+	return providers, unread
+}
+
+// readField unmarshals raw into v, if it is there at all, and reports
+// whether it could.
+func readField(raw json.RawMessage, v any) bool {
+	return raw == nil || json.Unmarshal(raw, v) == nil
+}
+
+// openCodeLockdownGaps lists what the current directory's opencode.json
+// lacks of the lockdown the wizard writes: sharing off, and only providers
+// that go through this proxy at addr enabled and used as models, so no
+// request goes to a provider directly. webSearch reports web search left
+// on, which the wizard asks about, so it is a note, not a gap. A field of
+// a type this check cannot read is listed as not verified.
+func openCodeLockdownGaps(addr string) (missing []string, webSearch bool) {
+	data, _ := projectOpenCodeConfig()
+	if data == nil {
+		return nil, false
+	}
+	var cfg struct {
+		Share            json.RawMessage `json:"share"`
+		WebSearch        json.RawMessage `json:"websearch"`
+		EnabledProviders json.RawMessage `json:"enabled_providers"`
+		Model            json.RawMessage `json:"model"`
+		SmallModel       json.RawMessage `json:"small_model"`
+	}
+	if json.Unmarshal(data, &cfg) != nil {
+		return []string{"opencode.json: not verified (not a JSON object)"}, false
+	}
+	providers, unread := openCodeProviders(data)
+	notVerified := func(key string) {
+		missing = append(missing, `"`+key+`": not verified (this check cannot read the value)`)
+	}
+	var proxied []string
+	for id, p := range providers {
+		if strings.HasPrefix(p.baseURL, "http://"+addr+"/") {
+			proxied = append(proxied, id)
+		}
+	}
+	slices.Sort(proxied)
+	want := `"` + strings.Join(proxied, `", "`) + `"`
+	var share string
+	if !readField(cfg.Share, &share) {
+		notVerified("share")
+	} else if share != "disabled" {
+		missing = append(missing, `"share": "disabled"`)
+	}
+	var enabled []string
+	if !readField(cfg.EnabledProviders, &enabled) {
+		notVerified("enabled_providers")
+	} else if len(enabled) == 0 || slices.ContainsFunc(enabled, func(id string) bool { return !slices.Contains(proxied, id) }) {
+		missing = append(missing, `"enabled_providers": [`+want+`] (only providers that go through this proxy)`)
+	}
+	for _, m := range []struct {
+		key string
+		raw json.RawMessage
+	}{{"model", cfg.Model}, {"small_model", cfg.SmallModel}} {
+		var val string
+		if !readField(m.raw, &val) {
+			notVerified(m.key)
+			continue
+		}
+		provider, _, _ := strings.Cut(val, "/")
+		if !slices.Contains(proxied, provider) {
+			missing = append(missing, fmt.Sprintf(`"%s": a model of %s`, m.key, want))
+		}
+	}
+	for _, key := range unread {
+		notVerified(key)
+	}
+	var search *bool
+	if !readField(cfg.WebSearch, &search) {
+		notVerified("websearch")
+		return missing, true // set to something, so taken as on
+	}
+	return missing, search == nil || *search
+}
+
+// openCodeMessagesProviders lists the providers in the current directory's
+// OpenCode config that go through this proxy at addr on the Anthropic
+// Messages API: those built on the Anthropic SDK, OpenCode's own anthropic
+// provider, and any whose base URL is an Anthropic path. The Messages walk
+// never rewrites the top-level system field (see collectPaths in jsonwalk),
+// and OpenCode puts the working directory and AGENTS.md there.
+func openCodeMessagesProviders(addr string) []string {
+	data, _ := projectOpenCodeConfig()
+	if data == nil {
+		return nil
+	}
+	providers, _ := openCodeProviders(data)
+	var ids []string
+	for id, p := range providers {
+		rest, ok := strings.CutPrefix(p.baseURL, "http://"+addr)
+		if !ok || (rest != "" && rest[0] != '/') {
+			continue
+		}
+		// Only these three: an OpenAI-format provider's base URL also ends
+		// in /v1 (its SDK adds /chat/completions), so the path alone
+		// cannot tell the two APIs apart.
+		if p.npm == openCodeAnthropicSDK || id == "anthropic" || strings.Contains(rest, "/anthropic") {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// claudeBasePathFor is the path Claude Code's base URL needs on top of the
+// listen address for this upstream: z.ai's bare host serves its Anthropic
+// API under zaiAnthropicPath; every other upstream needs none.
+func claudeBasePathFor(upstream string) string {
+	if strings.TrimRight(upstream, "/") == zaiUpstreamURL {
+		return zaiAnthropicPath
+	}
+	return ""
 }
 
 // projectHasClaudeMemoryNote reports whether the current working
@@ -1005,6 +1563,20 @@ func projectHasClaudeMemoryNote() bool {
 		return false
 	}
 	data, err := os.ReadFile(filepath.Join(cwd, "CLAUDE.md"))
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(data), claudeMemoryMarker)
+}
+
+// projectHasMemoryNoteIn is projectHasClaudeMemoryNote for another
+// instructions file, such as OpenCode's AGENTS.md.
+func projectHasMemoryNoteIn(file string) bool {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return false
+	}
+	data, err := os.ReadFile(filepath.Join(cwd, file))
 	if err != nil {
 		return false
 	}
@@ -1133,6 +1705,11 @@ const nonLoopbackWarning = "--listen is not a loopback address: this proxy is re
 // model to repeat placeholder values and read the real ones back. That
 // is why the flag is explicit, and the warning says so in those terms.
 func checkListenAddr(listen string, allowNonLoopback bool) (exposed bool, err error) {
+	// A service name ("127.0.0.1:http") would be looked up and bound as
+	// its port, 80 here; only a number is what anyone means.
+	if _, port, splitErr := net.SplitHostPort(listen); splitErr == nil && !validPort(port) {
+		return false, fmt.Errorf("--listen %q: the port must be a number from 0 to 65535", listen)
+	}
 	if isLoopback(listen) {
 		return false, nil
 	}
@@ -1140,6 +1717,35 @@ func checkListenAddr(listen string, allowNonLoopback bool) (exposed bool, err er
 		return false, fmt.Errorf("--listen %q is not a loopback address; refusing to bind. This proxy handles real client data and has no authentication, so anyone who can reach it can read that data back. If you really need it reachable from another machine, pass --allow-non-loopback as well and read the warning it prints", listen)
 	}
 	return true, nil
+}
+
+// validPort reports whether port is written in plain digits and is at
+// most 65535. strconv.Atoi alone also takes "+8787" and "-0", which bind
+// but would be copied as written into an agent's settings URL.
+func validPort(port string) bool {
+	if port == "" || len(port) > 5 {
+		return false
+	}
+	for _, c := range port {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	n, err := strconv.Atoi(port)
+	return err == nil && n <= 65535
+}
+
+// checkWizardListen checks the --listen the wizard writes into the
+// agent's settings: it needs a host and a real port, since the agent
+// connects to exactly this address, and port 0 (any free port) can't be
+// known in advance. A non-loopback address is allowed, as the proxy can
+// be started with --allow-non-loopback.
+func checkWizardListen(listen string) error {
+	_, port, err := net.SplitHostPort(listen)
+	if err != nil || !validPort(port) || port == "0" || strings.TrimLeft(port, "0") != port {
+		return fmt.Errorf("--listen %q: give a host and a port from 1 to 65535, e.g. 127.0.0.1:8787", listen)
+	}
+	return nil
 }
 
 // isLoopback reports whether addr (a --listen value) resolves to a

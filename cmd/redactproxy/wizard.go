@@ -36,10 +36,16 @@ func runWizard(args []string) error {
 	setUsage(fs)
 	engagementFlag := fs.String("engagement", "", "engagement name (interactive picker if omitted and this folder has no marker yet; see .redactproxy-engagement)")
 	dataDir := fs.String("data-dir", "", "base directory for engagement data (default: $HOME/.redactproxy)")
-	listen := fs.String("listen", defaultListenAddr, "address the proxy will listen on; used to pre-configure this folder's Claude Code settings, must match what you actually start redactproxy with")
+	listen := fs.String("listen", defaultListenAddr, "address the proxy will listen on; used to pre-configure this folder's agent settings (Claude Code, OpenCode), must match what you actually start redactproxy with")
 	promptReminder := fs.Bool("prompt-reminder", false, "add the per-prompt reminder without asking: a Claude Code hook in this folder's settings that repeats a one-line reminder of the placeholder rules on every prompt. Helps in long sessions, where the CLAUDE.md note is far back in the conversation; costs about 60 words of input per prompt. Without this flag the wizard asks")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if err := checkWizardListen(*listen); err != nil {
+		return err
+	}
+	if !isLoopback(*listen) {
+		fmt.Printf("note: %s is not a loopback address; start the proxy with --allow-non-loopback as well\n", *listen)
 	}
 
 	reader := bufio.NewReader(os.Stdin)
@@ -109,9 +115,20 @@ func runWizard(args []string) error {
 	// doesn't actually resolve to a domain (see Entry.IsDomain), so a
 	// non-domain typed at this prompt is still blocked, just without the
 	// upgrade.
-	total += promptLines(reader, "Domains (one per line, blank line to finish):", "wizard "+dateStr+", domain", true, &newEntries)
+	total += promptLines(reader, "Domains, also the internal Active Directory one, such as acme.corp (one per line, blank line to finish):", "wizard "+dateStr+", domain", true, &newEntries)
+	// Read without the lock, only to leave out questions already settled.
+	var existing []rules.Entry
+	if cfg, err := rules.Load(path); err == nil {
+		existing = cfg.Block
+	}
+	newEntries = append(newEntries, offerNameForms(reader, newEntries, existing, "wizard "+dateStr)...)
 
-	if err := rules.WithLock(path, func() error {
+	fmt.Println()
+	client := offerClientChoice(reader)
+	media := offerMediaSettings(reader, path, client)
+	checkBase64 := offerBase64Check(reader, path)
+
+	if err := withRulesLock(path, func(out io.Writer) error {
 		cfg, err := rules.Load(path)
 		if err != nil {
 			return err
@@ -122,10 +139,12 @@ func runWizard(args []string) error {
 		// description (see EnsureAllCategories's doc comment).
 		categoriesChanged, dropped := cfg.EnsureAllCategories(redact.AllCategoryInfo())
 		warnDroppedCategories(dropped)
-		cfg.Block = append(cfg.Block, newEntries...)
+		total = addNewBlockEntries(out, cfg, newEntries)
+		attachmentsChanged := media.apply(cfg)
+		attachmentsChanged = setBase64Check(cfg, checkBase64) || attachmentsChanged
 
-		if total == 0 && !categoriesChanged {
-			fmt.Println("no entries added, nothing to save")
+		if total == 0 && !categoriesChanged && !attachmentsChanged {
+			sayln(out, "no entries added, nothing to save")
 			return nil
 		}
 		if err := cfg.Validate(); err != nil {
@@ -135,9 +154,11 @@ func runWizard(args []string) error {
 			return err
 		}
 		if total > 0 {
-			fmt.Printf("\nsaved %d new entr%s to %s\n", total, plural(total), path)
+			sayf(out, "\nsaved %d new entr%s to %s\n", total, plural(total), path)
+		} else if attachmentsChanged {
+			sayf(out, "\nsaved the settings to %s\n", path)
 		} else {
-			fmt.Printf("\nsaved %s (categories initialized, no block entries added)\n", path)
+			sayf(out, "\nsaved %s (categories initialized, no block entries added)\n", path)
 		}
 		return nil
 	}); err != nil {
@@ -149,20 +170,14 @@ func runWizard(args []string) error {
 		return fmt.Errorf("get working directory: %w", err)
 	}
 
-	fmt.Println()
-	fmt.Println("IMPORTANT: this proxy redacts request/response CONTENT, but Claude Code")
-	fmt.Println("also embeds its own working-directory path (and a project-memory")
-	fmt.Println("directory name derived from it) into a part of every request this proxy")
-	fmt.Println("deliberately never scans. If this folder, or any parent of it, is named")
-	fmt.Println("after the client, that name reaches the upstream API unredacted on every")
-	fmt.Println("request, regardless of what's in rules.json. If you can, use a generic")
-	fmt.Println("folder name instead: an engagement code rather than the client's real name.")
-	if reloadedCfg, err := rules.Load(path); err == nil {
-		if compiled, err := reloadedCfg.Compile(); err == nil {
-			warnIfCWDMayLeak(cwd, compiled, func(matched, pattern string) {
-				fmt.Printf("\nWARNING: this folder's path (%q) currently matches your own block-list pattern %q:\nit WILL be sent unredacted on every request from here. Consider a different folder name.\n", matched, pattern)
-			})
-		}
+	if client.claudeCode() {
+		fmt.Println()
+		fmt.Println("IMPORTANT: name this folder after an engagement code, not the client. Claude")
+		fmt.Println("Code puts its folder path, and a name built from it, into the system prompt of")
+		fmt.Println("every request. It is checked but not rewritten. With Claude Code the proxy warns")
+		fmt.Println("you and sends it; other agents are refused if client data is found. So if this")
+		fmt.Println("folder, or any parent of it, is named after the client, that name IS sent to the")
+		fmt.Println("provider on every request, whatever is in rules.json.")
 	}
 
 	debugLogPath, err := debugLogPathFor(*dataDir, engagement)
@@ -179,23 +194,85 @@ func runWizard(args []string) error {
 	if err != nil {
 		return err
 	}
-	newUpstream, providerEnv, removeEnvKeys := offerProviderSettings(reader, currentUpstream)
-	if newUpstream != currentUpstream {
-		if err := writePersistedUpstream(upstreamPath, newUpstream); err != nil {
-			return fmt.Errorf("save %s: %w", upstreamPath, err)
-		}
-	}
+	newUpstream, providerEnv, removeEnvKeys, plan := offerProviderSettingsFor(reader, currentUpstream, client)
+	// Saved only after the agents' settings below: see
+	// saveUpstreamAfterAgents.
 	if newUpstream == "" {
 		fmt.Println("this engagement will proxy to real Claude (api.anthropic.com)")
 	} else {
-		fmt.Printf("this engagement will proxy to %s (saved, no need to pass --upstream again from here)\n", newUpstream)
+		fmt.Printf("this engagement will proxy to %s (no need to pass --upstream again from here)\n", newUpstream)
+	}
+	zai := newUpstream == zaiUpstreamURL
+	// Checked once the API OpenCode uses is known: on Chat Completions its
+	// path is scanned, so a match is redacted there.
+	warnWizardCWDLeak(cwd, path, cwdLeakAgent(client.claudeCode(),
+		client.openCode() && (newUpstream == "" || zai && plan != nil && plan.messages),
+		client == clientOpenCode && zai && plan != nil && !plan.messages))
+
+	var wroteMemory, wroteSettings, wroteOpenCode, openCodeKeySaved, wroteAgents bool
+	if client.claudeCode() {
+		fmt.Println()
+		wroteMemory = offerClaudeMemory(reader, cwd)
+		fmt.Println()
+		basePath := ""
+		if zai {
+			basePath = zaiAnthropicPath
+		}
+		wroteSettings = offerProjectSettingsAt(reader, cwd, *listen, basePath, debugLogPath, providerEnv, removeEnvKeys)
+		// The per-prompt reminder is a Claude Code hook; OpenCode has no
+		// simple equivalent, so it is offered for Claude Code only.
+		offerPromptReminder(reader, filepath.Join(cwd, ".claude", "settings.local.json"), wroteSettings, *promptReminder)
+	}
+	// An older z.ai folder moving to the bare host: the same provider and
+	// key, so Claude Code's settings follow along if the step above did not
+	// rewrite them.
+	sameZAI := zai && currentUpstream == zaiLegacyUpstreamURL
+	if sameZAI && !wroteSettings {
+		migrateLegacyZAIClaudeBaseURL(cwd, *listen)
+	}
+	openCodeManual := false
+	if client.openCode() {
+		fmt.Println()
+		wroteAgents = offerMemoryNote(reader, cwd, "AGENTS.md")
+		if zai && plan != nil {
+			fmt.Println()
+			if currentUpstream == zaiUpstreamURL || currentUpstream == zaiLegacyUpstreamURL {
+				// Read after Claude Code's settings were written above, so
+				// a key typed this run is the one found.
+				plan.claudeKey = existingClaudeKey(cwd)
+			}
+			wroteOpenCode, openCodeKeySaved = offerOpenCodeSettings(reader, cwd, *listen, *plan)
+		} else if newUpstream == "" {
+			fmt.Println()
+			key := offerAnthropicKey(reader)
+			wroteOpenCode, openCodeKeySaved = offerOpenCodeClaudeSettings(reader, cwd, *listen, key)
+			if wroteOpenCode {
+				printOpenCodeClaudeNotes()
+			}
+		} else {
+			openCodeManual = true
+		}
+	}
+	if client == clientOther {
+		// Which file another agent reads its instructions from is not
+		// known here, so the note is printed for the user to place.
+		fmt.Println()
+		fmt.Println("To explain the redaction placeholders to your agent, add the note to the")
+		fmt.Println("instructions file it reads (AGENTS.md for many agents):")
+		fmt.Println("  redactproxy memory --write <file>")
+	}
+	if !zai && openCodeZAIThroughProxy(cwd, *listen) {
+		// Set up for z.ai on an earlier run: its provider would now reach
+		// a different API through the proxy.
+		fmt.Println()
+		fmt.Printf("WARNING: %s still sends OpenCode's requests to this proxy in z.ai's format,\n", filepath.Join(cwd, "opencode.json"))
+		fmt.Println("but the proxy now forwards to a different provider. Update or remove it there.")
 	}
 
-	fmt.Println()
-	wroteMemory := offerClaudeMemory(reader, cwd)
-	fmt.Println()
-	wroteSettings := offerProjectSettings(reader, cwd, *listen, debugLogPath, providerEnv, removeEnvKeys)
-	offerPromptReminder(reader, filepath.Join(cwd, ".claude", "settings.local.json"), wroteSettings, *promptReminder)
+	if err := saveUpstreamAfterAgents(upstreamPath, currentUpstream, newUpstream, cwd, *listen,
+		client.claudeCode() && !wroteSettings && !sameZAI, client.openCode() && !wroteOpenCode); err != nil {
+		return err
+	}
 
 	fmt.Println()
 	fmt.Println("Next: start the proxy:")
@@ -205,16 +282,161 @@ func runWizard(args []string) error {
 		fmt.Printf("  redactproxy --listen %s\n", *listen)
 	}
 	fmt.Printf("(this folder now remembers engagement %s, so there's no need to pass --engagement again from here)\n", engagement)
-	if wroteSettings {
-		fmt.Println("Then just run `claude` in this folder; it'll pick up the proxy automatically.")
-	} else {
-		fmt.Println("Then, in another shell, in this folder:")
-		fmt.Printf("  export ANTHROPIC_BASE_URL=http://%s\n  claude\n", *listen)
+	if client.claudeCode() {
+		if wroteSettings {
+			fmt.Println("Then just run `claude` in this folder; it'll pick up the proxy automatically.")
+		} else {
+			basePath := ""
+			if zai {
+				basePath = zaiAnthropicPath
+			}
+			fmt.Println("Then, in another shell, in this folder:")
+			fmt.Printf("  export ANTHROPIC_BASE_URL=http://%s%s\n  claude\n", *listen, basePath)
+		}
+		if !wroteMemory {
+			fmt.Println("(run `redactproxy memory --write ./CLAUDE.md` any time to add the placeholder-value explanation)")
+		}
 	}
-	if !wroteMemory {
-		fmt.Println("(run `redactproxy memory --write ./CLAUDE.md` any time to add the placeholder-value explanation)")
+	if client.openCode() && wroteOpenCode {
+		if !openCodeKeySaved && !zai {
+			fmt.Println("OpenCode has no Anthropic API key in opencode.json yet: rerun `redactproxy wizard`")
+			fmt.Println("and enter one before running `opencode` in this folder.")
+		} else if !openCodeKeySaved {
+			fmt.Println("For OpenCode, save your z.ai key once if you haven't (it stays in OpenCode's own store):")
+			fmt.Println("  opencode auth login")
+			fmt.Printf("and %s. Then run `opencode` in this folder.\n", plan.openCodeLoginStep())
+		} else {
+			fmt.Println("Then run `opencode` in this folder; it'll pick up the proxy automatically.")
+		}
+	}
+	if client.openCode() && !wroteAgents {
+		fmt.Println("(run `redactproxy memory --write ./AGENTS.md` any time to add the placeholder-value explanation)")
+	}
+	if client == clientOther || openCodeManual {
+		printManualClientGuide(client, *listen, newUpstream, plan)
 	}
 	return nil
+}
+
+// mediaSettings holds the wizard's answers for media that can't be
+// redacted; "" leaves a setting as it is.
+type mediaSettings struct{ attachments, images, video, audio string }
+
+// apply copies the answers into cfg and reports whether any changed.
+func (m mediaSettings) apply(cfg *rules.Config) bool {
+	changed := false
+	for _, f := range []struct {
+		dst *string
+		v   string
+	}{
+		{&cfg.Attachments, m.attachments}, {&cfg.Images, m.images},
+		{&cfg.Video, m.video}, {&cfg.Audio, m.audio},
+	} {
+		if f.v != "" && f.v != *f.dst {
+			*f.dst, changed = f.v, true
+		}
+	}
+	return changed
+}
+
+// offerMediaSettings asks whether requests carrying a file attachment
+// (such as a PDF) or an image should be blocked, and, for an agent other
+// than Claude Code (which cannot send them), a video or an audio. Each
+// defaults to the engagement's current setting (block for a new one).
+// If the current settings could not be read, nothing is asked or
+// changed. All can be changed later with
+// `redactproxy rules attachments|images|video|audio allow|block`.
+func offerMediaSettings(r *bufio.Reader, path string, client clientChoice) (m mediaSettings) {
+	cfg, err := rules.Load(path)
+	if err != nil {
+		fmt.Printf("(couldn't read the current media settings, leaving them as they are: %v)\n", err)
+		return m
+	}
+	pick := func(block bool) string {
+		if block {
+			return rules.MediaBlock
+		}
+		return rules.MediaAllow
+	}
+	fmt.Println()
+	fmt.Println("File attachments (PDFs and other files) and images can't be redacted: the")
+	fmt.Println("proxy can't read inside them, so a client name in a PDF or a screenshot")
+	fmt.Println("reaches the provider. Titles, file names and plain-text documents are")
+	fmt.Println("redacted either way. Blocking one refuses any request that carries it.")
+	m.attachments = pick(promptYesNo(r, "Block file attachments?", rules.MediaBlocked(cfg.Attachments)))
+	m.images = pick(promptYesNo(r, "Block images (this also stops screenshots and pasted pictures)?", rules.MediaBlocked(cfg.Images)))
+	if client != clientClaudeCode {
+		fmt.Println("Video and audio can't be redacted either. Claude Code can't send them; OpenCode")
+		fmt.Println("and other agents on the Chat Completions API can.")
+		m.video = pick(promptYesNo(r, "Block video?", rules.MediaBlocked(cfg.Video)))
+		m.audio = pick(promptYesNo(r, "Block audio (recordings and voice clips)?", rules.MediaBlocked(cfg.Audio)))
+	}
+	return m
+}
+
+const base64Category = redact.CategoryEncoded + "." + redact.SubcategoryBase64
+
+// offerBase64Check asks whether to look inside base64. The default is the
+// engagement's current setting (on for a new one). It returns nil, and
+// asks nothing, if that could not be read.
+func offerBase64Check(r *bufio.Reader, path string) *bool {
+	cfg, err := rules.Load(path)
+	if err != nil {
+		return nil // offerMediaSettings has said so
+	}
+	compiled, err := cfg.Compile()
+	if err != nil {
+		return nil
+	}
+	fmt.Println()
+	fmt.Println("Config files, Kubernetes secrets and PowerShell commands often carry base64.")
+	fmt.Println("When a piece is replaced, the model cannot read it directly, but it can still")
+	fmt.Println("decode it with a shell command.")
+	on := promptYesNo(r, "Check base64 text for client data, and replace it if any is found?",
+		!compiled.Disabled[redact.CategoryEncoded] && !compiled.Disabled[base64Category])
+	if !on {
+		fmt.Println("WARNING: " + redact.Base64Warning)
+	}
+	return &on
+}
+
+// setBase64Check stores the answer in cfg and reports whether it changed
+// anything.
+func setBase64Check(cfg *rules.Config, on *bool) bool {
+	if on == nil {
+		return false
+	}
+	state := cfg.Categories[base64Category]
+	if state.Enabled == *on {
+		return false
+	}
+	state.Enabled = *on
+	cfg.Categories[base64Category] = state
+	return true
+}
+
+// warnWizardCWDLeak warns if the folder's path matches a block rule and
+// agent (from cwdLeakAgent) would send it unredacted.
+func warnWizardCWDLeak(cwd, rulesPath, agent string) {
+	cfg, err := rules.Load(rulesPath)
+	if err != nil {
+		return
+	}
+	compiled, err := cfg.Compile()
+	if err != nil {
+		return
+	}
+	warnIfCWDMayLeak(cwd, compiled, func(matched, pattern string) {
+		if agent == "" {
+			fmt.Printf("\nNOTE: this folder's path (%q) matches your block-list pattern %q.\nOpenCode's Chat Completions requests carry it redacted; Claude Code run here would not.\n", matched, pattern)
+			return
+		}
+		if agent != "Claude Code" {
+			fmt.Printf("\nWARNING: this folder's path (%q) currently matches your own block-list pattern %q.\n%s\nUse a different folder name.\n", matched, pattern, cwdLeakReason(agent))
+			return
+		}
+		fmt.Printf("\nWARNING: this folder's path (%q) currently matches your own block-list pattern %q:\nit WILL be sent unredacted on every request from here. %s\nConsider a different folder name.\n", matched, pattern, cwdLeakReason(agent))
+	})
 }
 
 // offerClaudeMemory asks whether to append the placeholder-value
@@ -222,8 +444,17 @@ func runWizard(args []string) error {
 // the exact same snippet `redactproxy memory` prints, one source of
 // truth for the text regardless of which entry point wrote it.
 func offerClaudeMemory(r *bufio.Reader, cwd string) bool {
-	path := filepath.Join(cwd, "CLAUDE.md")
-	if !promptYesNo(r, fmt.Sprintf("Add a CLAUDE.md note explaining the redaction placeholders (%s)?", path), true) {
+	return offerMemoryNote(r, cwd, "CLAUDE.md")
+}
+
+// offerMemoryNote is offerClaudeMemory for the given instructions file:
+// CLAUDE.md for Claude Code, AGENTS.md for OpenCode and most other agents.
+func offerMemoryNote(r *bufio.Reader, cwd, file string) bool {
+	path := filepath.Join(cwd, file)
+	if note, err := readNote(path); err == nil && note.state != noteAbsent {
+		return offerNoteUpdate(r, path, file, note)
+	}
+	if !promptYesNo(r, fmt.Sprintf("Add a note explaining the redaction placeholders to %s (%s)?", file, path), true) {
 		return false
 	}
 	wrote, err := appendClaudeMemoryIfAbsent(path)
@@ -319,10 +550,14 @@ var providerEnvKeys = append(append([]string{
 	"CLAUDE_CODE_AUTO_COMPACT_WINDOW", "API_TIMEOUT_MS",
 }, providerModelEnvKeys...), providerCleanupOnlyEnvKeys...)
 
-// zaiUpstreamURL and the values below are z.ai's own published
+// zaiUpstreamURL is z.ai's bare host: each client's base URL adds the
+// path of the API it speaks (zaiAnthropicPath for Claude Code; see
+// wizard_clients.go). The values below are z.ai's own published
 // Anthropic-Messages-API-compatible configuration
 // (docs.z.ai/devpack/tool/claude#manual-configuration, checked
-// 2026-08-14): Bearer auth (ANTHROPIC_AUTH_TOKEN, not ANTHROPIC_API_KEY),
+// 2026-12-12). The "[1m]" suffix on the model names is Claude Code's own
+// marker for a 1M-token context window: Claude Code strips it, and z.ai
+// receives the bare model id (checked 2026-12-12). Bearer auth (ANTHROPIC_AUTH_TOKEN, not ANTHROPIC_API_KEY),
 // a DIFFERENT model for the opus/sonnet tier than for haiku/background
 // work (not the same value everywhere), and two performance-tuning vars
 // a longer request timeout (API_TIMEOUT_MS, milliseconds) and a wider
@@ -333,10 +568,12 @@ var providerEnvKeys = append(append([]string{
 // provider; see offerManualProviderSettings for the escape hatch when
 // that's not true.
 const (
-	zaiUpstreamURL       = "https://api.z.ai/api/anthropic"
-	zaiPrimaryModel      = "glm-5.2"
-	zaiBackgroundModel   = "glm-4.7"
+	zaiUpstreamURL       = "https://api.z.ai"
+	zaiPrimaryModel      = "glm-5.4[1m]"
+	zaiBackgroundModel   = "glm-5.3-flash[1m]"
 	zaiAPITimeoutMS      = "3000000"
+	zaiModelsCheckedOn   = "2026-12-12"
+	zaiModelsDocsURL     = "https://docs.z.ai/devpack/tool/claude"
 	zaiAutoCompactWindow = "1000000"
 )
 
@@ -395,31 +632,93 @@ const (
 // to Claude, so Claude's own normal key resolution isn't permanently
 // short-circuited by a leftover empty override.
 func offerProviderSettings(r *bufio.Reader, currentUpstream string) (upstream string, envSet map[string]string, envRemove []string) {
+	upstream, envSet, envRemove, _ = offerProviderSettingsFor(r, currentUpstream, clientClaudeCode)
+	return upstream, envSet, envRemove
+}
+
+// offerProviderSettingsFor is offerProviderSettings for a given client.
+// plan is set when z.ai was picked. For a client other than Claude Code
+// the Claude Code env vars are still returned but only applied when
+// Claude Code is set up, and "manual" asks only for the upstream URL.
+func offerProviderSettingsFor(r *bufio.Reader, currentUpstream string, client clientChoice) (upstream string, envSet map[string]string, envRemove []string, plan *zaiPlan) {
 	fmt.Println("Which API is this engagement talking to?")
-	fmt.Println("  1) Claude (Anthropic): uses whatever Claude Code is already signed in with")
+	switch client {
+	case clientClaudeCode:
+		fmt.Println("  1) Claude (Anthropic): uses whatever Claude Code is already signed in with")
+	case clientOpenCode:
+		fmt.Println("  1) Claude (Anthropic): needs an Anthropic API key for OpenCode (asked next)")
+	case clientBoth:
+		fmt.Println("  1) Claude (Anthropic): Claude Code uses its own sign-in; OpenCode needs an")
+		fmt.Println("     Anthropic API key (asked next)")
+	default:
+		fmt.Println("  1) Claude (Anthropic): uses the Anthropic API key set in the agent")
+	}
 	fmt.Println("  2) z.ai")
 	fmt.Println("  3) Manual / another provider: writes a placeholder skeleton to edit by hand")
 	switch currentUpstream {
 	case "":
 		fmt.Println("  (currently: Claude)")
-	case zaiUpstreamURL:
+	case zaiUpstreamURL, zaiLegacyUpstreamURL:
 		fmt.Println("  (currently: z.ai)")
 	default:
 		fmt.Printf("  (currently: %s)\n", currentUpstream)
 	}
-	fmt.Print("> ")
-	line, _ := r.ReadString('\n')
-	choice := strings.TrimSpace(line)
+	// An answer that is not one of the choices is asked again, rather
+	// than read as Claude: a mistyped "z" would otherwise send the
+	// engagement to real Claude. End of input after one keeps the default,
+	// as every other question does, and says so.
+	var choice string
+	for {
+		fmt.Print("> ")
+		line, err := r.ReadString('\n')
+		choice = strings.TrimSpace(line)
+		if choice == "" || choice == "1" || choice == "2" || choice == "3" {
+			break
+		}
+		fmt.Printf("  %s is not 1, 2 or 3\n", echoAnswer(choice))
+		if err != nil {
+			fmt.Println("  no more input; using the default, Claude")
+			choice = ""
+			break
+		}
+	}
 	switch choice {
 	case "2":
-		return offerZAISettings(r)
+		return offerZAISettings(r, client)
 	case "3":
-		return offerManualProviderSettings(r)
-	case "", "1":
-		return "", nil, providerEnvKeys
+		if !client.claudeCode() {
+			return offerUpstreamURLOnly(r, currentUpstream), nil, nil, nil
+		}
+		upstream, envSet, envRemove = offerManualProviderSettings(r)
+		return upstream, envSet, envRemove, nil
 	default:
-		fmt.Printf("  %q not recognized as 1, 2, or 3; using Claude\n", choice)
-		return "", nil, providerEnvKeys
+		return "", nil, providerEnvKeys, nil
+	}
+}
+
+// offerUpstreamURLOnly asks for a manual provider's base URL when no
+// Claude Code settings are written, so nothing else is needed. Blank
+// keeps the current one.
+func offerUpstreamURLOnly(r *bufio.Reader, currentUpstream string) string {
+	fmt.Println("Enter the provider's base URL (blank to keep the current one):")
+	for {
+		fmt.Print("> ")
+		line, err := r.ReadString('\n')
+		line = strings.TrimSpace(line)
+		if line == "" {
+			if currentUpstream == "" {
+				fmt.Println("no URL given; this engagement stays on real Claude until one is set with --upstream")
+			}
+			return currentUpstream
+		}
+		parsed, parseErr := url.Parse(line)
+		if parseErr == nil && parsed.Scheme != "" && parsed.Host != "" {
+			return strings.TrimRight(line, "/")
+		}
+		fmt.Println("that doesn't look like an absolute URL (needs a scheme and host); try again")
+		if errors.Is(err, io.EOF) {
+			return currentUpstream
+		}
 	}
 }
 
@@ -427,13 +726,40 @@ func offerProviderSettings(r *bufio.Reader, currentUpstream string) (upstream st
 // itself can't be known in advance (the operator's own API key) and
 // hardcodes everything else from z.ai's own published configuration
 // (see zaiUpstreamURL's doc comment).
-func offerZAISettings(r *bufio.Reader) (upstream string, envSet map[string]string, envRemove []string) {
+func offerZAISettings(r *bufio.Reader, client clientChoice) (upstream string, envSet map[string]string, envRemove []string, plan *zaiPlan) {
 	fmt.Printf("z.ai: using its published endpoint (%s) and model names\n", zaiUpstreamURL)
-	fmt.Printf("(%s for the main model, %s for background/haiku tasks).\n", zaiPrimaryModel, zaiBackgroundModel)
-	fmt.Println("Enter your z.ai API key (blank to keep this folder's existing one, if any):")
+	fmt.Printf("(%s for the main model, %s for background tasks).\n", zaiPrimaryModelID(), zaiBackgroundModelID())
+	fmt.Printf("NOTE: these model names were current on %s and z.ai changes them over time.\n", zaiModelsCheckedOn)
+	fmt.Printf("Check %s and, if they differ, edit the model\n", zaiModelsDocsURL)
+	fmt.Println("values in this folder's agent settings after the wizard finishes.")
+	if client != clientClaudeCode {
+		messages := client.openCode() && offerOpenCodeAPI(r)
+		p := offerZAIPlan(r)
+		p.messages = messages
+		plan = &p
+	}
+	if client == clientOther {
+		// Another agent keeps the key in its own settings.
+		return zaiUpstreamURL, nil, nil, plan
+	}
+	if client == clientOpenCode {
+		fmt.Println("Enter your z.ai API key, to save in this folder's opencode.json (blank to keep the")
+		fmt.Println("one already there, or if OpenCode has it from `opencode auth login`):")
+	} else {
+		fmt.Printf("Enter your z.ai API key for %s (blank to keep this folder's existing one, if any):\n", clientNames(client))
+	}
 	fmt.Print("> ")
 	token, _ := r.ReadString('\n')
 	token = strings.TrimSpace(token)
+	if token != "" {
+		reportZAIKeyCheck(token, plan)
+	}
+	if plan != nil {
+		plan.key = token
+	}
+	if !client.claudeCode() {
+		return zaiUpstreamURL, nil, nil, plan
+	}
 
 	env := map[string]string{
 		"ANTHROPIC_API_KEY":               "", // see offerProviderSettings' doc comment
@@ -471,7 +797,7 @@ func offerZAISettings(r *bufio.Reader) (upstream string, envSet map[string]strin
 	for _, k := range providerBackgroundModelEnvKeys {
 		env[k] = zaiBackgroundModel
 	}
-	return zaiUpstreamURL, env, remove
+	return zaiUpstreamURL, env, remove, plan
 }
 
 // removeStrings returns a new slice with every element of exclude
@@ -621,7 +947,7 @@ func offerManualSkeletonSettings() (upstream string, envSet map[string]string, e
 	fmt.Println("  - .claude/settings.local.json's env block (currently REPLACE-ME")
 	fmt.Println("    values) to match your provider's own base URL, auth token, and")
 	fmt.Println("    model names")
-	fmt.Println("See the README's \"Multiple engagements, multiple providers\" section.")
+	fmt.Println("See https://cspf-founder.github.io/redactproxy/providers.html")
 	env := map[string]string{
 		"ANTHROPIC_API_KEY":    "", // see offerProviderSettings' doc comment
 		"ANTHROPIC_AUTH_TOKEN": manualValuePlaceholder,
@@ -751,6 +1077,13 @@ var quietEnvDefaults = map[string]string{
 // harness itself calls out to, independent of which API answers
 // /v1/messages), not something the choice of upstream should gate.
 func offerProjectSettings(r *bufio.Reader, cwd, listen, debugLogPath string, providerEnv map[string]string, removeEnvKeys []string) bool {
+	return offerProjectSettingsAt(r, cwd, listen, "", debugLogPath, providerEnv, removeEnvKeys)
+}
+
+// offerProjectSettingsAt is offerProjectSettings with a path added to
+// Claude Code's base URL, for an upstream that serves several APIs under
+// one host (z.ai: zaiAnthropicPath).
+func offerProjectSettingsAt(r *bufio.Reader, cwd, listen, basePath, debugLogPath string, providerEnv map[string]string, removeEnvKeys []string) bool {
 	settingsPath := filepath.Join(cwd, ".claude", "settings.local.json")
 	if !promptYesNo(r, fmt.Sprintf("Configure Claude Code in this folder to use the proxy automatically (writes %s)?", settingsPath), true) {
 		return false
@@ -764,6 +1097,10 @@ func offerProjectSettings(r *bufio.Reader, cwd, listen, debugLogPath string, pro
 			fmt.Printf("%s already exists but isn't valid JSON (%v); leaving it untouched\n", settingsPath, err)
 			return false
 		}
+		if settings == nil { // the file holds "null"
+			fmt.Printf("%s already exists but isn't a JSON object; leaving it untouched\n", settingsPath)
+			return false
+		}
 	} else if !os.IsNotExist(err) {
 		fmt.Printf("could not read %s: %v\n", settingsPath, err)
 		return false
@@ -774,7 +1111,7 @@ func offerProjectSettings(r *bufio.Reader, cwd, listen, debugLogPath string, pro
 		env = map[string]any{}
 	}
 	prevURL, hadURL := env["ANTHROPIC_BASE_URL"]
-	newURL := "http://" + listen
+	newURL := "http://" + listen + basePath
 
 	debugLogDenyRule := fmt.Sprintf("Read(/%s)", filepath.ToSlash(debugLogPath)) // leading "/" doubled with the absolute path's own "/"; see permissions docs on // for filesystem-root-anchored paths
 	denyList, _ := settings["permissions"].(map[string]any)
@@ -911,7 +1248,9 @@ func offerProjectSettings(r *bufio.Reader, cwd, listen, debugLogPath string, pro
 		return false
 	}
 	data = append(data, '\n')
-	if err := os.WriteFile(settingsPath, data, 0o600); err != nil {
+	// Written as a new file, so an existing one's wider mode (0664 from
+	// an editor or a copy) does not survive with the API key in it.
+	if err := writeFileAtomic(settingsPath, data, 0o600); err != nil {
 		fmt.Printf("could not write %s: %v\n", settingsPath, err)
 		return false
 	}
@@ -931,7 +1270,18 @@ func offerPromptReminder(r *bufio.Reader, settingsPath string, wroteSettings, pr
 		}
 		return
 	}
-	if data, err := os.ReadFile(settingsPath); err == nil && strings.Contains(string(data), promptReminderMarker) && !preAnswered {
+	data, err := os.ReadFile(settingsPath)
+	switch {
+	case err != nil || !strings.Contains(string(data), promptReminderMarker) || preAnswered:
+	case !strings.Contains(string(data), promptReminderText):
+		// This tool's own hook, with an earlier version's text.
+		if err := addPromptReminderHook(settingsPath); err != nil {
+			fmt.Printf("could not update the reminder hook in %s: %v\n", settingsPath, err)
+			return
+		}
+		fmt.Printf("updated the per-prompt reminder hook in %s\n", settingsPath)
+		return
+	default:
 		fmt.Println("the per-prompt placeholder reminder is already set up in this folder, left unchanged")
 		return
 	}
@@ -960,7 +1310,7 @@ const promptReminderMarker = "[redactproxy]"
 // every prompt: the CLAUDE.md note's rules in one line. Deliberately
 // free of quote characters, since it is embedded in a shell command, and
 // of anything shaped like a real value.
-const promptReminderText = promptReminderMarker + " Reminder: strings such as tok followed by hex, 198.18.x.x addresses, and FAKE or tok- prefixed keys are placeholders for real client values. Copy each one exactly as last seen, treat it as the real thing, and do not comment on, decode or try to recover what is behind it. Full rules: the redactproxy section of CLAUDE.md."
+const promptReminderText = promptReminderMarker + " Reminder: strings such as tok followed by hex, 198.18.x.x addresses, and FAKE or tok- prefixed keys are placeholders for real client values. Copy each one exactly as last seen, treat it as the real thing, and do not comment on, decode or try to recover what is behind it. Decode base64 inside the command; do not print it. Full rules: the redactproxy section of CLAUDE.md."
 
 // addPromptReminderHook adds a UserPromptSubmit hook to the Claude Code
 // settings file at path that echoes promptReminderText. Claude Code
@@ -976,6 +1326,9 @@ func addPromptReminderHook(path string) error {
 	settings := map[string]any{}
 	if err := json.Unmarshal(data, &settings); err != nil {
 		return fmt.Errorf("not valid JSON: %w", err)
+	}
+	if settings == nil { // the file holds "null"
+		return errors.New("not a JSON object")
 	}
 	hooks, _ := settings["hooks"].(map[string]any)
 	if hooks == nil {
@@ -1002,7 +1355,7 @@ func addPromptReminderHook(path string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(out, '\n'), 0o600)
+	return writeFileAtomic(path, append(out, '\n'), 0o600)
 }
 
 // promptForEngagement interactively resolves the engagement name when
@@ -1061,36 +1414,42 @@ func promptForEngagement(r *bufio.Reader, dataDir string) (string, error) {
 }
 
 // promptYesNo asks a yes/no question, defaulting to defaultYes on a bare
-// Enter or EOF. Anything else that isn't a recognized y/yes/n/no is
-// treated as no (the same safe-by-default direction as before, never
-// silently opt in to the write this question is gating) but says so
-// explicitly, rather than moving straight to the next question with no
-// indication the input wasn't understood.
+// Enter or EOF. Anything that isn't a recognized y/yes/n/no asks again:
+// treating it as either answer could be the unsafe one, since for some
+// questions (such as "Block video?") no is the answer that lowers
+// protection.
 func promptYesNo(r *bufio.Reader, question string, defaultYes bool) bool {
 	hint := "[Y/n]"
 	if !defaultYes {
 		hint = "[y/N]"
 	}
-	fmt.Printf("%s %s ", question, hint)
-	line, err := r.ReadString('\n')
-	trimmed := strings.TrimSpace(line)
-	lower := strings.ToLower(trimmed)
-	if lower == "" || errors.Is(err, io.EOF) {
-		return defaultYes
+	for {
+		fmt.Printf("%s %s ", question, hint)
+		line, err := r.ReadString('\n')
+		trimmed := strings.TrimSpace(line)
+		lower := strings.ToLower(trimmed)
+		switch {
+		case lower == "y" || lower == "yes":
+			return true
+		case lower == "n" || lower == "no":
+			return false
+		case lower == "" || err != nil:
+			return defaultYes
+		}
+		fmt.Printf("  %s not recognized; answer y or n\n", echoAnswer(trimmed))
 	}
-	if lower == "y" || lower == "yes" {
-		return true
-	}
-	if lower != "n" && lower != "no" {
-		fmt.Printf("  %q not recognized as yes or no; treating as no\n", trimmed)
-	}
-	return false
 }
 
 // promptLines reads lines from r until a blank line or EOF, appending
 // each non-empty one to *entries as a literal (non-regex) block entry
 // with the given note. isDomain marks every entry from this prompt as a
 // domain (see Entry.IsDomain and runWizard's own call sites).
+// confirmShortValue asks before hiding one or two characters everywhere.
+func confirmShortValue(r *bufio.Reader, value string) bool {
+	fmt.Println(shortValueWarning(value))
+	return promptYesNo(r, "Add it anyway?", false)
+}
+
 func promptLines(r *bufio.Reader, prompt, note string, isDomain bool, entries *[]rules.Entry) int {
 	fmt.Println(prompt)
 	n := 0
@@ -1098,7 +1457,9 @@ func promptLines(r *bufio.Reader, prompt, note string, isDomain bool, entries *[
 		fmt.Print("> ")
 		line, err := r.ReadString('\n')
 		line = strings.TrimSpace(line)
-		if line != "" {
+		if line != "" && isShortValue(line) && (err != nil || !confirmShortValue(r, line)) {
+			fmt.Println("not added")
+		} else if line != "" {
 			*entries = append(*entries, rules.Entry{Value: line, Note: note, IsDomain: isDomain})
 			n++
 		}
@@ -1110,9 +1471,85 @@ func promptLines(r *bufio.Reader, prompt, note string, isDomain bool, entries *[
 	return n
 }
 
+// addNewBlockEntries appends entries to cfg's block list, skipping a
+// value already there (from an earlier run of the wizard, or typed twice
+// now), and returns how many it added.
+func addNewBlockEntries(out io.Writer, cfg *rules.Config, entries []rules.Entry) int {
+	added := 0
+	for _, e := range entries {
+		if _, found := rules.FindEntry(cfg.Block, e.Value); found {
+			sayf(out, "%q is already in the block list, not added again\n", e.Value)
+			continue
+		}
+		cfg.Block = append(cfg.Block, e)
+		added++
+	}
+	return added
+}
+
 func plural(n int) string {
 	if n == 1 {
 		return "y"
 	}
 	return "ies"
+}
+
+// saveUpstreamAfterAgents saves the new upstream, unless an agent whose
+// settings the user declined to update still points at this proxy in the
+// old provider's format. Switching then would send that agent's key for
+// the old provider to the new one (a z.ai key to Anthropic, say), so the
+// old upstream is kept and the user told.
+func saveUpstreamAfterAgents(upstreamPath, current, upstream, cwd, listen string, claudeDeclined, openCodeDeclined bool) error {
+	if upstream == current {
+		return nil
+	}
+	var stale []string
+	if claudeDeclined && claudeSettingsThroughProxy(cwd, listen) {
+		stale = append(stale, filepath.Join(cwd, ".claude", "settings.local.json"))
+	}
+	if openCodeDeclined && openCodeThroughProxy(cwd, listen) {
+		stale = append(stale, filepath.Join(cwd, "opencode.json"))
+	}
+	if len(stale) > 0 {
+		old := current
+		if old == "" {
+			old = "real Claude (api.anthropic.com)"
+		}
+		fmt.Println()
+		fmt.Printf("NOT switched: the proxy keeps forwarding to %s. %s still\n", old, strings.Join(stale, " and "))
+		fmt.Println("set up for that provider, with its key, and was not updated; switching would send")
+		fmt.Println("that key to the new provider. Rerun `redactproxy wizard` and accept the settings to switch.")
+		return nil
+	}
+	if err := writePersistedUpstream(upstreamPath, upstream); err != nil {
+		return fmt.Errorf("save %s: %w", upstreamPath, err)
+	}
+	return nil
+}
+
+// claudeSettingsThroughProxy reports whether cwd's Claude Code settings
+// send Claude Code's requests to this proxy at listen.
+func claudeSettingsThroughProxy(cwd, listen string) bool {
+	data, err := os.ReadFile(filepath.Join(cwd, ".claude", "settings.local.json"))
+	if err != nil {
+		return false
+	}
+	var s struct {
+		Env map[string]any `json:"env"`
+	}
+	if json.Unmarshal(data, &s) != nil {
+		return false
+	}
+	u, _ := s.Env["ANTHROPIC_BASE_URL"].(string)
+	return u == "http://"+listen || strings.HasPrefix(u, "http://"+listen+"/")
+}
+
+// echoAnswer quotes an answer the wizard did not recognize, to show it
+// back, unless it is long enough to be a key pasted at the wrong prompt:
+// that is not printed again.
+func echoAnswer(s string) string {
+	if len(s) > 12 {
+		return "that answer"
+	}
+	return fmt.Sprintf("%q", s)
 }

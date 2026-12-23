@@ -4,9 +4,9 @@
 
 ```mermaid
 sequenceDiagram
-    participant CC as Claude Code
+    participant CC as Agent (Claude Code, OpenCode)
     participant RP as redactproxy
-    participant API as api.anthropic.com
+    participant API as Provider (Anthropic, z.ai)
 
     CC->>RP: request (real PII)
     Note over RP: find text fields, tokenize:<br/>real value -> stable fake
@@ -24,18 +24,20 @@ value it recognizes with a placeholder. The upstream API sees only
 placeholders.
 
 **Inbound.** Every placeholder in the reply is swapped back to its real
-value before the reply reaches Claude Code. So when Claude writes a
-`Bash` command against a placeholder hostname, Claude Code receives the
+value before the reply reaches the agent. The one exception is Messages
+API thinking blocks, which are signed and pass through as they are (see
+[Coverage and limits](./security/gaps.md#thinking-blocks)). So when the model writes a
+shell command against a placeholder hostname, the agent receives the
 real hostname and runs against real infrastructure.
 
 That substitution happens on **every** response, not just the first. A
-command Claude re-issues ten turns later still resolves correctly, and
-Claude never has to have seen the real value to write a command that
-works against it.
+command the model re-issues ten turns later still resolves correctly,
+and the model never has to have seen the real value to write a command
+that works against it.
 
 ## A worked example
 
-Some `nmap` and config-dump output, as Claude Code would send it:
+Some `nmap` and config-dump output, as the agent would send it:
 
 ```text
 Nmap scan report for mail.xyzcorp-fixture.internal (10.42.7.19)
@@ -70,11 +72,13 @@ in it:
   in both the hostname and the email address, so the relationship
   between them is intact.
 - The host octet `.19` survives; only the /24 network changed.
-- The AWS key still looks like an AWS key, so Claude knows what it found.
+- The AWS key still looks like an AWS key, so the model knows what it
+  found.
 - The connection string collapses to one opaque placeholder, because
   the whole credential span is sensitive.
-- The `nginx` version banner, the latency, the port, and the Dell OUI
-  comment are untouched. They aren't client-identifying.
+- The `nginx` version banner, the latency, the port, and the comment
+  naming the MAC address vendor (Dell) are untouched. They aren't
+  client-identifying.
 - `github.com` is untouched, because it's on the built-in allowlist.
 - **`xyzcorp` in the GitHub URL path is untouched**, because a
   company name in a path has no detectable shape. That is exactly what
@@ -86,14 +90,14 @@ in it:
 A given real value always maps to the same placeholder for the life of
 an engagement.
 
-Claude can still reason that `tok1a2b3c4d5e6f7890.com` and
+The model can still reason that `tok1a2b3c4d5e6f7890.com` and
 `mail.tok1a2b3c4d5e6f7890.com` belong to the same organization, that a
 finding on one host relates to a finding on another, that an email
 address belongs to the same company as a web server. It just never
 learns which organization that is.
 
 Mappings live in `tokens.db` in the engagement's own directory. They
-persist across restarts, so the placeholder Claude saw yesterday is
+persist across restarts, so the placeholder the model saw yesterday is
 still the same one today.
 
 ## Structure is preserved where it helps
@@ -108,21 +112,33 @@ non-identifying context:
 - An email keeps its shape, with a placeholder local part at a
   placeholder domain.
 - A credential keeps its vendor prefix. An AWS key still looks like an
-  AWS key (`AKIAFAKE...`), so Claude knows what kind of secret it is
+  AWS key (`AKIAFAKE...`), so the model knows what kind of secret it is
   looking at without seeing the secret.
 
 Every placeholder shape is documented in
 [Placeholder shapes](./reference/placeholders.md). All of them are
-structurally guaranteed never to collide with a real value: the fake
+built so that they cannot collide with a real value: the fake
 IPv4 range is RFC 2544 benchmarking space, fake phone numbers use the
 reserved 555-01XX exchange, fake credentials embed a `FAKE` marker in a
 position where real ones can only carry hex.
 
 ## What gets scanned
 
-Only the content-carrying strings inside a Messages API body: the
-`messages` array in a request, and the `content` array in a response.
-That is where operator and tool-output text lives.
+The proxy knows two API formats, and routes each request by its path:
+a path ending in `/chat/completions` is OpenAI Chat Completions, and
+`/v1/messages` (with `count_tokens` and batches) is Anthropic Messages.
+A request with a body sent to any other path is refused with a `400`,
+because the proxy cannot know which of its fields hold text. See
+[Providers and API formats](./providers.md).
+
+In both, only the strings that carry content are scanned, and the rest
+of the body is left exactly as it is.
+
+### Anthropic Messages (Claude Code)
+
+The content-carrying strings are the `messages` array in a request,
+and the `content` array in a response. That is where operator and
+tool-output text lives.
 
 In auto mode, Claude Code also sends a `safeguards` field so the API can
 review each tool call before it runs. Its context repeats local details
@@ -134,29 +150,40 @@ redacted values the model does. Only the field's type tags and the
 tool-call IDs it refers to are left as they are. The review's verdicts
 come back in `safeguard_results`, which the proxy returns unchanged.
 
-Deliberately not scanned:
+Checked or passed on, but not rewritten:
 
-- The top-level `system` field. It is mostly Claude Code's own prompt
+- The top-level `system` field. It is checked but not rewritten. With
+  Claude Code the proxy warns you and sends it; other agents are refused
+  if client data is found. It is mostly Claude Code's own prompt
   boilerplate, but it also carries the project-memory directory name
   behind the folder-name leak, and any system-prompt text of your own,
-  such as a custom agent's prompt. See
-  [Known gaps](./security/gaps.md).
+  such as a custom agent's prompt. It is left exactly as Claude Code sent
+  it. OpenCode on the Messages API puts the working directory and the
+  whole `AGENTS.md` there, so for OpenCode prefer Chat Completions. See
+  [Coverage and limits](./security/gaps.md#the-messages-api-system-prompt).
 - `thinking` and `redacted_thinking` blocks. The text and its signature
   together are a cryptographic proof the API validates on replay, so any
   edit makes the next request fail.
 - Server-executed tool blocks (web search, web fetch, code execution,
-  server-side tool search). These run on Anthropic's own infrastructure
-  and never carry local client data.
+  server-side tool search). These run on Anthropic's own infrastructure.
+  The model writes their inputs, such as a search query, from the
+  already redacted conversation, and their results come from the web or
+  Anthropic's sandbox rather than from your machine.
 - Server-side `compaction` blocks. Like thinking, the summary is signed
   and must go back byte-for-byte, and it was written from the already
   redacted conversation.
 - Images and documents such as PDFs, which are binary payloads rather
-  than text. A file Claude reads this way goes out whole; see
-  [Known gaps](./security/gaps.md#pdfs-images-and-other-files-claude-reads-whole).
+  than text. A request carrying one is refused by default; if you allow
+  them, the file goes out whole. A document's title and a plain-text
+  document are scanned. See
+  [Attachments, images, video and audio](./rules.md#attachments-images-video-and-audio).
 
 A body is scanned whenever it is JSON, whatever its `Content-Type`
-header says; one that starts like JSON but is malformed is blocked. A
-gzip-compressed body is decompressed, scanned and forwarded
+header says; one that starts like JSON but is malformed is blocked, and
+a body that is not JSON at all, such as a form upload, is refused with
+a `415`. Valid JSON that is not an object (a bare string, number or
+array), which no API here accepts and no walker would read, is blocked
+like a malformed body. A gzip-compressed body is decompressed, scanned and forwarded
 uncompressed. Any other `Content-Encoding` is refused with a `415`,
 because a body the proxy cannot read is one it cannot redact.
 
@@ -182,8 +209,8 @@ internal API client, a custom tool of your own), and its output is
 exactly the kind of real client data this proxy exists to keep off the
 wire.
 
-The proxy sits between Claude Code and the API, never between Claude
-Code and your MCP server.
+The proxy sits between the agent and the API, never between the agent
+and your MCP server.
 The local connection to that server is not intercepted, not blocked, and
 not modified. What gets scanned is the copy of the exchange carried in
 the API body: an `mcp_tool_result` is tokenized on the way out, and an
@@ -209,8 +236,43 @@ what the API produced.
 
 The rewrite is surgical: only the matched spans change, and every other
 byte, including JSON key order, is preserved. That matters because
-Claude Code's prompt-cache breakpoints are a prefix match on exact
-bytes, so a reserialized body would silently destroy caching.
+prompt caching is a prefix match on exact bytes, so a reserialized body
+would silently destroy caching.
+
+### OpenAI Chat Completions (OpenCode)
+
+The same idea, with three deliberate differences.
+
+**The system prompt is scanned.** A Chat Completions client has no
+separate system field: its system prompt is an ordinary message.
+OpenCode's carries the working directory and the project's `AGENTS.md`,
+both of which can name the client, so system and developer messages are
+scanned like the rest.
+
+**Every tool definition is scanned.** The description and schema text
+of each tool, since OpenCode's own tool descriptions can carry the
+working directory. Tool and function names are left as they are: the
+model calls tools by name. A tool call's arguments are JSON inside a
+string, and are redacted key by key and value by value.
+
+**It is strict about fields.** Every field is checked against the
+fields Chat Completions is known to have, and a request with a field the
+walker does not recognize is refused, because a field nobody has looked
+at could carry client text. A field whose value is a number, a boolean
+or null passes, since none of those can hold text; providers add plenty
+of them.
+
+Also scanned: message text and refusals, reasoning text the client
+sends back (`reasoning_content`), a participant's `name`, an attached
+file's file name, `stop` sequences and `user`. In responses, streamed or
+not, message text, reasoning text and tool calls are restored.
+
+Not scanned: the model name, a `response_format` schema (the client's
+own schema, checked for shape), and media parts. Image, video and audio
+parts, and file data, are refused by default, each with its own setting.
+
+Requests redact to the same bytes on every resend, so the provider's
+prompt cache keeps working.
 
 ## Detection is regex-based
 
@@ -224,9 +286,10 @@ What follows from that:
   domain: caught. A client's name, a codename, a project name: not
   caught, because there is no shape to match. That is what
   [rules](./rules.md) are for, and why the wizard asks for names first.
-- **Encoded data passes straight through.** A `.env` piped through
-  `base64` doesn't look like anything to a regex. Decode it locally
-  first.
+- **Base64 is decoded and checked.** If the text inside holds client
+  data, the whole piece becomes one placeholder. Decode other formats
+  locally first: hex, compressed or encrypted data; see
+  [Encoded data](./security/gaps.md#encoded-data).
 - **False positives happen.** The proxy inspects text and has no notion
   of code structure, so something merely domain-shaped (`config.live`,
   where `.live` is a real suffix) can occasionally get tokenized. Method
@@ -244,14 +307,23 @@ detector that errors, a token store that can't commit: all of them fail
 the request instead of passing it through. So does a content block of a
 type the proxy doesn't recognize, such as one from a newer API feature:
 the request is refused with an error naming the type, rather than
-forwarded with that block unscanned.
+forwarded with that block unscanned. The same goes for a Chat
+Completions field the proxy does not know, and for a request body sent
+to an API path it has no walker for.
+
+A refused request gets an error that the agent shows you, saying why:
+
+```text
+blocked by the local proxy: chat completions request has an unrecognized top-level
+field "metadata"; blocking rather than risking unredacted content reaching the model
+```
 
 ## Cost
 
 Scanning a body is the expensive part, so results are cached by content
 hash: any given string is scanned once, however many times you send it.
-Claude Code resends the whole conversation every turn, so after the
-first turn most of a request is cache hits and costs close to nothing to
+The agent resends the whole conversation every turn, so after the first
+turn most of a request is cache hits and costs close to nothing to
 redact.
 
 Two things are not cached.

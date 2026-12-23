@@ -3,6 +3,7 @@ package rules
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -82,14 +83,18 @@ func TestWatcher_DetectsSubsequentEdit(t *testing.T) {
 	}
 }
 
-func TestWatcher_FileRemovalReloadsToEmptyConfig(t *testing.T) {
+// TestWatcher_FileRemovalKeepsRulesAndReports: a removed file used to
+// reload as an empty config, dropping every block rule; an editor that
+// saves by delete-then-rename passes through that state.
+func TestWatcher_FileRemovalKeepsRulesAndReports(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rules.json")
 	if err := (&Config{Categories: map[string]CategoryState{"cloud.aws": {Enabled: false}}}).Save(path); err != nil {
 		t.Fatal(err)
 	}
 
 	changes := make(chan *Config, 10)
-	w := NewWatcher(path, testPollInterval, func(c *Config) { changes <- c }, nil)
+	errs := make(chan error, 10)
+	w := NewWatcher(path, testPollInterval, func(c *Config) { changes <- c }, func(err error) { errs <- err })
 	w.Start()
 	defer w.Stop()
 
@@ -97,14 +102,33 @@ func TestWatcher_FileRemovalReloadsToEmptyConfig(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-
 	select {
-	case c := <-changes:
-		if len(c.Categories) != 0 {
-			t.Fatalf("expected an empty config after the file was removed, got %+v", c)
+	case err := <-errs:
+		if !strings.Contains(err.Error(), "was removed") {
+			t.Fatalf("unexpected error: %v", err)
 		}
 	case <-time.After(testWaitTimeout):
-		t.Fatal("watcher did not detect the file removal in time")
+		t.Fatal("watcher did not report the removal")
+	}
+	time.Sleep(3 * testPollInterval)
+	select {
+	case c := <-changes:
+		t.Fatalf("removal must not reload, got %+v", c)
+	case err := <-errs:
+		t.Fatalf("removal must be reported once, got a second report: %v", err)
+	default:
+	}
+
+	if err := (&Config{Block: []Entry{{Value: "Back"}}}).Save(path); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case c := <-changes:
+		if len(c.Block) != 1 {
+			t.Fatalf("expected the restored file, got %+v", c)
+		}
+	case <-time.After(testWaitTimeout):
+		t.Fatal("watcher did not reload the restored file")
 	}
 }
 

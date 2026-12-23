@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"flag"
 	"fmt"
 	"os"
@@ -46,7 +47,9 @@ placeholder:
    from where it last appeared; if unsure, re-read it. Never retype from
    memory, shorten, split, or swap in a hand-made stand-in such as
    ` + "`sub.<tld>`" + `. Only an exact, complete placeholder is restored, so
-   anything else breaks the command, the edit or the report line.
+   anything else breaks the command, the edit or the report line. Keep
+   an email address whole: don't use its ` + "`" + tokenstore.TokenEmailLocalPrefix + "<hex>`" + ` part alone, not
+   even in a search pattern.
 2. **Treat a placeholder as the real thing.** It is a stable name for
    one real value. A fake IP is still a real target: never discount it
    as test data, and never try to guess or "correct" what is behind it.
@@ -61,46 +64,68 @@ placeholder:
    intended. Don't cancel, retry or second-guess a command over it. If a
    result looks wrong, check with Bash or Read: local files are ground
    truth.
-5. **Decode on disk, not in your reply.** For base64, hex, URL-encoding
-   and the like, write the encoded text to a file, decode it with Bash
-   (` + "`base64 -d`" + `, ` + "`xxd -r`" + `), and Read the result. Decoding it yourself
-   puts unredacted client data straight into your output.
+5. **Keep encoded data local.** Anything a command prints is sent to
+   the API, so don't print base64, hex or other encoded data. Decode
+   it in the same command and show only what you need, for example
+   ` + "`kubectl get secret x -o json | jq '.data | map_values(@base64d)'`" + `
+   or ` + "`base64 -d in.b64 > out.txt`" + `, then Read or grep the result. The
+   same goes for files: if one holds long encoded text, decode it with
+   Bash instead of reading it raw. If the decoded data is binary, save
+   it and inspect it with ` + "`file` or `strings`" + `. Never decode in your
+   reply. To send encoded data, encode it inside the command
+   (` + "`printf %s ... | base64`" + `), never by hand: base64 you write
+   yourself would hold the placeholder, not the real value.
 6. **Never try to recover a real value.** No encoding, splitting or
    other transformation to see behind a placeholder. It is a client
-   confidentiality boundary.
+   confidentiality boundary. Decoding a replaced base64 placeholder with
+   Bash, as in rule 5, is fine: the output is redacted like any other.
 
 Placeholder shapes:
 - Domains: ` + "`" + tokenstore.TokenDomainPrefix + "<16 hex>.<real suffix>`" + `, e.g. ` + "`" + tokenstore.TokenDomainPrefix + "1a2b3c4d5e6f7890.com`" + `
-- IPv4: ` + "`" + tokenstore.TokenIPNetworkPrefix + "x.x`" + `, ` + "`" + tokenstore.TokenIPNetworkPrefix2 + "x.x`" + `, ` + "`" + tokenstore.TokenIPNetworkOverflowPrefix + "x.x.x`" + ` (real last octet kept)
+- IPv4: ` + "`" + tokenstore.TokenIPNetworkPrefix + "x.x`" + `, ` + "`" + tokenstore.TokenIPNetworkPrefix2 + "x.x`" + `, ` + "`" + tokenstore.TokenIPNetworkOverflowPrefix + "x.x.x`" + ` (real last octet kept), also inside file names: ` + "`nmap_" + tokenstore.TokenIPNetworkPrefix + "x.x.xml`" + `
 - IPv6: ` + "`" + tokenstore.TokenIPv6NetworkPrefix + "...`" + `
 - Emails: ` + "`" + tokenstore.TokenEmailLocalPrefix + "<hex>@<domain placeholder>`" + `
+- Phone numbers: ` + "`<area code>-" + tokenstore.TokenPhonePrefix + "xx`, `+<country>-" + tokenstore.TokenIntlPhonePrefix + "xxxx`" + `; MAC addresses: ` + "`" + tokenstore.TokenMACPrefix + "...`" + `
 - Credentials and secrets: ` + "`" + tokenstore.TokenAWSKeyPrefix + "...`, `" + tokenstore.TokenGitHubPrefix + "...`, `" + tokenstore.TokenAWSSecretKeyPrefix + "...`, `" + tokenstore.TokenBearerPrefix + "...`, `" + tokenstore.TokenCustomBlockPrefix + "...`, `" + tokenstore.TokenItsdangerousPrefix + "...`, `" + tokenstore.TokenPasswordHashPrefix + "...`, `" + tokenstore.TokenPasswordPrefix + "...`" + ` and similar
 `
 
 func runMemory(args []string) error {
 	fs := flag.NewFlagSet("redactproxy memory", flag.ExitOnError)
 	setUsage(fs)
-	write := fs.String("write", "", "write the snippet to this file instead of printing it (e.g. ./CLAUDE.md); appends if the file already exists")
+	write := fs.String("write", "", "write the snippet to this file instead of printing it (./CLAUDE.md for Claude Code, ./AGENTS.md for OpenCode and most other agents); appends to an existing file, and leaves a file that already has the note unchanged")
+	update := fs.String("update", "", "replace an older note in this file with the current one, leaving the rest of the file as it is; asks first if the note was edited by hand")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
+	if *update != "" {
+		return updateNoteFile(bufio.NewReader(os.Stdin), *update)
+	}
 	if *write == "" {
-		fmt.Print(claudeMemorySnippet)
+		if _, err := os.Stdout.WriteString(claudeMemorySnippet); err != nil {
+			return err
+		}
 		fmt.Fprintln(os.Stderr, "\n---")
-		fmt.Fprintln(os.Stderr, "Suggestion: add this to the engagement's own project-level ./CLAUDE.md, not the")
-		fmt.Fprintln(os.Stderr, "user-level ~/.claude/CLAUDE.md. That one loads for every Claude Code session on")
-		fmt.Fprintln(os.Stderr, "this machine, including sessions with no proxy in front of them at all. With the")
-		fmt.Fprintln(os.Stderr, "note in place, Claude understands the placeholder values it sees instead of")
+		fmt.Fprintln(os.Stderr, "Suggestion: add this to the engagement folder's own project file: ./CLAUDE.md for")
+		fmt.Fprintln(os.Stderr, "Claude Code, ./AGENTS.md for OpenCode and most other agents. Not a user-level one")
+		fmt.Fprintln(os.Stderr, "(~/.claude/CLAUDE.md, ~/.config/opencode/AGENTS.md): that loads for every session")
+		fmt.Fprintln(os.Stderr, "on this machine, including sessions with no proxy in front of them at all. With the")
+		fmt.Fprintln(os.Stderr, "note in place, the model understands the placeholder values it sees instead of")
 		fmt.Fprintln(os.Stderr, "getting confused by them.")
 		fmt.Fprintln(os.Stderr, "Run with --write <path> to append it directly, e.g.:")
 		fmt.Fprintln(os.Stderr, "  redactproxy memory --write ./CLAUDE.md")
+		fmt.Fprintln(os.Stderr, "  redactproxy memory --write ./AGENTS.md")
 		return nil
 	}
 
 	wrote, err := appendClaudeMemoryIfAbsent(*write)
 	if err != nil {
 		return err
+	}
+	if note, err := readNote(*write); !wrote && err == nil && note.state != noteCurrent {
+		fmt.Printf("%s already has this note, but not the current text; left unchanged\n", *write)
+		fmt.Printf("to update it, run: redactproxy memory --update %s\n", *write)
+		return nil
 	}
 	if wrote {
 		fmt.Printf("appended the redactproxy memory snippet to %s\n", *write)

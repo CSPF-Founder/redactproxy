@@ -400,3 +400,338 @@ func TestForcedDomain_ConsistentAcrossSubdomainEmailURL(t *testing.T) {
 		})
 	}
 }
+
+// TestEngine_DomainBackstop_CatchesForcedDomainInsideOtherHosts: a
+// --domain entry never reached the block-list safety pass, so CDN, MX and
+// S3 names carrying the client's domain as labels went out as they were.
+func TestEngine_DomainBackstop_CatchesForcedDomainInsideOtherHosts(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	forced := map[string]bool{"acmecorp.com": true}
+	e.SetDetectors(append(FilterDetectors(DefaultCategorizedDetectorsWithForcedDomains(forced), nil), NewDomainBackstop(forced)))
+
+	for _, in := range []string{
+		"www.acmecorp.com.edgekey.net",
+		"acmecorp-com.mail.protection.outlook.com",
+		"x.acmecorp.com.attacker.net",
+		"acmecorp.com.cdn.cloudflare.net",
+		"acmecorp.com.s3.amazonaws.com",
+		"see portal.acmecorp.com and www.acmecorp.com.edgekey.net",
+		"nmap -oA scans/acmecorp.com_full",
+		"reports/https_acmecorp.com_443/index.html",
+		"subfinder -o acmecorp.com-subs.txt",
+		"recon-acmecorp.com-2026-12-12.md",
+		"vi acmecorp.com.notes.md",
+		"WWW.ACMECORP.COM.EDGEKEY.NET",
+	} {
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.ToLower(out), "acmecorp") {
+			t.Errorf("LEAK: %q -> %q", in, out)
+			continue
+		}
+		// Domains come back in lower case (a known limit); everything
+		// else must be byte-identical.
+		if back := e.Detokenize(out); !strings.EqualFold(back, in) {
+			t.Errorf("round trip: %q -> %q -> %q", in, out, back)
+		}
+	}
+	// An ordinary mention keeps its normal structure-preserving shape.
+	out, _ := e.Tokenize("portal.acmecorp.com")
+	if !strings.HasPrefix(out, "portal.tok") || !strings.HasSuffix(out, ".com") {
+		t.Errorf("ordinary host changed shape: %q", out)
+	}
+}
+
+// TestEngine_DetokenizeSuffixBeforeDash: the label-boundary check on the
+// echoed suffix counted "-" as continuing it, so "tok….com-subs.txt" came
+// back as "acmecorp.com.com-subs.txt". A digit glued on is the same case.
+func TestEngine_DetokenizeSuffixBeforeDash(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	for _, in := range []string{"acmecorp-fixture.com-subs.txt", "https---www.acmecorp-fixture.com-443.jpeg", "acmecorp-fixture.com_x", "acmecorp-fixture.com1", "acmecorp-fixture.com10.42.17.23"} {
+		out, err := e.Tokenize("host portal.acmecorp-fixture.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tok := strings.TrimSuffix(strings.TrimPrefix(out, "host portal."), ".com")
+		echoed := strings.Replace(in, "acmecorp-fixture", tok, 1)
+		if got := e.Detokenize(echoed); got != in {
+			t.Errorf("Detokenize(%q) = %q, want %q", echoed, got, in)
+		}
+	}
+}
+
+// TestEngine_BackstopHitIsCached: the cache stored the backstop-rewritten
+// text as the key, so a text with a CDN name in it was rescanned on every
+// turn.
+func TestEngine_BackstopHitIsCached(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	forced := map[string]bool{"acmecorp.com": true}
+	e.SetDetectors(append(FilterDetectors(DefaultCategorizedDetectorsWithForcedDomains(forced), nil), NewDomainBackstop(forced)))
+	in := "cname www.acmecorp.com.edgekey.net"
+	first, err := e.Tokenize(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, ok := e.cache.get(in, e.gen.Load()+e.store.DeleteCount()); !ok {
+		t.Fatalf("result for %q was not cached under the original text", in)
+	}
+	if again, _ := e.Tokenize(in); again != first {
+		t.Fatalf("second Tokenize differs: %q vs %q", again, first)
+	}
+}
+
+// Found by review: a block-listed name on a suffix the public list does
+// not know ("acmecorp.test") came back with its suffix doubled when
+// more of a name followed ("web01.acmecorp.test.test.bak").
+func TestEngine_DomainBackstop_UnlistedSuffixRestoredOnce(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	forced := map[string]bool{"acmecorp.test": true}
+	e.SetDetectors(append(FilterDetectors(DefaultCategorizedDetectorsWithForcedDomains(forced), nil), NewDomainBackstop(forced)))
+	for _, in := range []string{"see web01.acmecorp.test.bak and x", "acmecorp.test_x", "dash-x acmecorp.test-y", "web01.acmecorp.test and more"} {
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "acmecorp") {
+			t.Errorf("leaked: %q -> %q", in, out)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip: %q -> %q -> %q", in, out, back)
+		}
+	}
+}
+
+// TestEngine_BlockedNameInSubdomainLabelRedactedAndRestored: a blocked
+// name as the leftmost label of another company's domain (a tenant on a
+// SaaS host, a client host under a vendor) used to go out in clear,
+// because the safety pass dropped its hit for overlapping the domain's
+// registered span, which also covers the labels the domain keeps.
+func TestEngine_BlockedNameInSubdomainLabelRedactedAndRestored(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	e.SetDetectors(append(DefaultDetectors(), NewBlockDetector([]*regexp.Regexp{
+		regexp.MustCompile(`(?i)zorblax`),
+		regexp.MustCompile(`(?i)secretproj-hq2`),
+		regexp.MustCompile(`(?i)dc01`),
+	})))
+	for _, in := range []string{
+		"dc01.acme-fixture.org and DC01.zorblax-fixture.local",
+		"see zorblax.somevendor-fixture.com now",
+		"tenant zorblax.sharepoint.com and Zorblax.onmicrosoft.com",
+		"host secretproj-hq2.widget-fixture.com is up",
+		"zorblax.somevendor-fixture.com again, and zorblax alone",
+	} {
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l := strings.ToLower(out); strings.Contains(l, "zorblax") || strings.Contains(l, "secretproj") || strings.Contains(l, "dc01") {
+			t.Errorf("LEAK: blocked name survived in a subdomain label: %q", out)
+		}
+		if back := e.Detokenize(out); !strings.EqualFold(back, in) {
+			t.Errorf("round trip:\n  in:   %q\n  out:  %q\n  back: %q", in, out, back)
+		}
+	}
+}
+
+// TestEngine_SubdomainKeptBeforeBlockToken: a domain blocked as plain
+// text and first seen alone gets a block token; a later "mail.<domain>"
+// used to collapse to that token, restoring as the bare domain.
+func TestEngine_SubdomainKeptBeforeBlockToken(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	e.SetDetectors(append(DefaultDetectors(), NewBlockDetector([]*regexp.Regexp{
+		regexp.MustCompile(`(?i)acmecorp-fixture\.com`),
+	})))
+	for _, in := range []string{
+		"files in /files/acmecorp-fixture.com/x",
+		"open https://mail.acmecorp-fixture.com/owa now",
+	} {
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "acmecorp") {
+			t.Errorf("LEAK: %q", out)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip:\n  in:   %q\n  out:  %q\n  back: %q", in, out, back)
+		}
+	}
+}
+
+// TestEngine_EncodedAtEmailLocalRedacted: an address with its "@"
+// URL- or HTML-encoded is not seen as an address; the name before it
+// must still be replaced, with the same token as the plain address.
+func TestEngine_EncodedAtEmailLocalRedacted(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	plain, err := e.Tokenize("mail jdoe@acmecorp-fixture.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range []string{
+		"https://x/login?u=jdoe%40acmecorp-fixture.com&a=1",
+		"https://x/?u=jdoe%2540acmecorp-fixture.com",
+		"<a>jdoe&#64;acmecorp-fixture.com</a>",
+		"https%3A%2F%2Facmecorp-fixture.com%2Fx",
+	} {
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "jdoe") || strings.Contains(out, "acmecorp") {
+			t.Errorf("LEAK: %q -> %q", in, out)
+		}
+		if strings.Contains(in, "jdoe") && !strings.Contains(out, plain[len("mail "):strings.IndexByte(plain, '@')]) {
+			t.Errorf("%q -> %q: name token differs from the plain address's %q", in, out, plain)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip:\n  in:   %q\n  out:  %q\n  back: %q", in, out, back)
+		}
+	}
+	for _, in := range []string{"a 50%40 discount", "v1%40tok"} {
+		if out, _ := e.Tokenize(in); out != in {
+			t.Errorf("%q changed to %q", in, out)
+		}
+	}
+}
+
+// TestDetokenize_EscapedDotsInRegex: a model writing a placeholder into
+// a regex or sed pattern escapes its dots; the restore must give the
+// real value escaped the same way, not "acme.com\.com".
+func TestDetokenize_EscapedDotsInRegex(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	out, err := e.Tokenize("host api.acmecorp-fixture.com at 10.20.30.40")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, esc := range []string{`\`, `\\`} {
+		model := "grep -E '" + strings.ReplaceAll(out, ".", esc+".") + "$' hosts"
+		want := "grep -E '" + strings.ReplaceAll("host api.acmecorp-fixture.com at 10.20.30.40", ".", esc+".") + "$' hosts"
+		if got := e.Detokenize(model); got != want {
+			t.Errorf("escape %q:\n  model: %q\n  got:   %q\n  want:  %q", esc, model, got, want)
+		}
+	}
+	for _, s := range []string{`a\.b 1\.2 tok\.com 198\.51\.100\.1`, `re.compile(r"\d+\.\d+")`} {
+		if got := e.Detokenize(s); got != s {
+			t.Errorf("ordinary text changed: %q -> %q", s, got)
+		}
+	}
+}
+
+// TestEngine_BlockWordInPublicSuffixLeftAlone: a block word that is also
+// part of a public suffix ("bank" in ".bank.in") must not be replaced
+// inside the suffix a domain token keeps, or the domain cannot be restored.
+func TestEngine_BlockWordInPublicSuffixLeftAlone(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	e.SetDetectors(append(DefaultDetectors(), NewBlockDetector([]*regexp.Regexp{regexp.MustCompile(`(?i)bank`)})))
+	for _, in := range []string{"visit federal-fixture.bank.in today", "mail dmarc@federal-fixture.bank.in", "the bank is big"} {
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "federal") {
+			t.Errorf("LEAK: %q", out)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip:\n  in:   %q\n  out:  %q\n  back: %q", in, out, back)
+		}
+	}
+}
+
+// TestEngine_BlockWordInOwnOutputKeepsRoundTrip: a block word that also
+// appears in the text this tool keeps beside a token (a public suffix, an
+// address's host number, a host's "ip-"/"ec2" labels) or in the token
+// itself ("tok") must never be rewritten there, whatever the value, or the
+// value cannot be restored. A block word in a kept subdomain label in
+// front of the token is real text and must still be replaced.
+func TestEngine_BlockWordInOwnOutputKeepsRoundTrip(t *testing.T) {
+	values := []string{
+		"portal.federal-fixture.bank.in", "a.b.fixture.co.uk", "dmarc@fixture.gov.in",
+		"10.20.30.77", "grafana.10.20.30.40.nip.io", "ip-10-20-30-40.ec2.internal",
+		"ec2-10-20-30-40.compute-1.amazonaws.com", "fe80::1ff:fe23:4567:890a",
+		"aa:bb:cc:dd:ee:77", "zorblax.sharepoint.com",
+	}
+	words := []string{"bank", "co", "uk", "gov", "in", "77", "nip", "io", "ec2",
+		"internal", "amazonaws", "compute", "tok", "com", "fe80", "ee", "sharepoint"}
+	for _, w := range words {
+		e, _ := newCorpusEngine(t)
+		e.SetDetectors(append(DefaultDetectors(), NewBlockDetector([]*regexp.Regexp{regexp.MustCompile(`(?i)` + regexp.QuoteMeta(w))})))
+		for _, v := range values {
+			in := "see " + v + " now"
+			out, err := e.Tokenize(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if back := e.Detokenize(out); back != in {
+				t.Errorf("block %q: round trip:\n  in:   %q\n  out:  %q\n  back: %q", w, in, out, back)
+			}
+		}
+	}
+	e, _ := newCorpusEngine(t)
+	e.SetDetectors(append(DefaultDetectors(), NewBlockDetector([]*regexp.Regexp{regexp.MustCompile(`(?i)zorblax`)})))
+	in := "see zorblax.sharepoint.com now"
+	out, err := e.Tokenize(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.ToLower(out), "zorblax") {
+		t.Errorf("LEAK: %q", out)
+	}
+	if back := e.Detokenize(out); back != in {
+		t.Errorf("round trip: %q -> %q -> %q", in, out, back)
+	}
+}
+
+// TestEngine_BlockWordInsideWordRestores: a block rule matches inside a
+// word, so its token can follow letters ("mytok-blocked-<hex>"); it must
+// still be restored there.
+func TestEngine_BlockWordInsideWordRestores(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	e.SetDetectors(append(DefaultDetectors(), NewBlockDetector([]*regexp.Regexp{regexp.MustCompile(`(?i)acme`)})))
+	for _, in := range []string{"myacme corp", "see myacmecorp now", "x_acme_y", "AcmeAcme"} {
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.ToLower(out), "acme") {
+			t.Errorf("LEAK: %q", out)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip: %q -> %q -> %q", in, out, back)
+		}
+	}
+}
+
+// TestEngine_EmailHostRoundTripAndBlock: an email's host gets what a bare
+// host gets. A blocked name in a label kept after the "@" is replaced, an
+// address written in the host is replaced, a host whose labels repeat the
+// org's name comes back whole, and every case round-trips exactly.
+func TestEngine_EmailHostRoundTripAndBlock(t *testing.T) {
+	cases := []struct{ block, in, gone string }{
+		{"acme", "mail jane@acme.corp-fixture.com now", "acme"},
+		{"widgetcorp", "mail jane@widgetcorp.fixture.co.uk now", "widgetcorp"},
+		{"", "ssh ubuntu@ip-10-20-30-42.ec2.internal now", "10-20-30"},
+		{"", "ssh ubuntu@grafana.10.20.30.42.nip.io now", "10.20.30"},
+		{"", "host widgetcorp.widgetcorp-fixture.com now", "widgetcorp"},
+		{"", "host vpn.acme.acme-corp.com now", "acme"},
+		{"", "mail jane@target-admin.target-corp.com now", "target"},
+		{"", "host target-admin.target-corp.com and target-corp.com", "target"},
+	}
+	for _, c := range cases {
+		e, _ := newCorpusEngine(t)
+		if c.block != "" {
+			e.SetDetectors(append(DefaultDetectors(), NewBlockDetector([]*regexp.Regexp{regexp.MustCompile(`(?i)` + c.block)})))
+		}
+		out, err := e.Tokenize(c.in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.ToLower(out), c.gone) {
+			t.Errorf("LEAK %q: %q", c.gone, out)
+		}
+		if back := e.Detokenize(out); back != c.in {
+			t.Errorf("round trip:\n  in:   %q\n  out:  %q\n  back: %q", c.in, out, back)
+		}
+	}
+}

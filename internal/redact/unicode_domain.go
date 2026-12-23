@@ -2,6 +2,8 @@ package redact
 
 import (
 	"regexp"
+	"slices"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -125,6 +127,34 @@ func isASCII(text string) bool {
 type domainCandidate struct {
 	Clean  string
 	ToOrig func(cleanOffset int) int
+	// JoinedAfter is set when a "_" follows directly: a file named after a
+	// host ("scan_portal.acme.com_80.txt"), but also code ("self.org_id").
+	JoinedAfter bool
+}
+
+// urlSchemes are the schemes that end a host written right before them,
+// longer ones first where one starts with another.
+const urlSchemes = `https?|ftps?|sftp|ssh|ldaps?|smb|wss?|rdp|vnc|telnet|file|git|svn|nfs|mysql|mssql|postgres(?:ql)?|mongodb|rediss?|amqps?|mqtt|jdbc|imaps?|smtps?|rtsp|sips?|tcp|udp`
+
+var (
+	schemeAtEndRe   = regexp.MustCompile(`(?i)^(.*?[^.])(?:` + urlSchemes + `)$`)
+	schemeAtStartRe = regexp.MustCompile(`(?i)^(?:` + urlSchemes + `)(?::|%(?:25)?3A)`)
+)
+
+// startsWithScheme reports whether s starts with a URL's scheme and ":".
+func startsWithScheme(s string) bool {
+	return schemeAtStartRe.MatchString(s[:min(len(s), 16)])
+}
+
+// beforeScheme returns the length of host without the scheme of the URL
+// that follows it: "acme.comhttps", with "://" after it, is a host and the
+// start of the next URL, with nothing between them.
+func beforeScheme(host string) int {
+	dot := strings.LastIndexByte(host, '.')
+	if m := schemeAtEndRe.FindStringSubmatchIndex(host[dot+1:]); m != nil {
+		return dot + 1 + m[3]
+	}
+	return len(host)
 }
 
 // domainLabelUnicodeRe finds every domain-shaped span in text. It is
@@ -203,14 +233,19 @@ func mapCleanOffset(offsets []int, base, cleanOffset int) int {
 func findDomainCandidates(text string) []domainCandidate {
 	stripped, offsets := stripInvisibleFormatChars(text)
 	matches := domainLabelUnicodeRe.FindAllStringSubmatchIndex(stripped, -1)
+	out := joinedDomainCandidates(stripped, offsets)
 	if matches == nil {
-		return nil
+		return out
 	}
-	out := make([]domainCandidate, 0, len(matches))
+	out = slices.Grow(out, len(matches))
 	for _, loc := range matches {
 		groupStart, groupEnd := loc[2], loc[3]
 		if groupStart < 0 {
 			continue // no capture (shouldn't happen -- domainLabelUnicodeRe always captures on match)
+		}
+		groupStart = skipPercentEscape(stripped, groupStart, groupEnd)
+		if strings.HasPrefix(stripped[groupEnd:], "://") {
+			groupEnd = groupStart + beforeScheme(stripped[groupStart:groupEnd])
 		}
 		out = append(out, domainCandidate{
 			Clean:  stripped[groupStart:groupEnd],
@@ -218,6 +253,65 @@ func findDomainCandidates(text string) []domainCandidate {
 		})
 	}
 	return out
+}
+
+// joinedDomainRe is domainLabelUnicodeRe for a whole string.
+var joinedDomainRe = regexp.MustCompile(`^[\p{Latin}\p{N}](?:[\p{Latin}\p{N}-]{0,61}[\p{Latin}\p{N}])?(?:\.[\p{Latin}\p{N}](?:[\p{Latin}\p{N}-]{0,61}[\p{Latin}\p{N}])?)*\.[\p{Latin}]{2,24}$`)
+
+// joinedDomainCandidates finds the domains with a "_" right after them,
+// which is a word character, so domainLabelUnicodeRe's \b does not match
+// there. Looked for from each "_" backwards.
+func joinedDomainCandidates(s string, offsets []int) (out []domainCandidate) {
+	for from := 0; ; {
+		i := strings.IndexByte(s[from:], '_')
+		if i < 0 {
+			return out
+		}
+		end := from + i
+		from = end + 1
+		start, dots := end, 0
+		for start > 0 && end-start < 255 {
+			r, size := utf8.DecodeLastRuneInString(s[:start])
+			if r == '.' {
+				dots++
+			} else if r != '-' && !unicode.IsDigit(r) && !unicode.Is(unicode.Latin, r) {
+				break
+			}
+			start -= size
+		}
+		if dots == 0 {
+			continue
+		}
+		start += len(s[start:end]) - len(strings.TrimLeft(s[start:end], ".-"))
+		start = skipPercentEscape(s, start, end)
+		if !joinedDomainRe.MatchString(s[start:end]) {
+			continue
+		}
+		out = append(out, domainCandidate{
+			Clean:       s[start:end],
+			ToOrig:      func(cleanOffset int) int { return mapCleanOffset(offsets, start, cleanOffset) },
+			JoinedAfter: true,
+		})
+	}
+}
+
+// skipPercentEscape moves start past the two hex digits of a URL escape
+// the candidate begins with: in "jdoe%40acme.com" or "https%3A%2F%2Facme.com"
+// the "%" ends the match before it, so the escape's digits would
+// otherwise be glued onto the domain ("40acme.com"), which a block rule
+// for acme.com does not match. "%2540" (encoded twice) is skipped whole.
+func skipPercentEscape(s string, start, end int) int {
+	for start > 0 && s[start-1] == '%' || start >= 3 && s[start-3:start] == "%25" {
+		if end-start < 4 || !isHexDigit(s[start]) || !isHexDigit(s[start+1]) || !strings.Contains(s[start+2:end], ".") {
+			break
+		}
+		start += 2
+	}
+	return start
+}
+
+func isHexDigit(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
 }
 
 // emailUnicodeRe is emailRe with only the DOMAIN portion widened to
@@ -230,18 +324,91 @@ func findDomainCandidates(text string) []domainCandidate {
 // scope for this fix.
 var emailUnicodeRe = regexp.MustCompile(`\b[A-Za-z0-9._%+\-]+@[\p{Latin}\p{N}](?:[\p{Latin}\p{N}-]{0,61}[\p{Latin}\p{N}])?(?:\.[\p{Latin}\p{N}](?:[\p{Latin}\p{N}-]{0,61}[\p{Latin}\p{N}])?)+\b`)
 
+// joinedEmailRe is what stands between the "@"s of two addresses with only
+// a "_", "-", "." or "+" between them.
+var joinedEmailRe = regexp.MustCompile(`@([\p{Latin}\p{N}.-]+\.[\p{Latin}\p{N}._+-]+)@`)
+
+// maxDomainLen is the longest a domain name may be (RFC 1035).
+const maxDomainLen = 253
+
+// joinedEmailCuts returns where one address ends and the next begins in
+// "a@acme.com_b@acme.com": the offset of the character between them. Every
+// such character may also stand in a name or, but for "_" and "+", in a
+// host, so emailUnicodeRe cannot tell: the longest real domain decides.
+func joinedEmailCuts(s string) (cuts []int) {
+	if strings.Count(s, "@") < 2 {
+		return nil
+	}
+	for from := 0; from < len(s); {
+		m := joinedEmailRe.FindStringSubmatchIndex(s[from:])
+		if m == nil {
+			return cuts
+		}
+		start, end := from+m[2], from+m[3]
+		from = end // the second "@" may start the next pair
+		mid := strings.ToLower(s[start:end])
+		if len(mid) != end-start {
+			continue
+		}
+		isDomain := func(d string) bool {
+			if len(d) > maxDomainLen || strings.ContainsAny(d, "_+") {
+				return false
+			}
+			_, _, ok := domainReplacement(d)
+			return ok
+		}
+		if isDomain(mid) {
+			continue // "a@acme.co.uk@": one address
+		}
+		for k := min(len(mid)-2, maxDomainLen); k > 0; k-- {
+			if strings.IndexByte("_-.+", mid[k]) >= 0 && isDomain(mid[:k]) {
+				cuts = append(cuts, start+k)
+				break
+			}
+		}
+	}
+	return cuts
+}
+
+// emailNameStart moves the start of a match past what is not part of the
+// name: a URL escape ("%40jane@acme.com"), and, right after a letter or
+// digit, the separator. A placeholder there would be glued to it.
+func emailNameStart(s string, start, end int) int {
+	at := start
+	for at+3 < end && s[at] == '%' && isHexDigit(s[at+1]) && isHexDigit(s[at+2]) {
+		at += 3
+		if s[at-2:at] == "25" && at+2 < end && isHexDigit(s[at]) && isHexDigit(s[at+1]) {
+			at += 2
+		}
+	}
+	for at+1 < end && start > 0 && isAlnumByte(s[start-1]) && strings.IndexByte("._%+-", s[at]) >= 0 {
+		at++
+	}
+	if s[at] == '@' {
+		return start
+	}
+	return at
+}
+
 // findEmailCandidates mirrors findDomainCandidates for emailUnicodeRe --
 // same strip-for-detection/map-back-to-original mechanism -- but the
 // whole match IS the candidate (no separate capture group; emailUnicodeRe has none).
 func findEmailCandidates(text string) []domainCandidate {
 	stripped, offsets := stripInvisibleFormatChars(text)
-	matches := emailUnicodeRe.FindAllStringIndex(stripped, -1)
+	var matches [][]int
+	from := 0
+	for _, cut := range append(joinedEmailCuts(stripped), len(stripped)) {
+		for _, loc := range emailUnicodeRe.FindAllStringIndex(stripped[from:cut], -1) {
+			matches = append(matches, []int{from + loc[0], from + loc[1]})
+		}
+		from = min(cut+1, len(stripped))
+	}
 	if matches == nil {
 		return nil
 	}
 	out := make([]domainCandidate, 0, len(matches))
 	for _, loc := range matches {
-		start, end := loc[0], loc[1]
+		start, end := emailNameStart(stripped, loc[0], loc[1]), loc[1]
 		out = append(out, domainCandidate{
 			Clean:  stripped[start:end],
 			ToOrig: func(cleanOffset int) int { return mapCleanOffset(offsets, start, cleanOffset) },

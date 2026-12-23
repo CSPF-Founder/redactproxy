@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/CSPF-Founder/redactproxy/internal/redact"
+	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
 )
 
 func TestLoad_MissingFileReturnsEmptyConfig(t *testing.T) {
@@ -680,24 +681,142 @@ func TestWithLock_ReleasesLockFileEvenOnError(t *testing.T) {
 
 // TestWithLock_TimesOutIfAlreadyHeld confirms a second WithLock call on
 // an already-locked path fails with a clear error rather than hanging
-// forever, important since this is what an operator would hit if a
-// previous redactproxy process crashed mid-write and left the lock file
-// behind.
+// forever.
 func TestWithLock_TimesOutIfAlreadyHeld(t *testing.T) {
 	orig := lockAcquireTimeout
 	lockAcquireTimeout = 50 * time.Millisecond
 	t.Cleanup(func() { lockAcquireTimeout = orig })
 
 	path := filepath.Join(t.TempDir(), "rules.json")
-	// Simulate a stale lock left behind by a crashed process.
-	if err := os.WriteFile(path+".lock", nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	err := WithLock(path, func() error {
-		t.Fatal("fn must never run while the lock is already held")
+	var err error
+	if herr := WithLock(path, func() error {
+		err = WithLock(path, func() error {
+			t.Error("fn must never run while the lock is already held")
+			return nil
+		})
 		return nil
-	})
+	}); herr != nil {
+		t.Fatal(herr)
+	}
 	if err == nil {
 		t.Fatal("expected an error when the lock is already held")
+	}
+}
+
+func TestAttachments_ValidateAndCompile(t *testing.T) {
+	for _, v := range []string{"", AttachmentsAllow, AttachmentsBlock} {
+		c := &Config{Attachments: v}
+		compiled, err := c.Compile()
+		if err != nil {
+			t.Fatalf("attachments %q: %v", v, err)
+		}
+		// Unset blocks: an engagement that never chose is protected.
+		if compiled.BlockAttachments != (v != AttachmentsAllow) {
+			t.Errorf("attachments %q: BlockAttachments = %v", v, compiled.BlockAttachments)
+		}
+	}
+	if err := (&Config{Attachments: "deny"}).Validate(); err == nil {
+		t.Error("an unknown attachments value should not validate")
+	}
+	if err := (&Config{Images: "deny"}).Validate(); err == nil {
+		t.Error("an unknown images value should not validate")
+	}
+	if c, err := (&Config{Images: MediaBlock, Attachments: MediaAllow}).Compile(); err != nil || !c.BlockImages || c.BlockAttachments {
+		t.Errorf("images block: BlockImages=%v BlockAttachments=%v err=%v", c != nil && c.BlockImages, c != nil && c.BlockAttachments, err)
+	}
+	// Video and audio: their own settings, blocked unless allowed.
+	if c, err := (&Config{}).Compile(); err != nil || !c.BlockVideo || !c.BlockAudio || !c.BlockImages {
+		t.Errorf("unset: %+v %v", c, err)
+	}
+	if c, err := (&Config{Video: MediaAllow}).Compile(); err != nil || c.BlockVideo || !c.BlockAudio {
+		t.Errorf("video allow: %+v %v", c, err)
+	}
+	if err := (&Config{Audio: "deny"}).Validate(); err == nil {
+		t.Error("an unknown audio value should not validate")
+	}
+}
+
+// TestCompile_BlockLiteralMatchesAnyWhitespace: a multi-word block entry
+// matched only its exact spacing; a single word compiles as before, and
+// an allow entry stays exact.
+func TestCompile_BlockLiteralMatchesAnyWhitespace(t *testing.T) {
+	c, err := (&Config{
+		Block: []Entry{{Value: "Acme  Corp"}, {Value: "Zorblax"}},
+		Allow: []Entry{{Value: "My Lab"}},
+	}).Compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"Acme Corp", "acme\nCORP", "Acme \t Corp", "Acme\u00a0Corp", "Acme\u202fCorp"} {
+		if !c.Block[0].MatchString(s) {
+			t.Errorf("block %q should match %q", c.Block[0], s)
+		}
+	}
+	if c.Block[0].MatchString("AcmeCorp") {
+		t.Errorf("block %q should need a space", c.Block[0])
+	}
+	if got := c.Block[1].String(); got != "(?i)Zorblax" {
+		t.Errorf("single word compiled to %q", got)
+	}
+	if c.Allow[0].MatchString("My  Lab") {
+		t.Errorf("allow entries stay exact")
+	}
+}
+
+// TestCompile_TrimsLiteralValues: a literal entry saved with stray
+// whitespace ("Zorblax\n" from a paste, " Zorblax" hand-edited) must
+// still match the plain name; a whitespace-only one is refused.
+func TestCompile_TrimsLiteralValues(t *testing.T) {
+	c := &Config{Block: []Entry{{Value: "Zorblax\n"}, {Value: " Spaced Co "}}, Allow: []Entry{{Value: " okname "}}}
+	comp, err := c.Compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, in := range []string{"see Zorblax now", "the Spaced Co team"} {
+		if !comp.Block[i].MatchString(in) {
+			t.Errorf("block %q does not match %q", c.Block[i].Value, in)
+		}
+	}
+	if !comp.Allow[0].MatchString("okname") {
+		t.Errorf("allow %q does not match the plain value", c.Allow[0].Value)
+	}
+	for _, bad := range []*Config{{Block: []Entry{{Value: " \n"}}}, {Allow: []Entry{{Value: "\t"}}}} {
+		if err := bad.Validate(); err == nil {
+			t.Errorf("whitespace-only entry accepted: %+v", bad)
+		}
+	}
+}
+
+// TestCompile_BlockLiteralMatchesURLAndHTMLSeparators: the words of a
+// multi-word block entry may be separated as a URL, HTML or a terminal
+// writes a space.
+func TestCompile_BlockLiteralMatchesURLAndHTMLSeparators(t *testing.T) {
+	c, err := (&Config{Block: []Entry{{Value: "Zorblax Holdings"}}}).Compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"q=Zorblax+Holdings", "Zorblax%20Holdings", "Zorblax%2520Holdings", "Zorblax&nbsp;Holdings",
+		"Zorblax&#160;Holdings", "<b>Zorblax</b> <b>Holdings</b>", "\x1b[1mZorblax\x1b[0m Holdings", "zorblax_holdings", "Zorblax-Holdings"} {
+		if !c.Block[0].MatchString(s) {
+			t.Errorf("block %q should match %q", c.Block[0], s)
+		}
+	}
+	store, err := tokenstore.Open(filepath.Join(t.TempDir(), "tokens.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	e := redact.New(store, append(redact.DefaultDetectors(), redact.NewBlockDetector(c.Block))...)
+	for _, in := range []string{"GET /s?q=Zorblax+Holdings&x=1", "<b>Zorblax</b> <b>Holdings</b> Ltd", "see \x1b[1mZorblax\x1b[0m Holdings now"} {
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.ToLower(out), "zorblax") || strings.Contains(strings.ToLower(out), "holdings") {
+			t.Errorf("LEAK: %q", out)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip: %q -> %q -> %q", in, out, back)
+		}
 	}
 }

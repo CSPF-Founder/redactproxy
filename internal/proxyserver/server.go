@@ -10,7 +10,9 @@ package proxyserver
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -19,11 +21,13 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/CSPF-Founder/redactproxy/internal/debuglog"
 	"github.com/CSPF-Founder/redactproxy/internal/jsonwalk"
 	"github.com/CSPF-Founder/redactproxy/internal/redact"
+	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
 )
 
 const (
@@ -69,6 +73,39 @@ type Server struct {
 	logger       *slog.Logger
 	debug        *debuglog.Logger
 	allowedHosts map[string]bool
+	// blockAttachments and blockImages mirror the engagement's settings
+	// (see SetBlockAttachments and SetBlockImages); atomic because
+	// rules.json reloads change them while requests are in flight.
+	blockAttachments atomic.Bool
+	blockImages      atomic.Bool
+	blockVideo       atomic.Bool
+	blockAudio       atomic.Bool
+	system           systemCheck
+}
+
+// SetBlockVideo sets whether a request carrying a video is refused (see
+// jsonwalk.Options). Safe to call while the server is handling requests.
+func (s *Server) SetBlockVideo(block bool) {
+	s.blockVideo.Store(block)
+}
+
+// SetBlockAudio sets whether a request carrying audio is refused (see
+// jsonwalk.Options). Safe to call while the server is handling requests.
+func (s *Server) SetBlockAudio(block bool) {
+	s.blockAudio.Store(block)
+}
+
+// SetBlockImages sets whether a request carrying an image is refused (see
+// jsonwalk.Options). Safe to call while the server is handling requests.
+func (s *Server) SetBlockImages(block bool) {
+	s.blockImages.Store(block)
+}
+
+// SetBlockAttachments sets whether a request carrying file data the proxy
+// cannot read, such as a PDF, is refused (see jsonwalk.Options). Safe to
+// call while the server is handling requests.
+func (s *Server) SetBlockAttachments(block bool) {
+	s.blockAttachments.Store(block)
 }
 
 // Config configures a new Server. Upstream and Engine are required;
@@ -87,7 +124,26 @@ type Config struct {
 	// on top of "localhost" and any IP literal, which are always
 	// accepted; see Server.browserOriginProblem.
 	AllowedHosts []string
+	// AllowUnscannedSystem sends a Messages request's system prompt on even
+	// when it holds something the proxy would redact; see checkSystem.
+	AllowUnscannedSystem bool
 }
+
+// errUpstreamRedirect refuses a redirect from the provider. A model API
+// has no reason to send one, and following it would hand the client's
+// x-api-key to whatever host it names (Go drops only Authorization and
+// cookies). Passing it back is worse: the agent would follow it itself,
+// around the proxy, with the unredacted body.
+var errUpstreamRedirect = errors.New("the provider answered with a redirect, which the proxy does not follow; check --upstream")
+
+func refuseRedirect(*http.Request, []*http.Request) error { return errUpstreamRedirect }
+
+// h2SendPingTimeout and h2PingTimeout are the upstream transport's HTTP/2
+// health check; see New. Variables so a test can shorten them.
+var (
+	h2SendPingTimeout = 20 * time.Second
+	h2PingTimeout     = 10 * time.Second
+)
 
 func New(cfg Config) *Server {
 	maxBody := cfg.MaxBodyBytes
@@ -112,6 +168,14 @@ func New(cfg Config) *Server {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConnsPerHost = maxConcurrent
 	transport.IdleConnTimeout = 90 * time.Second
+	// Both providers serve HTTP/2. A connection a network change killed
+	// (a new address, Wi-Fi to cable, a VPN coming up) sends nothing back
+	// and gives no error, so a request on it waited until the operating
+	// system gave up, minutes later. With these the transport pings a
+	// connection that has been quiet for 20s and drops it if no answer
+	// comes in 10s. A provider answers pings while a slow model is still
+	// thinking, so a healthy slow request is not affected.
+	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: h2SendPingTimeout, PingTimeout: h2PingTimeout}
 
 	allowedHosts := make(map[string]bool, len(cfg.AllowedHosts))
 	for _, h := range cfg.AllowedHosts {
@@ -120,13 +184,14 @@ func New(cfg Config) *Server {
 
 	return &Server{
 		allowedHosts: allowedHosts,
+		system:       systemCheck{allow: cfg.AllowUnscannedSystem},
 		upstream:     cfg.Upstream,
 		engine:       cfg.Engine,
 		maxBodyBytes: maxBody,
 		sem:          make(chan struct{}, maxConcurrent),
 		logger:       logger,
 		debug:        cfg.DebugLogger,
-		client:       &http.Client{Transport: transport},
+		client:       &http.Client{Transport: transport, CheckRedirect: refuseRedirect},
 	}
 }
 
@@ -145,10 +210,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	select {
-	case s.sem <- struct{}{}:
-	default:
-		writeAPIError(w, http.StatusServiceUnavailable, "overloaded_error", "proxy at capacity, retry shortly")
+	if !s.waitForSlot(r) {
+		if r.Context().Err() == nil {
+			s.logger.Warn("request refused: no free slot; --max-concurrent sets how many there are", "waited", slotWait, "path", r.URL.Path)
+			writeAPIError(w, http.StatusServiceUnavailable, "overloaded_error", "proxy at capacity, retry shortly")
+		}
 		return
 	}
 	// release is called explicitly once streaming begins (see below) and
@@ -184,17 +250,85 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	outBody := reqBody
-	// Scanned on what the body looks like, not only on what the header
-	// claims: a JSON body sent as "text/plain" or with no Content-Type at
-	// all can still be parsed as JSON upstream, so trusting the header
-	// alone forwarded it with every real value intact.
-	if len(reqBody) > 0 && (looksLikeJSON(r.Header.Get("Content-Type")) || startsLikeJSON(reqBody)) {
-		tokenized, err := jsonwalk.Tokenize(reqBody, s.engine.Tokenize)
+	// Every request that carries a body goes through a walker, or is
+	// refused: only paths whose body format the proxy knows are sent on.
+	// A body-less request (Claude Code's GET /api/hello connection check,
+	// a GET for batch results) has nothing to redact and goes through.
+	if len(reqBody) > 0 {
+		chat, known := walkedAPI(r.URL.Path)
+		if !known {
+			msg := "blocked by the local proxy: " + r.URL.Path + " is not an API it can redact (it handles Anthropic Messages and OpenAI Chat Completions), so the request was not sent"
+			if api := unwalkedOpenAIAPI(r.URL.Path); api != "" {
+				msg = "blocked by the local proxy: the OpenAI " + api + " API is not supported, so its requests cannot be redacted. Use Chat Completions (/chat/completions) instead"
+			}
+			s.logger.Warn("request blocked: no redaction support for this path", "method", r.Method, "path", r.URL.Path)
+			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", msg)
+			return
+		}
+		// Judged on what the body looks like as well as on the header: a
+		// JSON body sent as "text/plain" or with no Content-Type can still
+		// be parsed as JSON upstream. Anything else (a multipart upload,
+		// form data, plain text) cannot be walked, so it is refused.
+		if !looksLikeJSON(r.Header.Get("Content-Type")) && !startsLikeJSON(reqBody) {
+			s.logger.Warn("request blocked: body is not JSON", "content_type", r.Header.Get("Content-Type"), "path", r.URL.Path)
+			writeAPIError(w, http.StatusUnsupportedMediaType, "invalid_request_error", "blocked by the local proxy: the request body is not JSON, so it cannot be redacted")
+			return
+		}
+		tokenize := jsonwalk.TokenizeWith
+		if chat {
+			tokenize = jsonwalk.TokenizeChatWith
+		}
+		var tokenized []byte
+		var err error
+		for n := 1; ; n++ {
+			pass := s.engine.NewPass()
+			tokenized, err = tokenize(reqBody, pass.Tokenize, jsonwalk.Options{
+				Field:            pass.TokenizeField,
+				BlockAttachments: s.blockAttachments.Load(),
+				BlockImages:      s.blockImages.Load(),
+				BlockVideo:       s.blockVideo.Load(),
+				BlockAudio:       s.blockAudio.Load(),
+				LinkHoldsData:    s.linkHoldsData,
+			})
+			if err != nil || n == redact.MaxPasses || !pass.Stale() {
+				break
+			}
+		}
+		if errors.Is(err, jsonwalk.ErrAttachmentBlocked) {
+			s.logger.Warn("request blocked: it carries a file attachment and this engagement blocks attachments", "err", err, "path", r.URL.Path)
+			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: this engagement does not allow file attachments such as PDFs, because their contents cannot be redacted. Remove the attachment, or allow them with `redactproxy rules attachments allow`")
+			return
+		}
+		if errors.Is(err, jsonwalk.ErrVideoBlocked) {
+			s.logger.Warn("request blocked: it carries a video and this engagement blocks video", "err", err, "path", r.URL.Path)
+			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: this engagement does not allow video, because what it shows cannot be redacted. Remove the video, or allow it with `redactproxy rules video allow`")
+			return
+		}
+		if errors.Is(err, jsonwalk.ErrAudioBlocked) {
+			s.logger.Warn("request blocked: it carries audio and this engagement blocks audio", "err", err, "path", r.URL.Path)
+			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: this engagement does not allow audio, because what it says cannot be redacted. Remove the audio, or allow it with `redactproxy rules audio allow`")
+			return
+		}
+		if errors.Is(err, jsonwalk.ErrImageBlocked) {
+			s.logger.Warn("request blocked: it carries an image and this engagement blocks images", "err", err, "path", r.URL.Path)
+			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: this engagement does not allow images, because what they show cannot be redacted. Remove the image, or allow them with `redactproxy rules images allow`")
+			return
+		}
+		if errors.Is(err, jsonwalk.ErrMediaLink) {
+			s.logger.Warn("request blocked: it links to an image or file at an address this proxy would redact", "err", err, "path", r.URL.Path)
+			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: the request links to an image, video, audio or file, and the link holds client data. The provider needs the real link to download it, so it cannot be redacted. Download the file and attach it instead, or `redactproxy rules allow` the host if it is not client data. The link stays in the conversation: start a new one, or rewind to before it")
+			return
+		}
 		if err != nil {
 			// Fail closed: a redaction failure must never result in the
 			// original (possibly real-PII-bearing) body being forwarded.
 			s.logger.Error("tokenize request body; blocking request", "err", err, "path", r.URL.Path)
-			writeAPIError(w, http.StatusBadGateway, "api_error", "redaction failed; request blocked by the local proxy")
+			status, kind, msg := blockedRequestReason(err)
+			writeAPIError(w, status, kind, msg)
+			return
+		}
+		// After the walk, so that a value learned from the messages counts.
+		if !chat && !s.checkSystem(w, r, reqBody) {
 			return
 		}
 		outBody = tokenized
@@ -208,8 +342,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp, err := s.client.Do(upstreamReq)
+	resp, err := s.sendUpstream(r, upstreamReq, outBody)
 	if err != nil {
+		if errors.Is(err, context.Canceled) && r.Context().Err() != nil {
+			// The agent gave up waiting (its own timeout or retry, or the
+			// user stopped it): its choice, not a fault, and nobody is
+			// left to answer.
+			s.logger.Info("agent cancelled the request before the provider answered", "path", r.URL.Path)
+			return
+		}
 		s.logger.Error("upstream request failed", "err", err, "path", r.URL.Path)
 		writeAPIError(w, http.StatusBadGateway, "api_error", "request to provider failed")
 		return
@@ -238,10 +379,46 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// release; that path genuinely buffers up to maxBodyBytes and
 		// still needs the guard.
 		release()
-		s.proxySSE(w, resp, r.URL.Path)
+		if isChatCompletions(r.URL.Path) {
+			s.proxyChatSSE(w, resp, r.URL.Path)
+		} else {
+			s.proxySSE(w, resp, r.URL.Path)
+		}
 		return
 	}
 	s.proxyBuffered(w, resp, r.URL.Path)
+}
+
+// slotWait is how long a request waits for a slot. Parallel subagents
+// send their requests together, and each slot is held until the provider
+// begins to answer. A variable so a test can shorten it.
+var slotWait = 30 * time.Second
+
+// waitForSlot takes one of the slots that bound how many bodies are in
+// memory at once. A waiting request has not been read yet. It is false if
+// none got free in time or the client went away.
+func (s *Server) waitForSlot(r *http.Request) bool {
+	select {
+	case s.sem <- struct{}{}:
+		return true
+	default:
+	}
+	timer := time.NewTimer(slotWait)
+	defer timer.Stop()
+	select {
+	case s.sem <- struct{}{}:
+		return true
+	case <-timer.C:
+	case <-r.Context().Done():
+	}
+	return false
+}
+
+// linkHoldsData reports whether link holds anything the engine would
+// redact.
+func (s *Server) linkHoldsData(link string) (bool, error) {
+	found, err := s.engine.Find(link)
+	return len(found) > 0, err
 }
 
 // browserOriginProblem reports why r looks like it was sent by a web
@@ -343,6 +520,42 @@ func (s *Server) decodeRequestBody(r *http.Request, body []byte) ([]byte, error)
 	}
 }
 
+// upstreamRetryWaits are the pauses before each new try of a request
+// whose connection to the provider failed before any answer came back.
+// A package var so tests can shorten it.
+var upstreamRetryWaits = []time.Duration{time.Second, 3 * time.Second}
+
+// sendUpstream sends req, and sends the request again on a fresh
+// connection if the first one fails before the provider answers: a
+// VPN coming up or a Wi-Fi change kills the open connection under a
+// request in flight (the HTTP/2 health check reports it as "client
+// connection lost"), and the network usually works again a second
+// later. The body is already in memory, so a new try is cheap; if the
+// provider had started on the lost request, that work is paid for
+// twice, which beats failing the agent's turn. A reply that has begun
+// is never retried here (see abortBrokenStream).
+func (s *Server) sendUpstream(r *http.Request, req *http.Request, body []byte) (*http.Response, error) {
+	resp, err := s.client.Do(req)
+	for i := 0; err != nil && !errors.Is(err, errUpstreamRedirect) && i < len(upstreamRetryWaits); i++ {
+		if r.Context().Err() != nil {
+			return nil, r.Context().Err()
+		}
+		s.logger.Warn("connection to the provider failed before it answered (network change?); trying again",
+			"err", err, "wait", upstreamRetryWaits[i], "try", i+2, "path", r.URL.Path)
+		select {
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		case <-time.After(upstreamRetryWaits[i]):
+		}
+		next, berr := s.buildUpstreamRequest(r, body)
+		if berr != nil {
+			return nil, err
+		}
+		resp, err = s.client.Do(next)
+	}
+	return resp, err
+}
+
 func (s *Server) buildUpstreamRequest(r *http.Request, body []byte) (*http.Request, error) {
 	dst := *s.upstream
 	dst.Path = singleJoiningSlash(s.upstream.Path, r.URL.Path)
@@ -383,9 +596,13 @@ func (s *Server) proxyBuffered(w http.ResponseWriter, resp *http.Response, path 
 	}
 
 	outBody := body
-	switch ct := resp.Header.Get("Content-Type"); {
+	ct := resp.Header.Get("Content-Type")
+	isJSON := looksLikeJSON(ct) || !looksLikeJSONLines(ct) && startsLikeJSON(body) // some servers label it text/plain
+	switch {
 	case len(body) == 0:
-	case looksLikeJSON(ct):
+	case isJSON && isChatCompletions(path):
+		outBody = jsonwalk.DetokenizeChatResponse(body, s.engine.Detokenize)
+	case isJSON:
 		outBody = jsonwalk.Detokenize(body, s.engine.Detokenize)
 	case looksLikeJSONLines(ct):
 		// A batch's results: one JSON document per line, each wrapping
@@ -404,6 +621,83 @@ func (s *Server) proxyBuffered(w http.ResponseWriter, resp *http.Response, path 
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(outBody)))
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(outBody)
+}
+
+// isChatCompletions reports whether path is an OpenAI Chat Completions
+// endpoint, whose bodies take the Chat Completions walker instead of the
+// Messages one. Providers mount it under different prefixes
+// ("/v1/chat/completions", z.ai's "/api/paas/v4/chat/completions"), so
+// only the ending is matched. Every other path keeps the Messages walker.
+func isChatCompletions(path string) bool {
+	return strings.HasSuffix(strings.TrimSuffix(path, "/"), "/chat/completions")
+}
+
+// blockedRequestReason is what the client is told when redaction fails.
+// Named causes: the walker's shape errors, whose message may quote an
+// unrecognized key or type from the request (see jsonwalk.ShapeError),
+// and running out of IPv4 network placeholders. Any other error (a
+// detector or a token mint failing) can quote a detected real value, so
+// it gets the generic message; the console log has the detail.
+func blockedRequestReason(err error) (status int, kind, msg string) {
+	var shape *jsonwalk.ShapeError
+	switch {
+	case errors.As(err, &shape):
+		m := shape.Error()
+		if len(m) > 400 {
+			m = strings.ToValidUTF8(m[:400], "") + "..."
+		}
+		return http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: " + m
+	case errors.Is(err, tokenstore.ErrIPv4Exhausted):
+		return http.StatusBadGateway, "api_error", "blocked by the local proxy: it has used every placeholder for IPv4 networks in this engagement. Restart it with --extended-ipv4-pool to continue, if that is not already on"
+	default:
+		return http.StatusBadGateway, "api_error", "redaction failed; request blocked by the local proxy (the reason is in the proxy's console)"
+	}
+}
+
+// walkedAPI reports whether a request body sent to path has a walker,
+// and which: the Chat Completions one, or the Messages one for Anthropic's
+// /v1/messages, /v1/messages/count_tokens and /v1/messages/batches under
+// any prefix (z.ai mounts them under /api/anthropic). The match is exact
+// and case-sensitive, as the providers' own routing is; every other path
+// with a body is refused, so a new or unexpected API cannot slip through
+// a walker that does not know its fields.
+func walkedAPI(path string) (chat, known bool) {
+	if isChatCompletions(path) {
+		return true, true
+	}
+	p := strings.TrimSuffix(path, "/")
+	for _, end := range []string{"/v1/messages", "/v1/messages/count_tokens", "/v1/messages/batches"} {
+		if strings.HasSuffix(p, end) {
+			return false, true
+		}
+	}
+	return false, false
+}
+
+// unwalkedOpenAIAPI names the OpenAI API path is for, if it is one whose
+// request bodies carry conversation text but have no walker here: the
+// Responses API ("/responses" and everything under it), legacy text
+// completions ("/completions", not "/chat/completions"), and embeddings.
+// Sent through the Messages walker, such a body would find nothing it
+// recognizes and go upstream unchanged. Used for a more helpful refusal
+// message; walkedAPI decides what is refused.
+func unwalkedOpenAIAPI(path string) string {
+	segs := strings.Split(strings.Trim(path, "/"), "/")
+	for i, seg := range segs {
+		if seg == "responses" {
+			return "Responses"
+		}
+		if i != len(segs)-1 {
+			continue
+		}
+		switch {
+		case seg == "embeddings":
+			return "Embeddings"
+		case seg == "completions" && (i == 0 || segs[i-1] != "chat"):
+			return "legacy Completions"
+		}
+	}
+	return ""
 }
 
 // looksLikeJSON reports whether a Content-Type header declares JSON:

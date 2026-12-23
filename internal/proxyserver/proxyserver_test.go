@@ -467,7 +467,7 @@ func TestProxy_RequestScannedWhateverTheContentType(t *testing.T) {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusBadGateway || hits != before {
+		if resp.StatusCode != http.StatusBadRequest || hits != before {
 			t.Fatalf("expected the request blocked before upstream, got status %d, upstream hits %d->%d", resp.StatusCode, before, hits)
 		}
 	})
@@ -479,19 +479,22 @@ func TestProxy_RequestScannedWhateverTheContentType(t *testing.T) {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusBadGateway || hits != before {
+		if resp.StatusCode != http.StatusBadRequest || hits != before {
 			t.Fatalf("expected the request blocked before upstream, got status %d, upstream hits %d->%d", resp.StatusCode, before, hits)
 		}
 	})
 
-	t.Run("non-JSON body still passes through", func(t *testing.T) {
-		resp, err := http.Post(ts.URL+"/v1/files", "multipart/form-data; boundary=x", strings.NewReader("--x\r\ncontent\r\n--x--"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK || string(captured) != "--x\r\ncontent\r\n--x--" {
-			t.Fatalf("status %d, upstream got %q", resp.StatusCode, captured)
+	t.Run("non-JSON body is refused", func(t *testing.T) {
+		for path, want := range map[string]int{"/v1/messages": http.StatusUnsupportedMediaType, "/v1/files": http.StatusBadRequest} {
+			before := hits
+			resp, err := http.Post(ts.URL+path, "multipart/form-data; boundary=x", strings.NewReader("--x\r\nbob@acmecorp.com\r\n--x--"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != want || hits != before {
+				t.Fatalf("%s: status %d (want %d), upstream hits %d->%d", path, resp.StatusCode, want, before, hits)
+			}
 		}
 	})
 }
@@ -524,7 +527,7 @@ func TestProxy_RequestBodyBoundary_ExactlyAtLimitAccepted_OneByteOverRejected(t 
 	defer ts.Close()
 
 	post := func(n int) int {
-		resp, err := http.Post(ts.URL+"/v1/messages", "text/plain", strings.NewReader(strings.Repeat("a", n)))
+		resp, err := http.Post(ts.URL+"/v1/messages", "text/plain", strings.NewReader(`{"model":"`+strings.Repeat("a", n-12)+`"}`))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -565,7 +568,7 @@ func TestProxy_ResponseBodyBoundary_ExactlyAtLimitAccepted_OneByteOverRejected(t
 	defer ts.Close()
 
 	post := func() int {
-		resp, err := http.Post(ts.URL+"/v1/messages", "text/plain", strings.NewReader("x"))
+		resp, err := http.Post(ts.URL+"/v1/messages", "application/json", strings.NewReader("{}"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1759,6 +1762,8 @@ func TestServer_StreamingReleasesSemaphoreBeforeStreamEnds(t *testing.T) {
 func TestServer_BufferedResponsesStillGatedBySemaphore(t *testing.T) {
 	const maxConcurrent = 2
 	const numRequests = 8
+	defer func(d time.Duration) { slotWait = d }(slotWait)
+	slotWait = 50 * time.Millisecond
 
 	release := make(chan struct{})
 	inFlight := make(chan struct{}, numRequests)
@@ -2069,5 +2074,38 @@ func TestSSEFrame_MultiLineDataSurvivesPassThrough(t *testing.T) {
 	}
 	if gotData != wantData {
 		t.Errorf("data: got %q, want %q", gotData, wantData)
+	}
+}
+
+// Found by review: a PEM placeholder holds spaces, and its closing
+// "-----" is also how the next one begins, so the word-boundary cut
+// split it once it was complete ("...PRIVATE " | "KEY-----") and the
+// client saw the raw placeholder at some chunk sizes.
+func TestHandleBlockDelta_PEMPlaceholderRestoredAtEveryChunkSize(t *testing.T) {
+	store, err := tokenstore.Open(filepath.Join(t.TempDir(), "tokens.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	engine := redact.New(store, redact.DefaultDetectors()...)
+	body := strings.Repeat("MIIEpAIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gun", 2)
+	in := "key:\n-----BEGIN RSA PRIVATE KEY-----\n" + body[:64] + "\n" + body[64:] + "\n-----END RSA PRIVATE KEY-----\nthen more text"
+	wire, err := engine.Tokenize(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse("http://upstream.invalid")
+	srv := New(Config{Upstream: u, Engine: engine})
+	for size := 1; size <= 20; size++ {
+		rec := httptest.NewRecorder()
+		blocks := map[int]*blockState{}
+		srv.handleBlockStart(rec, rec, "content_block_start", `{}`, map[string]any{"index": float64(0), "content_block": map[string]any{"type": "text"}}, blocks)
+		for i := 0; i < len(wire); i += size {
+			srv.handleBlockDelta(rec, rec, "content_block_delta", `{}`, map[string]any{"index": float64(0), "delta": map[string]any{"type": "text_delta", "text": wire[i:min(i+size, len(wire))]}}, blocks, "/v1/messages")
+		}
+		srv.handleBlockStop(rec, rec, "content_block_stop", `{}`, map[string]any{"index": float64(0)}, blocks, "/v1/messages")
+		if got := reconstructTextDeltas(t, rec.Body.Bytes()); got != in {
+			t.Errorf("chunk size %d: got %q", size, got)
+		}
 	}
 }

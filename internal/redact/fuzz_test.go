@@ -2,6 +2,7 @@ package redact
 
 import (
 	"path/filepath"
+	"regexp"
 	"testing"
 	"unicode/utf8"
 
@@ -45,7 +46,9 @@ func FuzzEngineTokenizeDetokenize(f *testing.F) {
 		f.Fatalf("tokenstore.Open: %v", err)
 	}
 	f.Cleanup(func() { store.Close() })
-	e := New(store, DefaultDetectors()...)
+	// With a block rule, so the passes that act on block tokens (the
+	// final block-list pass, the cut-email pass) run too.
+	e := New(store, append(DefaultDetectors(), NewBlockDetector([]*regexp.Regexp{regexp.MustCompile(`(?i)widgetcorp`)}))...)
 
 	for _, seed := range fuzzSeeds {
 		f.Add(seed)
@@ -161,6 +164,9 @@ func FuzzEngineDetokenizeArbitrary(f *testing.F) {
 // inputs.
 var fuzzSeeds = []string{
 	"",
+	"row: jane.roe@widgetcorp-fix\nrow: ops@WidgetCorp-fixtu",
+	"a@b@widgetcorp x@@widgetcorp-fixture.com .@widgetcorp",
+	"GET /app/Login.do?user=x notes.md:12:hit For Login.do: GET",
 	" ",
 	"\n\t\r",
 	"plain prose with no PII at all, nothing to see here",
@@ -259,6 +265,23 @@ var fuzzSeeds = []string{
 	`GPP cpassword="j1Uyj3Vx8Tad9YbedtLI3sJ6vqvNMbfhrjIYYZH21g==" found in Groups.xml`,
 	"secretsdump line: WORKSTATION02$:1105:0123456789abcdef0123456789abcdef:0123456789abcdef0123456789abcdef:::",
 	"you can use this API key aB3dE5fG7hJ9kL1mN2pQ4rS6tU8 to authenticate",
+	`SMB 10.1.2.3 445 DC01 [+] CORP\alice:Summer2024! (Pwn3d!)`,
+	"evil-winrm -i 10.1.2.3 -u alice -p 'Summer 2024!'",
+	"secretsdump.py 'corp/alice:P@ss w0rd'@dc01.corp-fixture.com -just-dc",
+	"sshpass -pSummer2024 ssh root@10.1.2.3",
+	"<Password>\n <Value>Summer&amp;2024</Value></Password>",
+	`<add key="DbPassword" value="Summer2024!" />`,
+	"X-CSRF-Token: 9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c, XSRF-TOKEN=eyJpdiI6IkFiQ2RFZkdoSWpLbE1uT3Ai%3D",
+	"tel:+14152670137",
+	"CN=bob,OU=IT,DC=corp,DC=acmebank,DC=com and DC=ACMEBANK,DC=COM",
+	"dc01[.]acmebank[.]com jane[@]acmebank[.]com 10[.]1[.]2[.]3",
+	"00-50-56-A1-B2-C3 mac 0050.56a1.b2c3",
+	"curl -u bob:Winter2025!x http://dc01.acmebank.corp/ ; mysql -pWinter2025!x",
+	`{\"cmd\":\"password=Winter2025!(x)\"}`,
+	"cfg: REJfSE9TVD0xMC4yMC4zMC40MApBUFBfVVJMPWh0dHBzOi8vcG9ydGFsLmNvcnAtZml4dHVyZS5jb20vCg==",
+	"1\tREJfSE9TVD0xMC4yMC4zMC40MApBUFBfVVJM\n2\tPWh0dHBzOi8vcG9ydGFsLmNvcnAtZml4dHVy\n3\tZS5jb20vCg==",
+	"powershell -enc cABpAG4AZwAgADEAMAAuADIAMAAuADMAMAAuADQAMAA=",
+	`jane\.roe@corp-fixture\.com scan_10.1.2.3.8080.txt`,
 	"mongodb+srv://dbuser:S3cretPass123@cluster0.abcde-fixture.mongodb.net/mydb connection string",
 
 	// Verhoeff-checksum boundary for Aadhaar: 234123412346 is a genuine

@@ -1,21 +1,39 @@
 # Introduction
 
-### Claude does the work. The client's data stays home.
+### The model does the work. The client's data stays home.
 
-redactproxy is a local, two-way redaction proxy for
-[Claude Code](https://claude.com/claude-code), or anything else that
-speaks the Anthropic Messages API. It sits between the client and the
-real API: on the way out it replaces real client data (domains, IPs,
+redactproxy is a local, two-way redaction proxy for AI coding agents:
+[Claude Code](https://claude.com/claude-code),
+[OpenCode](https://opencode.ai), or any other agent that talks to its
+provider over the Anthropic Messages API or the OpenAI Chat Completions
+API. It sits between the agent and the provider (Claude, z.ai, or
+another): on the way out it replaces real client data (domains, IPs,
 emails, credentials, and more) with stable fake values, and on the way
-back it puts the real ones in again. Claude only ever sees the fakes.
-Your tool calls still run against real infrastructure.
+back it puts the real ones in again. The model works with the fakes, not the
+real values they replace. Your tool calls still run against real
+infrastructure.
 
-It rewrites API traffic and nothing else. No added prompts, no tool
-restrictions, no change to how Claude Code behaves. It listens on
+The proxy rewrites API traffic and nothing else: it adds no prompts and
+restricts no tools. The setup wizard is separate and optional. It points
+the agent at the proxy, adds settings that stop it sending data around the proxy,
+and appends a short note about placeholders to `CLAUDE.md` or
+`AGENTS.md`; you can review or skip each. The proxy listens on
 loopback only, and refuses any other address unless you explicitly pass
 `--allow-non-loopback`. There is no
 telemetry, no sync, and no backup: everything it stores stays on the
 machine you run it on.
+
+## What it protects
+
+- Domains, hostnames, IP and MAC addresses, emails and phone numbers
+- API keys for 25+ vendors, tokens, private keys, passwords and hashes
+- Client data inside base64, such as Kubernetes secrets, Terraform state
+  and PowerShell commands
+- Client names and codenames you add with `rules block`
+- PDFs, images, video and audio are blocked by default
+
+What is covered, and what to handle yourself, is in
+[Coverage and limits](./security/gaps.md).
 
 ## Who this manual is for
 
@@ -24,10 +42,11 @@ live engagement without that client's data reaching the model provider.
 
 **Getting started** takes you from install to a working engagement.
 **Running an engagement** covers the day-to-day: adding rules, fixing a
-bad mapping mid-session, pointing an engagement at a different provider.
+bad mapping mid-session, setting up Claude Code, OpenCode or another
+agent, pointing an engagement at a different provider.
 **Security** is the part worth reading before you point this at real
-client data: what it protects, what it does not, and why the debug log
-is dangerous. **Reference** holds the command line, the detector
+client data: what it covers, what to handle yourself, and how to treat
+the debug log, which holds real values. **Reference** holds the command line, the detector
 categories, the placeholder shapes, and the troubleshooting list.
 
 If you just want it running, start with [Install](./install.md).
@@ -43,15 +62,15 @@ every time it sees it.
 
 That stability is the whole design. A given real value always maps to
 the same fake one for the life of an **engagement** (one client
-project), so Claude can still work out that two hosts belong to the same
-organization without ever seeing which organization. Each engagement
+project), so the model can still work out that two hosts belong to the
+same organization without ever seeing which organization. Each engagement
 keeps its own storage and shares nothing with the others.
 
 The redaction is two-way and it happens in the right order. Real values
-go out as placeholders, and the placeholders in Claude's reply are
-swapped back to real values before the reply reaches Claude Code. So a
-`Bash` command Claude writes against a placeholder hostname runs against
-the real one, every time it runs, not just the first.
+go out as placeholders, and the placeholders in the model's reply are
+swapped back to real values before the reply reaches the agent. So a
+shell command the model writes against a placeholder hostname runs
+against the real one, every time it runs, not just the first.
 
 > [!WARNING]
 > **Authorised testing only.** This is a tool for testers working under

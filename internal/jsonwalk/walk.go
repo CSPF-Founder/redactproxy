@@ -1,14 +1,15 @@
 // Package jsonwalk locates and surgically rewrites the content-carrying
 // string fields inside an Anthropic Messages API request or response
 // body (system prompt, message text, tool_result content, tool_use
-// input), leaving every other byte (key order, protocol fields,
-// unrelated values) untouched. Byte preservation matters here for a
-// concrete reason: reserializing the whole body through a generic
-// decode/re-encode (e.g. into map[string]any) does not preserve JSON key
-// order, and Claude Code's own prompt-cache breakpoints are a prefix
-// match keyed on exact bytes, so an incidental key reordering downstream
-// of a redacted field would silently invalidate caching for everything
-// after it.
+// input), or an OpenAI Chat Completions one (see chat.go), leaving every
+// other byte (key order, protocol fields, unrelated values) untouched.
+// Byte preservation matters here for a concrete reason: reserializing
+// the whole body through a generic decode/re-encode (e.g. into
+// map[string]any) does not preserve JSON key order, and prompt caches
+// (Claude Code's cache breakpoints, and the implicit prefix caches of
+// Chat Completions providers) are a prefix match keyed on exact bytes, so
+// an incidental key reordering downstream of a redacted field would
+// silently invalidate caching for everything after it.
 package jsonwalk
 
 import (
@@ -17,6 +18,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -34,7 +36,11 @@ import (
 //     server-executed: web search/fetch, code execution, and tool
 //     search all run on Anthropic's own infrastructure and never touch
 //     local real client data, so there's nothing here to protect.
-//   - Images and documents are binary/base64 payloads, not text PII.
+//   - Images are binary/base64 payloads, not text.
+//
+// Documents are not here: their title and context are text, and so is a
+// plain-text or content-block source, so they get their own routing (see
+// documentPaths). Only a document's binary data passes unscanned.
 //
 // mcp_tool_use / mcp_tool_result are deliberately NOT here: unlike the
 // server-executed tools above, an MCP server is local infrastructure the
@@ -55,7 +61,6 @@ var skipBlockTypes = map[string]bool{
 	"text_editor_code_execution_tool_result": true,
 	"tool_search_tool_result":                true,
 	"image":                                  true,
-	"document":                               true,
 	"container_upload":                       true,
 }
 
@@ -81,8 +86,96 @@ var skipBlockTypes = map[string]bool{
 // AWS-key-shaped string would be forwarded upstream byte-for-byte
 // identical to the input.
 func Tokenize(raw []byte, tf func(string) (string, error)) ([]byte, error) {
+	return tokenize(raw, tf, nil)
+}
+
+func tokenize(raw []byte, tf func(string) (string, error), field FieldTransform) ([]byte, error) {
+	if err := checkBody(raw); err != nil {
+		return nil, err
+	}
+	if where := oddContent(gjson.ParseBytes(raw)); where != "" {
+		return nil, shapeErrorf("%s has a \"content\" that is neither a string nor an array", where)
+	}
+	paths, inputPaths, unknownType := collectPaths(raw)
+	if unknownType != "" {
+		return nil, shapeErrorf("request body contains an unrecognized content block type %q; blocking rather than risking unredacted content reaching the model", unknownType)
+	}
+	// Claude Code writes its reminders into user messages. Inside a tool's
+	// result or a tool call's input nothing vouches for the tag: a web
+	// page or a file on a target can hold one, so those are scanned whole.
+	var own, tool []string
+	for _, p := range paths {
+		if toolResultPathRe.MatchString(p) {
+			tool = append(tool, p)
+		} else {
+			own = append(own, p)
+		}
+	}
+	out, err := apply(raw, own, nil, protectSystemReminders(tf))
+	if err != nil {
+		return nil, err
+	}
+	// Each pass only replaces values, so these paths still hold.
+	if field != nil {
+		if out, err = tokenizeNamedObjects(out, inputPaths, field); err != nil {
+			return nil, err
+		}
+	}
+	return apply(out, tool, inputPaths, tf)
+}
+
+// oddContent names the first message whose content no walker reads: a
+// single block sent without its list, say, would go upstream unscanned.
+func oddContent(root gjson.Result) (where string) {
+	check := func(prefix string, obj gjson.Result) {
+		obj.Get("messages").ForEach(func(i, msg gjson.Result) bool {
+			c := msg.Get("content")
+			if c.IsObject() {
+				where = fmt.Sprintf("%smessage %d", prefix, i.Int())
+			}
+			return where == ""
+		})
+	}
+	check("", root)
+	root.Get("requests").ForEach(func(i, req gjson.Result) bool {
+		if where == "" {
+			check(fmt.Sprintf("request %d, ", i.Int()), req.Get("params"))
+		}
+		return where == ""
+	})
+	return where
+}
+
+// toolResultPathRe matches the path of a string inside a content block's
+// own content: a tool result's.
+var toolResultPathRe = regexp.MustCompile(`(?:^|\.)messages\.\d+\.content\.\d+\.content(?:\.|$)`)
+
+// ShapeError is a request refused for its shape: invalid JSON or UTF-8,
+// a duplicate key, or a field or block type a walker does not know. Its
+// message names the structure: field names, positions, and the key or
+// type value that was not recognized, which comes from the request. The
+// proxy passes it back to the client that sent it, which has that text
+// already; it is not sent upstream, and if the client sends it back as
+// history it is redacted like any other text.
+type ShapeError struct{ msg string }
+
+func (e *ShapeError) Error() string { return e.msg }
+
+func shapeErrorf(format string, args ...any) error {
+	return &ShapeError{msg: fmt.Sprintf(format, args...)}
+}
+
+// checkBody holds the checks every request body must pass before any
+// walker reads it, whatever its API shape (see Tokenize and TokenizeChat).
+func checkBody(raw []byte) error {
 	if !gjson.ValidBytes(raw) {
-		return nil, fmt.Errorf("request body is not valid JSON")
+		return shapeErrorf("request body is not valid JSON")
+	}
+	// Every API this proxy serves takes a JSON object. A body that is a
+	// bare string, number or array has no field the walkers read, so it
+	// would go upstream unscanned.
+	if !gjson.ParseBytes(raw).IsObject() {
+		return shapeErrorf("request body is not a JSON object")
 	}
 	// gjson.ValidBytes only checks JSON structure -- it does not reject
 	// invalid UTF-8 sitting inside a string value. A detector that
@@ -91,21 +184,18 @@ func Tokenize(raw []byte, tf func(string) (string, error)) ([]byte, error) {
 	// value, corrupting whatever otherwise-valid-UTF-8 text it later
 	// gets substituted back into on detokenize. Blocking here keeps
 	// this in the same "can't safely reason about this input" category
-	// as the duplicate-key and unrecognized-block-type checks below,
-	// rather than silently risking corrupted output.
+	// as the duplicate-key check below and each walker's own
+	// unrecognized-shape check, rather than silently risking corrupted
+	// output.
 	if !utf8.Valid(raw) {
-		return nil, fmt.Errorf("request body contains invalid UTF-8")
+		return shapeErrorf("request body contains invalid UTF-8")
 	}
-	if dup, err := findDuplicateKey(raw); err != nil {
-		return nil, fmt.Errorf("checking for duplicate JSON keys: %w", err)
-	} else if dup != "" {
-		return nil, fmt.Errorf("request body contains a duplicate JSON key %q; blocking rather than risking the redactor and the real API server resolving it to two different values", dup)
+	if dup, found, err := findDuplicateKey(raw); err != nil {
+		return fmt.Errorf("checking for duplicate JSON keys: %w", err)
+	} else if found {
+		return shapeErrorf("request body contains a duplicate JSON key %q; blocking rather than risking the redactor and the real API server resolving it to two different values", dup)
 	}
-	paths, inputPaths, unknownType := collectPaths(raw)
-	if unknownType != "" {
-		return nil, fmt.Errorf("request body contains an unrecognized content block type %q; blocking rather than risking unredacted content reaching the model", unknownType)
-	}
-	return apply(raw, paths, inputPaths, protectSystemReminders(tf))
+	return nil
 }
 
 // systemReminderPattern matches Claude Code's own harness-injected
@@ -173,6 +263,36 @@ var scannableContextSections = map[string]bool{
 }
 
 var contextSectionHeaderRe = regexp.MustCompile(`(?m)^# (\S+)\n`)
+
+// knownContextSections are the section names Claude Code itself writes
+// into the environment-context reminder. Inside a scanned section
+// (CLAUDE.md, git status), a "# Name" line ends the section only when
+// Name is one of these: CLAUDE.md files have their own one-word headings
+// ("# Scope", "# Credentials"), and taking those for a new, protected
+// section left the rest of the file unscanned.
+var knownContextSections = map[string]bool{
+	"claudeMd":    true,
+	"gitStatus":   true,
+	"userEmail":   true,
+	"currentDate": true,
+}
+
+// contextSections returns the header matches of contextSectionHeaderRe
+// in body that start a new section, dropping a header inside a scanned
+// section unless it names a known section.
+func contextSections(body string) [][]int {
+	var out [][]int
+	inScanned := false
+	for _, h := range contextSectionHeaderRe.FindAllStringSubmatchIndex(body, -1) {
+		name := body[h[2]:h[3]]
+		if inScanned && !knownContextSections[name] {
+			continue
+		}
+		out = append(out, h)
+		inScanned = scannableContextSections[name]
+	}
+	return out
+}
 
 // protectSystemReminders wraps tf so it applies correctly across every
 // <system-reminder>...</system-reminder> span found in s: verbatim
@@ -255,7 +375,7 @@ func handleSystemReminder(reminder string, tf func(string) (string, error)) (str
 // scannableContextSections, leaving every other section -- including
 // the intro line and anything trailing the last section -- untouched.
 func scanEnvironmentContext(body string, tf func(string) (string, error)) (string, error) {
-	headers := contextSectionHeaderRe.FindAllStringSubmatchIndex(body, -1)
+	headers := contextSections(body)
 	if headers == nil {
 		return body, nil // no named sections found -- nothing to selectively scan
 	}
@@ -400,7 +520,7 @@ func apply(raw []byte, paths []string, inputPaths []string, tf func(string) (str
 		changes = append(changes, change{start: start, end: end, newVal: newVal})
 	}
 	for _, ip := range inputPaths {
-		r := root.Get(ip)
+		r := get(ip)
 		newRaw, err := redactValue(r, tf)
 		if err != nil {
 			return nil, fmt.Errorf("transform %s: %w", ip, err)
@@ -439,54 +559,91 @@ func apply(raw []byte, paths []string, inputPaths []string, tf func(string) (str
 }
 
 // newSubtreeGetter returns a lookup equivalent to root.Get(path), with
-// absolute byte offsets in Index, that resolves each path's first two
-// segments ("messages.12", "safeguards.0", "requests.3") once and looks
-// the rest up inside that subtree.
-//
-// gjson.Get walks the document from the top for every call, so a path
-// near the end of a large body re-reads everything before it. For one
-// body that cost is paths x body size: the auto-mode "safeguards" field
-// adds a few hundred string paths per request and sits after the whole
-// conversation, so measured on a 20-turn session's real requests it
-// nearly doubled the time spent redacting. With the prefix cached, each
-// lookup reads only its own message or field.
-//
-// Any result it cannot vouch for is left for apply's own check, which
-// compares the bytes at the reported offset with the value and falls
-// back to the slow per-path implementation on a mismatch, so this can
-// only ever make apply faster, not wrong.
+// Index an offset into raw, that is fast for many paths in one document.
+// root.Get reads the document from its start for every path, so looking
+// up each message of a long conversation took time in the square of its
+// length. Here each array on the way is read once, and its elements kept.
 func newSubtreeGetter(raw []byte, root gjson.Result) func(path string) gjson.Result {
-	prefixes := map[string]gjson.Result{}
-	return func(path string) gjson.Result {
-		first := strings.IndexByte(path, '.')
-		second := -1
-		if first >= 0 {
-			if i := strings.IndexByte(path[first+1:], '.'); i >= 0 {
-				second = first + 1 + i
+	// subtree is a value on the way to a path, with raw's offset of it.
+	type subtree struct {
+		v     gjson.Result
+		elems []gjson.Result // of an array, once one was asked for
+	}
+	// placed sets r's offset, if the bytes confirm one. gjson reports a
+	// nested result's offset relative to the whole document (it adds the
+	// parent's own); an older version reported it relative to the parent.
+	placed := func(r gjson.Result, parent int) (gjson.Result, bool) {
+		if r.Raw == "" {
+			return r, false
+		}
+		if matchesAt(raw, r.Index, r.Raw) {
+			return r, true
+		}
+		if matchesAt(raw, parent+r.Index, r.Raw) {
+			r.Index += parent
+			return r, true
+		}
+		return r, false
+	}
+	known := map[string]*subtree{}
+	// find returns the value at a path of plain keys and array positions,
+	// or nil if there is none or its offset is not certain.
+	var find func(path string) *subtree
+	find = func(path string) *subtree {
+		if n, ok := known[path]; ok {
+			return n
+		}
+		known[path] = nil
+		var r gjson.Result
+		at := 0
+		dot := strings.LastIndexByte(path, '.')
+		if dot < 0 {
+			r = root.Get(path)
+		} else {
+			parent := find(path[:dot])
+			if parent == nil {
+				return nil
+			}
+			key := path[dot+1:]
+			at = parent.v.Index
+			if n, err := strconv.Atoi(key); err == nil && parent.v.IsArray() && strconv.Itoa(n) == key {
+				if parent.elems == nil {
+					parent.v.ForEach(func(_, e gjson.Result) bool {
+						parent.elems = append(parent.elems, e)
+						return true
+					})
+				}
+				if n < 0 || n >= len(parent.elems) {
+					return nil
+				}
+				r = parent.elems[n]
+			} else {
+				r = parent.v.Get(key)
 			}
 		}
-		if second < 0 || strings.ContainsAny(path[:second], `\*?|#@`) {
+		if r, ok := placed(r, at); ok {
+			known[path] = &subtree{v: r}
+		}
+		return known[path]
+	}
+	return func(path string) gjson.Result {
+		// The part before the first key with a character that gjson reads
+		// in its own way is looked up here, the rest by gjson.
+		plain := len(path)
+		if i := strings.IndexAny(path, `\*?|#@!{}[]()=<>%"'`+"`"); i >= 0 {
+			plain = strings.LastIndexByte(path[:i], '.')
+		}
+		if plain <= 0 {
 			return root.Get(path)
 		}
-		prefix, rest := path[:second], path[second+1:]
-		base, ok := prefixes[prefix]
-		if !ok {
-			base = root.Get(prefix)
-			prefixes[prefix] = base
-		}
-		if base.Index <= 0 || base.Index+len(base.Raw) > len(raw) {
+		n := find(path[:plain])
+		if n == nil {
 			return root.Get(path)
 		}
-		r := base.Get(rest)
-		// gjson reports a nested result's offset relative to the whole
-		// document (it adds the parent's own offset); an older version
-		// reported it relative to the parent. Accept whichever the bytes
-		// confirm, and otherwise take the slow lookup.
-		if matchesAt(raw, r.Index, r.Raw) {
-			return r
+		if plain == len(path) {
+			return n.v
 		}
-		if matchesAt(raw, base.Index+r.Index, r.Raw) {
-			r.Index += base.Index
+		if r, ok := placed(n.v.Get(path[plain+1:]), n.v.Index); ok {
 			return r
 		}
 		return root.Get(path)
@@ -518,10 +675,9 @@ func applyPerPath(raw []byte, paths []string, inputPaths []string, tf func(strin
 		if newVal == orig {
 			continue // skip a no-op write so byte layout stays maximally stable
 		}
-		var setErr error
-		out, setErr = sjson.SetBytes(out, p, newVal)
-		if setErr != nil {
-			return nil, fmt.Errorf("set %s: %w", p, setErr)
+		var err2 error
+		if out, err2 = setChecked(out, p, newVal); err2 != nil {
+			return nil, err2
 		}
 	}
 	for _, ip := range inputPaths {
@@ -537,14 +693,30 @@ func applyPerPath(raw []byte, paths []string, inputPaths []string, tf func(strin
 			if newVal == orig {
 				continue
 			}
-			var setErr error
-			out, setErr = sjson.SetBytes(out, p, newVal)
-			if setErr != nil {
-				return nil, fmt.Errorf("set %s: %w", p, setErr)
+			var err2 error
+			if out, err2 = setChecked(out, p, newVal); err2 != nil {
+				return nil, err2
 			}
 		}
 	}
 	return out, nil
+}
+
+// setChecked writes newVal at p and reads it back. sjson and gjson read
+// a few path characters differently (sjson takes a leading ":" as "the
+// next part is a key", gjson does not), so for a key such as ":" sjson
+// writes a new key beside the old one and leaves the original value in
+// place. Reading back through gjson, which found the value, catches that
+// and any other disagreement, and refuses the body instead of sending it.
+func setChecked(out []byte, p, newVal string) ([]byte, error) {
+	next, err := sjson.SetBytes(out, p, newVal)
+	if err != nil {
+		return nil, fmt.Errorf("set %s: %w", p, err)
+	}
+	if got := gjson.GetBytes(next, p); got.Type != gjson.String || got.String() != newVal {
+		return nil, shapeErrorf("request body has a key the proxy cannot rewrite safely; blocking rather than risking unredacted content")
+	}
+	return next, nil
 }
 
 // redactValue recursively redacts both object keys and string values
@@ -758,7 +930,88 @@ func collectMessagePaths(obj gjson.Result, prefix string, paths *[]string, input
 		note(collectBlockArrayPaths(content, prefix+"content", paths, inputPaths))
 	}
 
+	// A field this walker does not know (a newer API feature, or one a
+	// client adds) used to go upstream as sent. Refusing it, as the Chat
+	// Completions walker does, would break Claude Code the day Anthropic
+	// adds a field, so its text is scanned instead. The known fields keep
+	// their own handling above, or are left alone on purpose.
+	obj.ForEach(func(key, val gjson.Result) bool {
+		if !knownMessagesFields[key.String()] {
+			collectAllStrings(val, prefix+escapeGJSONKey(key.String()), paths)
+		}
+		return true
+	})
+
 	return unknownType
+}
+
+// knownMessagesFields are the top-level fields of a Messages request or
+// response (and of a batch entry) that collectMessagePaths walks itself
+// or leaves alone on purpose: protocol values, Claude Code's own prompt
+// and settings (system, metadata, thinking, context_management,
+// output_config), and the fields documented as not scanned
+// (stop_sequences, mcp_servers).
+var knownMessagesFields = map[string]bool{
+	// request
+	"model": true, "messages": true, "system": true, "tools": true, "tool_choice": true,
+	"max_tokens": true, "temperature": true, "top_p": true, "top_k": true,
+	"stop_sequences": true, "stream": true, "metadata": true, "thinking": true,
+	"safeguards": true, "mcp_servers": true, "container": true,
+	"context_management": true, "output_config": true, "service_tier": true,
+	"anthropic_version": true, "anthropic_beta": true, "betas": true,
+	// batches
+	"requests": true, "custom_id": true, "params": true, "result": true,
+	// response
+	"id": true, "type": true, "role": true, "content": true, "stop_reason": true,
+	"stop_sequence": true, "usage": true,
+}
+
+// SystemText returns the text of a Messages request's system prompt, or of
+// each request's in a batch, one part per line. The walker leaves this
+// field as it is; the proxy looks at it (see checkSystem there).
+func SystemText(raw []byte) string {
+	var b strings.Builder
+	var add func(v gjson.Result)
+	add = func(v gjson.Result) {
+		switch {
+		case v.Type == gjson.String:
+			b.WriteString(v.String())
+			b.WriteByte('\n')
+		case v.IsObject() || v.IsArray():
+			v.ForEach(func(_, child gjson.Result) bool {
+				add(child)
+				return true
+			})
+		}
+	}
+	root := gjson.ParseBytes(raw)
+	add(root.Get("system"))
+	root.Get("requests").ForEach(func(_, req gjson.Result) bool {
+		add(req.Get("params.system"))
+		return true
+	})
+	return b.String()
+}
+
+// collectAllStrings appends the path of every string leaf under v.
+// Object keys are left as they are.
+func collectAllStrings(v gjson.Result, path string, out *[]string) {
+	switch {
+	case v.Type == gjson.String:
+		*out = append(*out, path)
+	case v.IsObject():
+		v.ForEach(func(key, val gjson.Result) bool {
+			collectAllStrings(val, path+"."+escapeGJSONKey(key.String()), out)
+			return true
+		})
+	case v.IsArray():
+		i := 0
+		v.ForEach(func(_, val gjson.Result) bool {
+			collectAllStrings(val, fmt.Sprintf("%s.%d", path, i), out)
+			i++
+			return true
+		})
+	}
 }
 
 // collectBlockArrayPaths applies the per-block-type routing rules (text,
@@ -791,6 +1044,15 @@ func collectBlockArrayPaths(blocks gjson.Result, basePath string, paths *[]strin
 		switch typ {
 		case "text":
 			*paths = append(*paths, blockBase+".text")
+		case "document":
+			docPaths, p := documentPaths(block, blockBase)
+			if p != "" {
+				if unknownType == "" {
+					unknownType = fmt.Sprintf("document (%s)", p)
+				}
+			} else {
+				*paths = append(*paths, docPaths...)
+			}
 		case "tool_result", "mcp_tool_result":
 			tc := block.Get("content")
 			if tc.Type == gjson.String {
@@ -803,6 +1065,15 @@ func collectBlockArrayPaths(blocks gjson.Result, basePath string, paths *[]strin
 						*paths = append(*paths, fmt.Sprintf("%s.content.%d.text", blockBase, ti.Int()))
 					case skipBlockTypes[subType]:
 						// intentionally skipped, e.g. an image sub-block
+					case subType == "document":
+						docPaths, p := documentPaths(sub, fmt.Sprintf("%s.content.%d", blockBase, ti.Int()))
+						if p != "" {
+							if unknownType == "" {
+								unknownType = fmt.Sprintf("document (%s)", p)
+							}
+						} else {
+							*paths = append(*paths, docPaths...)
+						}
 					case subType == "tool_reference":
 						// Client-side tool search (Claude Code's
 						// ToolSearch) returns these to load a deferred
@@ -1159,9 +1430,26 @@ func collectSchemaPaths(schema gjson.Result, path string, paths *[]string) {
 			} else {
 				collectSchemaPaths(val, sub, paths)
 			}
+		default:
+			// "$comment", and what editors and generators add
+			// ("markdownDescription", "x-...").
+			if !schemaProtocolKeys[k] {
+				collectLeafStrings(val, sub, paths)
+			}
 		}
 		return true
 	})
+}
+
+// schemaProtocolKeys are the JSON Schema keywords whose strings decide
+// what validates or how the schema is put together.
+var schemaProtocolKeys = map[string]bool{
+	"type": true, "format": true, "pattern": true, "required": true, "nullable": true,
+	"dependentRequired": true, "dependencies": true, "discriminator": true,
+	"contentEncoding": true, "contentMediaType": true, "contentSchema": true,
+	"unevaluatedItems": true, "unevaluatedProperties": true, "additionalItems": true,
+	"id": true, "$id": true, "$ref": true, "$schema": true, "$anchor": true, "$vocabulary": true,
+	"$dynamicRef": true, "$dynamicAnchor": true, "$recursiveRef": true, "$recursiveAnchor": true,
 }
 
 // safeguardProtocolKeys are the keys under "safeguards" whose values

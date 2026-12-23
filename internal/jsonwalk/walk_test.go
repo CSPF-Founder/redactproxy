@@ -107,6 +107,22 @@ func TestTokenize_EnvironmentContextClaudeMdScannedUserEmailNot(t *testing.T) {
 	}
 }
 
+// TestTokenize_EnvironmentContextClaudeMdHeadingsStayScanned: a one-word
+// heading inside CLAUDE.md ("# Scope") was taken for a new, protected
+// section, so the rest of the file went out unscanned on every turn.
+func TestTokenize_EnvironmentContextClaudeMdHeadingsStayScanned(t *testing.T) {
+	in := []byte(`{"messages":[{"role":"user","content":"<system-reminder>As you answer the user's questions, you can use the following context:\n# claudeMd\nIntro\n# Scope\nportal.real-target.example\n# Credentials\nAKIA\n# userEmail\noperator@internal-harness.example\n# currentDate\nToday\n</system-reminder>"}]}`)
+	out, err := Tokenize(in, markTransform)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := gjson.GetBytes(out, "messages.0.content").String()
+	want := "<system-reminder>As you answer the user's questions, you can use the following context:\n# claudeMd\nTOK:Intro\n# Scope\nportal.real-target.example\n# Credentials\nAKIA\n# userEmail\noperator@internal-harness.example\n# currentDate\nToday\n</system-reminder>"
+	if content != want {
+		t.Fatalf("CLAUDE.md headings must stay inside the scanned section:\n  got:  %q\n  want: %q", content, want)
+	}
+}
+
 // TestTokenize_KnownFixedReminderBoilerplateNeverScanned verifies
 // multiple reminder blocks matching a known-fixed shape (agent/skill
 // listings, plan-mode notices, etc.) in the same string all pass through
@@ -1081,5 +1097,57 @@ func TestApply_FastPathVerifiedAgainstSlowPath(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// An unknown top-level field on Messages has its text scanned; the known
+// fields (Claude Code's metadata, thinking and output settings, the model)
+// are left exactly as sent, and so is a batch entry's own known shape.
+func TestTokenize_UnknownTopLevelFieldScanned(t *testing.T) {
+	in := []byte(`{"model":"m","max_tokens":1,"messages":[{"role":"user","content":"hi"}],"metadata":{"user_id":"u-1"},"thinking":{"type":"enabled","budget_tokens":5},"output_config":{"effort":"high"},"context_management":{"edits":[{"type":"clear"}]},"zz":"10.20.30.40","future":{"notes":["a.b"],"n":3,"key":"v"}}`)
+	out, err := Tokenize(in, markTransform)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	for _, want := range []string{`"zz":"TOK:10.20.30.40"`, `"notes":["TOK:a.b"]`, `"key":"TOK:v"`, `"n":3`,
+		`"model":"m"`, `"user_id":"u-1"`, `"type":"enabled"`, `"effort":"high"`, `"edits":[{"type":"clear"}]`} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("missing %s in: %s", want, s)
+		}
+	}
+	batch := []byte(`{"requests":[{"custom_id":"c1","params":{"model":"m","messages":[{"role":"user","content":"hi"}],"zz":"x"}}]}`)
+	out, err = Tokenize(batch, markTransform)
+	if err != nil || !strings.Contains(string(out), `"zz":"TOK:x"`) || !strings.Contains(string(out), `"custom_id":"c1"`) {
+		t.Fatalf("batch: %s, %v", out, err)
+	}
+}
+
+// A body that is valid JSON but not an object is refused: no walker reads
+// it, so it would go upstream unscanned.
+func TestTokenize_NonObjectBodyRefused(t *testing.T) {
+	for _, body := range []string{`"10.20.30.40"`, `["10.20.30.40"]`, `42`, `null`} {
+		if _, err := Tokenize([]byte(body), markTransform); err == nil {
+			t.Errorf("Messages accepted %s", body)
+		}
+		if _, err := TokenizeChat([]byte(body), markTransform); err == nil {
+			t.Errorf("Chat accepted %s", body)
+		}
+	}
+}
+
+// The per-path fallback reads each write back: for a key sjson and gjson
+// read differently (":"), it refuses the body rather than leaving the real
+// value in place beside a new key.
+func TestApplyPerPath_UnwritableKeyRefused(t *testing.T) {
+	raw := []byte(`{":":"10.20.30.40"}`)
+	out, err := applyPerPath(raw, []string{":"}, nil, markTransform)
+	var shapeErr *ShapeError
+	if !errors.As(err, &shapeErr) {
+		t.Fatalf("want a refusal, got %s, %v", out, err)
+	}
+	// The fast path writes it correctly.
+	if out, err := apply(raw, []string{":"}, nil, markTransform); err != nil || string(out) != `{":":"TOK:10.20.30.40"}` {
+		t.Fatalf("fast path: %s, %v", out, err)
 	}
 }

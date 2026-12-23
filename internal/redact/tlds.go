@@ -18,6 +18,28 @@ var knownTLDs = map[string]bool{
 	"biz": true, "travel": true, "jobs": true, "coop": true, "aero": true,
 	"museum": true, "store": true, "studio": true,
 
+	// Endings a company or a public body registers under, missing from the
+	// block below: "https://client.bank/" went out as written.
+	"bank": true, "insurance": true, "creditunion": true, "lifeinsurance": true,
+	"pharmacy": true, "abogado": true, "llc": true, "llp": true, "srl": true,
+	"reit": true, "realty": true, "realtor": true, "trading": true, "cpa": true,
+	"med": true, "industries": true, "ooo": true, "forex": true,
+
+	// Cities and regions, the same.
+	"abudhabi": true, "amsterdam": true, "arab": true, "barcelona": true, "bayern": true,
+	"brussels": true, "bzh": true, "capetown": true, "cologne": true, "corsica": true,
+	"dubai": true, "durban": true, "eus": true, "frl": true, "gal": true,
+	"istanbul": true, "ist": true, "joburg": true, "koeln": true, "madrid": true,
+	"moscow": true, "nrw": true, "quebec": true, "rio": true, "ruhr": true, "scot": true,
+	"stockholm": true, "swiss": true, "sydney": true, "taipei": true, "tatar": true,
+	"tirol": true, "tokyo": true, "vegas": true, "wien": true, "zuerich": true,
+
+	// Real endings left out on purpose, besides the ones noted further
+	// down: single companies' own (".barclays"), and everyday words that
+	// are member names or file extensions in code (".call", ".map",
+	// ".data", ".inc", ".zip"). `rules block --domain` covers a client on
+	// one of those.
+
 	// "local" and "internal" are NOT real, ICANN-delegated gTLDs; they're
 	// special-use reserved names (RFC 6762 for .local's mDNS use, RFC 9476
 	// for .internal, both reserved specifically so they NEVER resolve on
@@ -30,6 +52,11 @@ var knownTLDs = map[string]bool{
 	// "is this an ICANN-delegated TLD": the two questions usually have
 	// the same answer, but not here.
 	"local": true, "internal": true,
+
+	// Other endings company networks use, none delegated either. Not here,
+	// as they are everyday words in code: "home", "private", "domain" and
+	// "test". `rules block --domain` covers a client on one of those.
+	"corp": true, "lan": true, "intranet": true, "localdomain": true,
 
 	"ac": true, "academy": true, "accountant": true, "accountants": true, "actor": true,
 	"ad": true, "adult": true, "ae": true, "af": true, "africa": true, "ag": true,

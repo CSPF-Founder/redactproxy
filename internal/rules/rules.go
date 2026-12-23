@@ -85,7 +85,36 @@ type Config struct {
 	// Allow entries are never redacted, even if a built-in detector
 	// would otherwise catch them, e.g. the team's own lab domain.
 	Allow []Entry `json:"allow,omitempty"`
+	// Attachments, Images, Video and Audio say what happens to a request
+	// carrying that kind of media, whose contents the proxy cannot read and
+	// so cannot redact: MediaBlock (the default, also when empty) refuses
+	// the request, MediaAllow sends it as it is. Text around and inside
+	// them, such as a document's title or a plain-text document, is
+	// redacted either way.
+	//
+	// Attachments: file data such as a PDF.
+	Attachments string `json:"attachments,omitempty"`
+	// Images: a screenshot or picture, which can show client data.
+	Images string `json:"images,omitempty"`
+	// Video: a video (Chat Completions video_url).
+	Video string `json:"video,omitempty"`
+	// Audio: recorded sound (Chat Completions input_audio), which can name
+	// clients and hosts.
+	Audio string `json:"audio,omitempty"`
 }
+
+// MediaBlocked reports whether a media setting blocks: anything but an
+// explicit MediaAllow, so an engagement that never set it is protected.
+func MediaBlocked(setting string) bool { return setting != MediaAllow }
+
+// The values Config.Attachments and Config.Images take.
+const (
+	MediaAllow = "allow"
+	MediaBlock = "block"
+
+	AttachmentsAllow = MediaAllow
+	AttachmentsBlock = MediaBlock
+)
 
 // EnsureAllCategories reconciles cfg.Categories against all (typically
 // redact.AllCategoryInfo()): every category in all gets an entry if it
@@ -161,7 +190,7 @@ var lockAcquireTimeout = 5 * time.Second
 
 // WithLock serializes an entire Load-inspect-modify-Save cycle against
 // path across separate OS processes, acquired via an exclusive
-// create-only lock file (path+".lock"), retried with a short backoff up
+// lock on a file beside it (path+".lock"), retried with a short backoff up
 // to a few seconds, released when fn returns.
 //
 // Without this lock, two concurrent CLI invocations (e.g. a script
@@ -178,6 +207,11 @@ var lockAcquireTimeout = 5 * time.Second
 // own startup EnsureAllCategories step) must wrap that whole sequence in
 // WithLock; locking only around Save (or only around Load) would still
 // leave the decide-based-on-a-stale-read window open.
+//
+// The lock is the operating system's own on the open file, not the file's
+// existence: it ends with the process, however that ends. A command
+// killed midway (Ctrl-C, a closed pipe) used to leave the file behind,
+// and every later one timed out.
 func WithLock(path string, fn func() error) error {
 	lockPath := path + ".lock"
 	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
@@ -185,27 +219,41 @@ func WithLock(path string, fn func() error) error {
 	}
 	deadline := time.Now().Add(lockAcquireTimeout)
 	for {
-		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err == nil {
-			// Nothing is ever written to the lock file: its existence is
-			// the whole signal, so there is no buffered data a close error
-			// could be reporting the loss of.
-			_ = f.Close()
-			break
-		}
-		if !os.IsExist(err) {
+		f, held, err := tryLock(lockPath)
+		if err != nil {
 			return fmt.Errorf("acquire lock %s: %w", lockPath, err)
 		}
+		if held {
+			defer unlock(f, lockPath)
+			return fn()
+		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("timed out waiting for %s; another redactproxy command may be stuck (or crashed while holding it; if so, delete the lock file manually and retry)", lockPath)
+			return fmt.Errorf("timed out waiting for %s: another redactproxy command is still changing these rules", lockPath)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	// A failed unlock is not something this caller can act on, and the
-	// acquire path above already tells an operator how to clear a stale
-	// lock by hand.
-	defer func() { _ = os.Remove(lockPath) }()
-	return fn()
+}
+
+// tryLock opens and locks the lock file. held is false if another process
+// has it.
+func tryLock(lockPath string) (f *os.File, held bool, err error) {
+	if f, err = os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600); err != nil {
+		return nil, false, err
+	}
+	if held, err = lockFile(f); err != nil || !held {
+		_ = f.Close() // nothing was written
+		return nil, false, err
+	}
+	// The last holder removes the file when it is done. If that was
+	// between the open and the lock, this is a lock on a file nobody else
+	// will open.
+	mine, err1 := f.Stat()
+	now, err2 := os.Stat(lockPath)
+	if err1 != nil || err2 != nil || !os.SameFile(mine, now) {
+		_ = f.Close()
+		return nil, false, nil
+	}
+	return f, true, nil
 }
 
 // Load reads the config at path. A missing file is NOT an error; it
@@ -229,7 +277,47 @@ func Load(path string) (*Config, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
+	if unknown := unknownKeys(data); len(unknown) > 0 {
+		return nil, fmt.Errorf("%s has settings this version does not know: %s. Nothing in them is applied, so check for a typing mistake (the known ones are categories, block, allow, attachments, images, video and audio; an entry has value, regex, note and is_domain). If a newer redactproxy wrote the file, update this one", path, strings.Join(unknown, ", "))
+	}
 	return &cfg, nil
+}
+
+// unknownKeys lists the keys of a rules file that Load would ignore. A
+// mistyped "blok" would otherwise pass as valid and block nothing.
+func unknownKeys(data []byte) (unknown []string) {
+	check := func(raw json.RawMessage, where string, known ...string) map[string]json.RawMessage {
+		var m map[string]json.RawMessage
+		if json.Unmarshal(raw, &m) != nil {
+			return nil
+		}
+		for k := range m {
+			// encoding/json takes a key in any letter case.
+			if !slices.ContainsFunc(known, func(n string) bool { return strings.EqualFold(n, k) }) {
+				unknown = append(unknown, fmt.Sprintf("%q", k)+where)
+			}
+		}
+		return m
+	}
+	top := check(data, "", "categories", "block", "allow", "attachments", "images", "video", "audio")
+	for key, raw := range top {
+		switch key = strings.ToLower(key); key {
+		case "block", "allow":
+			var entries []json.RawMessage
+			_ = json.Unmarshal(raw, &entries) // Load has read it
+			for i, e := range entries {
+				check(e, fmt.Sprintf(" in %s entry %d", key, i+1), "value", "regex", "note", "is_domain")
+			}
+		case "categories":
+			var states map[string]json.RawMessage
+			_ = json.Unmarshal(raw, &states)
+			for name, st := range states {
+				check(st, " in category "+name, "enabled", "description", "warning")
+			}
+		}
+	}
+	slices.Sort(unknown)
+	return unknown
 }
 
 // Save writes cfg to path as indented JSON, creating parent directories
@@ -306,8 +394,15 @@ func (c *Config) Save(path string) error {
 // redaction off for the whole engagement. On the block side it makes
 // every request fail. Both are rejected.
 func (c *Config) Validate() error {
+	for name, v := range map[string]string{"attachments": c.Attachments, "images": c.Images, "video": c.Video, "audio": c.Audio} {
+		switch v {
+		case "", MediaAllow, MediaBlock:
+		default:
+			return fmt.Errorf("%s: %q is not %q or %q", name, v, MediaAllow, MediaBlock)
+		}
+	}
 	for i, e := range c.Block {
-		if e.Value == "" {
+		if strings.TrimSpace(e.Value) == "" {
 			return fmt.Errorf("block[%d]: empty value -- as a non-regex entry this would match every possible input", i)
 		}
 		if e.Regex {
@@ -321,7 +416,7 @@ func (c *Config) Validate() error {
 		}
 	}
 	for i, e := range c.Allow {
-		if e.Value == "" {
+		if strings.TrimSpace(e.Value) == "" {
 			return fmt.Errorf("allow[%d]: empty value", i)
 		}
 		if e.Regex {
@@ -362,6 +457,13 @@ type Compiled struct {
 	// first).
 	ForcedDomains map[string]bool
 
+	// BlockAttachments, BlockImages, BlockVideo and BlockAudio are the
+	// media settings, each MediaBlocked.
+	BlockAttachments bool
+	BlockImages      bool
+	BlockVideo       bool
+	BlockAudio       bool
+
 	// UnresolvedDomainEntries lists the Value of every Block entry with
 	// IsDomain set that DIDN'T resolve to a real domain (not domain-
 	// shaped at all, or an RFC-reserved example domain) -- these fall
@@ -382,8 +484,12 @@ func (c *Config) Compile() (*Compiled, error) {
 		return nil, err
 	}
 	out := &Compiled{
-		Disabled:      make(map[string]bool, len(c.Categories)),
-		ForcedDomains: make(map[string]bool),
+		Disabled:         make(map[string]bool, len(c.Categories)),
+		ForcedDomains:    make(map[string]bool),
+		BlockAttachments: MediaBlocked(c.Attachments),
+		BlockImages:      MediaBlocked(c.Images),
+		BlockVideo:       MediaBlocked(c.Video),
+		BlockAudio:       MediaBlocked(c.Audio),
 	}
 	for name, state := range c.Categories {
 		if !state.Enabled {
@@ -391,6 +497,12 @@ func (c *Config) Compile() (*Compiled, error) {
 		}
 	}
 	for _, e := range c.Block {
+		// A literal entry with stray whitespace around it ("Acme\n" from
+		// a paste, or a hand-edited rules.json) would match only with
+		// that whitespace, letting the plain name through.
+		if !e.Regex {
+			e.Value = strings.TrimSpace(e.Value)
+		}
 		if e.IsDomain && !e.Regex {
 			if registrable, _, ok := redact.DomainRegistrablePart(e.Value); ok {
 				out.ForcedDomains[registrable] = true
@@ -418,6 +530,9 @@ func (c *Config) Compile() (*Compiled, error) {
 		out.Block = append(out.Block, re)
 	}
 	for _, e := range c.Allow {
+		if !e.Regex {
+			e.Value = strings.TrimSpace(e.Value)
+		}
 		re, err := compileEntry(e, true)
 		if err != nil {
 			return nil, fmt.Errorf("allow entry %q: %w", e.Value, err)
@@ -484,9 +599,32 @@ func compileEntry(e Entry, exactMatch bool) (*regexp.Regexp, error) {
 	if e.Regex {
 		return regexp.Compile(e.Value)
 	}
-	pattern := regexp.QuoteMeta(e.Value)
 	if exactMatch {
-		pattern = "^" + pattern + "$"
+		return regexp.Compile("(?i)^" + regexp.QuoteMeta(e.Value) + "$")
 	}
-	return regexp.Compile("(?i)" + pattern)
+	return regexp.Compile("(?i)" + blockLiteralPattern(e.Value))
 }
+
+// blockLiteralPattern quotes a literal block value, letting each run of
+// whitespace in it match any run of word separators: whitespace and
+// Unicode spaces such as the no-break space in PDF and HTML text, and
+// the forms a space takes in a URL ("+", "%20"), in HTML ("&nbsp;",
+// "&#32;", tags such as "</b> <b>") and in terminal output (color
+// codes). At least one is needed: "Acme Corp" also matches "Acme  Corp", a line
+// wrapped as "Acme\nCorp", "q=Acme+Corp", "Acme%20Corp",
+// "<b>Acme</b> <b>Corp</b>", but not "AcmeCorp". A single-word value compiles
+// exactly as before.
+func blockLiteralPattern(v string) string {
+	words := strings.Fields(v)
+	if len(words) <= 1 {
+		return regexp.QuoteMeta(v)
+	}
+	for i, w := range words {
+		words[i] = regexp.QuoteMeta(w)
+	}
+	return strings.Join(words, blockWordSeparator)
+}
+
+// blockWordSeparator is what blockLiteralPattern lets stand between two
+// words of a value; see there.
+const blockWordSeparator = `(?:[\s\p{Zs}+_-]|%(?:25)?20|&nbsp;|&#0*(?:32|160);|&#[xX]0*(?:20|[aA]0);|</?[A-Za-z][^<>]{0,64}>|\x1b\[[0-9;]*m)+`

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -355,21 +356,33 @@ func TestOfferProviderSettings_ExplicitClaudeChoice(t *testing.T) {
 	}
 }
 
-func TestOfferProviderSettings_UnrecognizedChoiceWarnsAndDefaultsToClaude(t *testing.T) {
-	r := bufio.NewReader(strings.NewReader("99999\n"))
+func TestOfferProviderSettings_UnrecognizedChoiceAskedAgain(t *testing.T) {
+	r := bufio.NewReader(strings.NewReader("99999\n1\n"))
 	var upstream string
 	var remove []string
 	out := captureStdout(t, func() {
 		upstream, _, remove = offerProviderSettings(r, "")
 	})
 	if upstream != "" {
-		t.Fatalf("expected empty upstream (Claude default) for an unrecognized choice, got %q", upstream)
+		t.Fatalf("expected empty upstream (Claude, the second answer), got %q", upstream)
 	}
 	if len(remove) == 0 {
 		t.Fatal("expected the Claude default's env cleanup keys")
 	}
-	if !strings.Contains(out, `"99999"`) || !strings.Contains(out, "not recognized") {
-		t.Errorf("expected a visible warning naming the unrecognized input, got: %s", out)
+	if !strings.Contains(out, `"99999" is not 1, 2 or 3`) || strings.Count(out, "> ") != 2 {
+		t.Errorf("expected the choice asked again after naming the bad input, got: %s", out)
+	}
+	// End of input after a bad answer keeps the default, not a loop; a
+	// bad last answer with no newline after it says so.
+	upstream, _, _ = offerProviderSettings(bufio.NewReader(strings.NewReader("x\n")), "")
+	if upstream != "" {
+		t.Errorf("upstream = %q", upstream)
+	}
+	out = captureStdout(t, func() {
+		upstream, _, _ = offerProviderSettings(bufio.NewReader(strings.NewReader("z")), "")
+	})
+	if upstream != "" || !strings.Contains(out, "using the default, Claude") {
+		t.Errorf("upstream = %q, output: %s", upstream, out)
 	}
 }
 
@@ -387,14 +400,17 @@ func TestPromptYesNo_BareEnterUsesDefaultSilently(t *testing.T) {
 	}
 }
 
-func TestPromptYesNo_UnrecognizedInputWarnsAndTreatsAsNo(t *testing.T) {
-	r := bufio.NewReader(strings.NewReader("abc\n"))
+func TestPromptYesNo_UnrecognizedInputWarnsAndAsksAgain(t *testing.T) {
+	r := bufio.NewReader(strings.NewReader("abc\nn\n"))
 	var got bool
 	out := captureStdout(t, func() {
 		got = promptYesNo(r, "question?", true)
 	})
 	if got {
-		t.Fatal("expected unrecognized input to be treated as no, even with defaultYes=true")
+		t.Fatal("expected the second answer (n) to be used after the unrecognized one")
+	}
+	if strings.Count(out, "question?") != 2 {
+		t.Errorf("expected the question to be asked twice, got: %s", out)
 	}
 	if !strings.Contains(out, `"abc"`) || !strings.Contains(out, "not recognized") {
 		t.Errorf("expected a visible warning naming the unrecognized input, got: %s", out)
@@ -900,4 +916,42 @@ func TestOfferPromptReminder(t *testing.T) {
 			t.Fatalf("settings changed:\n%s\n->\n%s", before, after)
 		}
 	})
+}
+
+func TestOfferMediaSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rules.json")
+	ask := func(in string, c clientChoice) mediaSettings {
+		return offerMediaSettings(bufio.NewReader(strings.NewReader(in)), path, c)
+	}
+	b, a := rules.MediaBlock, rules.MediaAllow
+	if got := ask("\n\n", clientClaudeCode); got != (mediaSettings{b, b, "", ""}) {
+		t.Errorf("Claude Code, bare Enter = %+v, want attachments and images blocked, video and audio not asked", got)
+	}
+	if got := ask("y\nn\n", clientClaudeCode); got != (mediaSettings{b, a, "", ""}) {
+		t.Errorf("Claude Code, yes, no = %+v", got)
+	}
+	for _, c := range []clientChoice{clientOpenCode, clientBoth, clientOther} {
+		if got := ask("n\ny\nn\n\n", c); got != (mediaSettings{a, b, a, b}) {
+			t.Errorf("client %v, no, yes, no, Enter = %+v, want all four asked in order", c, got)
+		}
+	}
+	// Re-running the wizard keeps the current settings on a bare Enter.
+	if err := (&rules.Config{Attachments: a, Images: b, Video: a, Audio: a}).Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := ask("\n\n\n\n", clientOther); got != (mediaSettings{a, b, a, a}) {
+		t.Errorf("bare Enter keeps current = %+v", got)
+	}
+	var cfg rules.Config
+	if !(mediaSettings{video: b}).apply(&cfg) || cfg.Video != b || cfg.Attachments != "" {
+		t.Errorf("apply: %+v", cfg)
+	}
+}
+
+func TestAddNewBlockEntries_SkipsExisting(t *testing.T) {
+	cfg := &rules.Config{Block: []rules.Entry{{Value: "liva"}, {Value: "insurance"}}}
+	n := addNewBlockEntries(io.Discard, cfg, []rules.Entry{{Value: "Liva"}, {Value: "acme"}, {Value: "insurance"}, {Value: "ACME"}})
+	if n != 1 || len(cfg.Block) != 3 || cfg.Block[2].Value != "acme" {
+		t.Fatalf("added %d, block list %+v; want only acme added once", n, cfg.Block)
+	}
 }

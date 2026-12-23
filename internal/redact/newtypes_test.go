@@ -1743,3 +1743,295 @@ func TestBareHost_OrdinaryNamesLeftAlone(t *testing.T) {
 		}
 	}
 }
+
+// TestPhone_ParenthesizedAreaCodeReplacedWhole: "(212) 734-2196" used to
+// come out as "(469-555-0112", the "(" kept and the ")" replaced.
+func TestPhone_ParenthesizedAreaCodeReplacedWhole(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	for _, in := range []string{"call (212) 734-2196 now", "call(212) 734-2196", "call 212-734-2196 now", "call 212) 734-2196 now", "call (212)734-2196 now"} {
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "734") {
+			t.Errorf("%q leaked: %q", in, out)
+		}
+		if strings.Count(out, "(") != strings.Count(out, ")") && strings.Contains(in, "(") {
+			t.Errorf("%q left an unmatched bracket: %q", in, out)
+		}
+	}
+	out, _ := e.Tokenize("call (212) 734-2196 now")
+	if !strings.HasPrefix(out, "call ") || strings.Contains(out, "(") {
+		t.Errorf("expected both brackets replaced, got %q", out)
+	}
+}
+
+// TestBearerToken_LabelledSecretWithSlashRedactedWhole: a labelled value
+// holding "/" or "+" was claimed only after its last "/", sending the
+// rest in clear. Each engine is fresh, so no case is caught only because
+// an earlier one made its value known.
+func TestBearerToken_LabelledSecretWithSlashRedactedWhole(t *testing.T) {
+	for _, tc := range []struct{ in, secret string }{
+		{"secret_key: abcd1234EFGH5678/ijkl9012mnop3456qrst", "abcd1234EFGH5678"},
+		{"client_secret = Zx9/aB3+cD4eF5gH6iJ7kL8mN9oP0qR1sT2uV3w=", "Zx9/aB3"},
+		{`{"client_secret": "Zx9/aB3+cD4eF5gH6iJ7kL8mN9oP0qR1sT2uV3w="}`, "Zx9/aB3"},
+		{"MY_SERVICE_API_KEY='q8W/e7R+t6Y5u4I3o2P1a0S9d8F7g6H5'", "q8W/e7R"},
+	} {
+		e := newTypesEngine(t)
+		out, err := e.Tokenize(tc.in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, tc.secret) {
+			t.Errorf("part of the secret leaked: %q -> %q", tc.in, out)
+		}
+		if back := e.Detokenize(out); back != tc.in {
+			t.Errorf("round trip: %q -> %q -> %q", tc.in, out, back)
+		}
+	}
+}
+
+// TestBearerToken_LabelledPathNotClaimedAsSecret: the "/" allowed right
+// after a label must not turn a path or URL there into a secret.
+func TestBearerToken_LabelledPathNotClaimedAsSecret(t *testing.T) {
+	for _, in := range []string{
+		"api_key: config/keys/prod2024/service_account",
+		"api_key: config/keys/prod2024/Service_Account.json",
+		"api_key: ./keys/Prod2024/service_account_key",
+		"secret_key: docs/Settings2024/secret-key:section",
+		"api_key_file=keys/Prod2024/ServiceAccountKey",
+	} {
+		e := newTypesEngine(t)
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out != in {
+			t.Errorf("path redacted: %q -> %q", in, out)
+		}
+	}
+}
+
+// TestSessionCookie_RedactedAndRestored covers the cookie forms seen in
+// web testing: Set-Cookie, Cookie, curl -b, a jsessionid in a URL, JSON.
+func TestSessionCookie_RedactedAndRestored(t *testing.T) {
+	const id = "E5998B725038055ECB8FA9D2E4F55556"
+	for _, in := range []string{
+		"Set-Cookie: JSESSIONID=" + id + "; Path=/JavaVulnerableLab; HttpOnly",
+		"<a href=\"/app/URLRewriting.jsp;jsessionid=" + id + "\">",
+		"curl -b 'JSESSIONID=" + id + "' http://h/",
+		"Cookie: PHPSESSID=" + id + "; lang=en",
+		"Cookie: ASP.NET_SessionId=" + id,
+		"Cookie: ASPSESSIONIDQSDRTBCA=" + id,
+		"Cookie: JSESSIONIDSSO=" + id,
+		"Cookie: SSESS4b1f0e7c2a9d8e6f5a4b3c2d1e0f9a8b=" + id,
+		"Cookie: PHPSESSID=" + strings.ToLower(id) + "; path=/",
+		"Cookie: connect.sid=s%3A" + id + ".Yb3kq9ZqvR0x2mM8m1Lr2y3Q6u",
+		"Cookie: laravel_session=" + id + "; XSRF-TOKEN=x",
+		`{"sessionid": "` + id + `"}`,
+		"the session cookie was JSESSIONID=" + id + ".",
+	} {
+		e := newTypesEngine(t)
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, id) {
+			t.Errorf("session ID leaked: %q -> %q", in, out)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip: %q -> %q -> %q", in, out, back)
+		}
+	}
+}
+
+// TestSessionCookie_SettingsLeftAlone: short, all-letter or unlabelled
+// values are not session IDs.
+func TestSessionCookie_SettingsLeftAlone(t *testing.T) {
+	for _, in := range []string{
+		"session=none",
+		"--session=default-profile-name",
+		"user_session=abcdefghijklmnopqrst",
+		"session: claude-opus-5-5-20261201",
+		"sessions=E5998B725038055ECB8FA9D2E4F55556",
+		"mysession=E5998B725038055ECB8FA9D2E4F55556",
+	} {
+		e := newTypesEngine(t)
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out != in {
+			t.Errorf("not a session cookie, but redacted: %q -> %q", in, out)
+		}
+	}
+}
+
+// Found by review: a cookie jar's tab columns and a HAR export carry the
+// session ID without "=", .env files label signing secrets
+// SESSION_SECRET/SESSION_KEY, and client secrets can be short.
+func TestReview_SessionAndShortSecretsRedacted(t *testing.T) {
+	for in, secret := range map[string]string{
+		"portal.example.org\tFALSE\t/\tFALSE\t0\tJSESSIONID\t8F2A1B9C3D4E5F60718293A4B5C6D7E8": "8F2A1B9C",
+		`{"name": "JSESSIONID", "value": "8F2A1B9C3D4E5F60718293A4B5C6D7E8", "path": "/"}`:     "8F2A1B9C",
+		"SESSION_SECRET=kj3Lm9Qz2Xv7Rt4Yb8Nw1Hc5":                                              "kj3Lm9Qz",
+		"SESSION_KEY=0123456789abcdef0123":                                                     "0123456789abcdef",
+		"secret_key = 'Ab/Cd+Ef1234567'":                                                       "Ab/Cd",
+	} {
+		e := newTypesEngine(t)
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, secret) {
+			t.Errorf("leaked: %q -> %q", in, out)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip: %q -> %q -> %q", in, out, back)
+		}
+	}
+	for _, in := range []string{
+		"run: session=/home/u/engagements/acme-2024/run01",
+		`{"session": "wpscan-2024-12-13-scan01"}`,
+		"ga_session=pentest_2024_run_0001_final",
+	} {
+		e := newTypesEngine(t)
+		if out, _ := e.Tokenize(in); out != in {
+			t.Errorf("a session label, not an ID, redacted: %q -> %q", in, out)
+		}
+	}
+}
+
+// Found by review: a log's "address: message" colon after an IPv6
+// address kept the address in clear, and its placeholder unrestored.
+func TestIPv6_FollowedByColonRedactedAndRestored(t *testing.T) {
+	const in = "connect 2001:470:1f0b:1234::5: refused"
+	e := newTypesEngine(t)
+	out, err := e.Tokenize(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "2001:470") {
+		t.Errorf("leaked: %q", out)
+	}
+	if back := e.Detokenize(out); back != in {
+		t.Errorf("round trip: %q -> %q", out, back)
+	}
+}
+
+// Found by review (round 3): cookie-export extensions sort an object's
+// keys, so "value" is not next to "name"; a Django SECRET_KEY holds
+// "!@#$%^&*(-_=+)"; sails.sid; an all-digit session ID.
+func TestReview_CookieExportsAndDjangoKeyRedacted(t *testing.T) {
+	for in, secret := range map[string]string{
+		`{"domain": ".acme.example", "httpOnly": true, "name": "JSESSIONID", "path": "/portal", "secure": true, "value": "0F1E2D3C4B5A69788796A5B4C3D2E1F0"}`: "0F1E2D3C",
+		`SECRET_KEY = 'django-insecure-n7$k+4@wq2!zx(8r&mv5^pt1b9c%hj0e#lg_sdf3uy6aoi'`:                                                                       "wq2!zx",
+		`SECRET_KEY=django-insecure-q1w2e3r4t5y6u7i8o9p0a!s@d#f$g%h^j&k*l(z)x-c_v=b+n`:                                                                        "k*l(z)",
+		"Cookie: sails.sid=s%3AAbCdEf123456GHIJKLmnop7890QRSTUVwx.sig9":                                                                                       "AbCdEf123456",
+		"Cookie: session-id=142-1234567-1234567":                                                                                                              "1234567",
+	} {
+		e := newTypesEngine(t)
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, secret) {
+			t.Errorf("leaked: %q -> %q", in, out)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip: %q -> %q -> %q", in, out, back)
+		}
+	}
+	for _, in := range []string{
+		`SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY")`,
+		`[{"name": "theme", "value": "dark"}, {"name": "lang", "value": "en-US-1234567890abcdef"}]`,
+	} {
+		e := newTypesEngine(t)
+		if out, _ := e.Tokenize(in); out != in {
+			t.Errorf("redacted, but holds no secret: %q -> %q", in, out)
+		}
+	}
+}
+
+// TestNTHash_PassTheHashFormsRedacted: an NT hash outside a full
+// secretsdump line (pass-the-hash flags, an LM:NT pair, netexec's
+// DOMAIN\user:hash) used to go out in clear.
+func TestNTHash_PassTheHashFormsRedacted(t *testing.T) {
+	const nt, lm = "8846f7eaee8fb117ad06bdd830b7586c", "aad3b435b51404eeaad3b435b51404ee"
+	for _, in := range []string{
+		"nxc smb 10.0.0.5 -u Administrator -H " + nt,
+		"nxc smb 10.0.0.5 -u Administrator -H " + lm + ":" + nt,
+		"psexec.py -hashes :" + nt + " ACME/Administrator@10.0.0.5",
+		"wmiexec.py -hashes " + lm + ":" + nt + " admin@host",
+		"SMB 10.0.0.5 445 DC01 [+] ACME\\Administrator:" + nt + " (Pwn3d!)",
+		"evil-winrm -i 10.0.0.5 -u admin -H '" + nt + "'",
+	} {
+		e, _ := newCorpusEngine(t)
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, nt) {
+			t.Errorf("NT hash in clear: %q", out)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip:\n  in:   %q\n  back: %q", in, back)
+		}
+	}
+	for _, in := range []string{
+		"md5sum: " + nt + "  file.iso",
+		"commit " + nt + "abcdef01",
+		"ls -H " + "/tmp",
+	} {
+		e, _ := newCorpusEngine(t)
+		if out, _ := e.Tokenize(in); out != in {
+			t.Errorf("changed: %q -> %q", in, out)
+		}
+	}
+}
+
+// TestCloudHostName_AddressRedacted: an EC2 host name is on the built-in
+// allowlist, which used to let the client's address inside it through.
+func TestCloudHostName_AddressRedacted(t *testing.T) {
+	for _, in := range []string{
+		"ssh ubuntu@ec2-54-210-11-12.compute-1.amazonaws.com",
+		"host ec2-54-210-11-12.compute-1.amazonaws.com has address 54.210.11.12",
+	} {
+		e, _ := newCorpusEngine(t)
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "54-210-11") || strings.Contains(out, "54.210.11") {
+			t.Errorf("address in clear: %q", out)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip:\n  in:   %q\n  out:  %q\n  back: %q", in, out, back)
+		}
+	}
+}
+
+// TestColorCodes_ValueRedactedAndRestored: terminal color codes glued to
+// a value ("\x1b[31m10.0.0.5") hid an address from the IPv4 detector and
+// kept any token right after the code from being restored.
+func TestColorCodes_ValueRedactedAndRestored(t *testing.T) {
+	e, _ := newCorpusEngine(t)
+	e.SetDetectors(append(DefaultDetectors(), NewBlockDetector([]*regexp.Regexp{regexp.MustCompile(`(?i)zorblax`)})))
+	for _, in := range []string{
+		"\x1b[31m10.20.30.40\x1b[0m open",
+		"\x1b[1;32m10.20.30.41:445\x1b[0m",
+		"\x1b[31mZorblax\x1b[0m team",
+		"\x1b[33macmecorp-fixture.com\x1b[0m",
+	} {
+		out, err := e.Tokenize(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "10.20.3") || strings.Contains(strings.ToLower(out), "zorblax") || strings.Contains(out, "acmecorp") {
+			t.Errorf("in clear: %q", out)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("round trip:\n  in:   %q\n  out:  %q\n  back: %q", in, out, back)
+		}
+	}
+}
