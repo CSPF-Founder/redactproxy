@@ -73,11 +73,10 @@ func FuzzReadSSEFrame(f *testing.F) {
 // contract (see its doc comment) is simple enough to check exactly: the
 // returned index must always be in [0, len(buf)] (so the caller's
 // buf[:n]/buf[n:] split can never panic), and it must be internally
-// consistent with its own two rules -- either it's the position right
-// after the last textBoundaryChars byte in buf, or (if that position
-// would leave more than maxHeldTokenRunBytes held back) it's exactly
-// len(buf)-maxHeldTokenRunBytes -- walked back to the nearest UTF-8
-// rune boundary.
+// consistent with its own two rules -- either it's the position
+// lastTextBoundary gives, or (if that would leave more than
+// maxHeldTokenRunBytes held back) len(buf)-maxHeldTokenRunBytes, walked
+// back out of a UTF-8 character or an escape.
 //
 // Input is sanitized to valid UTF-8 (strings.ToValidUTF8) before use,
 // matching the real precondition textFlushBoundary's only caller
@@ -96,6 +95,8 @@ func FuzzTextFlushBoundary(f *testing.F) {
 	for _, seed := range sseFuzzSeeds {
 		f.Add([]byte(seed))
 	}
+	f.Add([]byte("B[")) // perhaps the start of a color code: no place to cut
+	f.Add([]byte("a, " + strings.Repeat("x", 200) + "%40"))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		buf := []byte(strings.ToValidUTF8(string(data), ""))
@@ -104,17 +105,18 @@ func FuzzTextFlushBoundary(f *testing.F) {
 			t.Fatalf("textFlushBoundary returned out-of-range index %d for a %d-byte buffer:\n  buf: %q", n, len(buf), buf)
 		}
 
-		natural := bytes.LastIndexAny(buf, string(textBoundaryChars)) + 1
-		held := len(buf) - natural
-		want := natural
-		if held > maxHeldTokenRunBytes {
-			want = len(buf) - maxHeldTokenRunBytes
-			for want > 0 && !utf8.RuneStart(buf[want]) {
-				want--
+		// Right after the last separator, or, past the limit, there or a
+		// few bytes before: not inside a character or an escape.
+		natural := lastTextBoundary(buf)
+		if limit := len(buf) - maxHeldTokenRunBytes; natural >= limit {
+			if n != natural {
+				t.Fatalf("buf %q: got %d, want the last separator at %d", buf, n, natural)
 			}
+		} else if n > limit || n < limit-12 {
+			t.Fatalf("buf %q: got %d, want at most 12 bytes before %d", buf, n, limit)
 		}
-		if n != want {
-			t.Fatalf("textFlushBoundary disagrees with its own documented rule:\n  buf:  %q\n  got:  %d\n  want: %d", buf, n, want)
+		if natural > 0 && !strings.ContainsAny(string(buf[:natural]), string(textBoundaryChars)+wideBoundaryChars) {
+			t.Fatalf("buf %q: %d is after no separator", buf, natural)
 		}
 		// Only the flushed prefix matters here -- that's the part that
 		// actually reaches the client. The held-back remainder is
