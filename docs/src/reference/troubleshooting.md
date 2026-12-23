@@ -368,8 +368,8 @@ engagement has seen more than 512 distinct /24 networks, typically from
 a wide scan. Restart the proxy with `--extended-ipv4-pool`.
 
 A `503` with `proxy at capacity, retry shortly` means more requests
-than `--max-concurrent` (16 by default) were reading bodies at once.
-Agents usually retry it on their own; raise the flag if it keeps
+than `--max-concurrent` (16 by default) were waiting for the provider at
+once, and none finished within 30 seconds. Agents usually retry it on their own; raise the flag if it keeps
 happening.
 
 ## Errors after a VPN, Wi-Fi or network change

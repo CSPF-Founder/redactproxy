@@ -210,10 +210,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	select {
-	case s.sem <- struct{}{}:
-	default:
-		writeAPIError(w, http.StatusServiceUnavailable, "overloaded_error", "proxy at capacity, retry shortly")
+	if !s.waitForSlot(r) {
+		if r.Context().Err() == nil {
+			s.logger.Warn("request refused: no free slot; --max-concurrent sets how many there are", "waited", slotWait, "path", r.URL.Path)
+			writeAPIError(w, http.StatusServiceUnavailable, "overloaded_error", "proxy at capacity, retry shortly")
+		}
 		return
 	}
 	// release is called explicitly once streaming begins (see below) and
@@ -386,6 +387,31 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.proxyBuffered(w, resp, r.URL.Path)
+}
+
+// slotWait is how long a request waits for a slot. Parallel subagents
+// send their requests together, and each slot is held until the provider
+// begins to answer. A variable so a test can shorten it.
+var slotWait = 30 * time.Second
+
+// waitForSlot takes one of the slots that bound how many bodies are in
+// memory at once. A waiting request has not been read yet. It is false if
+// none got free in time or the client went away.
+func (s *Server) waitForSlot(r *http.Request) bool {
+	select {
+	case s.sem <- struct{}{}:
+		return true
+	default:
+	}
+	timer := time.NewTimer(slotWait)
+	defer timer.Stop()
+	select {
+	case s.sem <- struct{}{}:
+		return true
+	case <-timer.C:
+	case <-r.Context().Done():
+	}
+	return false
 }
 
 // linkHoldsData reports whether link holds anything the engine would

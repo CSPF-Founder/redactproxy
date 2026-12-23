@@ -1762,6 +1762,8 @@ func TestServer_StreamingReleasesSemaphoreBeforeStreamEnds(t *testing.T) {
 func TestServer_BufferedResponsesStillGatedBySemaphore(t *testing.T) {
 	const maxConcurrent = 2
 	const numRequests = 8
+	defer func(d time.Duration) { slotWait = d }(slotWait)
+	slotWait = 50 * time.Millisecond
 
 	release := make(chan struct{})
 	inFlight := make(chan struct{}, numRequests)
