@@ -66,13 +66,13 @@ func (e *Engine) findIn(text string, established map[string]bool, encoded bool) 
 		spans = append(spans, [2]int{d.Start, d.End})
 	}
 	// Names with escaped dots, which Tokenize handles in a pass of its own.
-	if strings.Contains(text, `\.`) {
+	if hasDotForm(text) {
 		for _, loc := range escapedDotsRe.FindAllStringIndex(text, -1) {
 			run := text[loc[0]:loc[1]]
-			if strings.IndexByte(run, '\\') < 0 || slices.ContainsFunc(spans, func(s [2]int) bool { return s[0] < loc[1] && loc[0] < s[1] }) {
+			if !hasDotForm(run) || slices.ContainsFunc(spans, func(s [2]int) bool { return s[0] < loc[1] && loc[0] < s[1] }) {
 				continue
 			}
-			plain, _ := splitDotEscapes(run)
+			plain, _ := splitDots(run)
 			in, unknown, err := e.findIn(plain, established, false)
 			if err != nil {
 				return nil, nil, err

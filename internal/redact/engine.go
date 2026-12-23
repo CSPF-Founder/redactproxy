@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"bytes"
 	"cmp"
 	"fmt"
 	"log/slog"
@@ -281,7 +282,7 @@ func (e *Engine) tokenizeKept(text string) (string, []string, error) {
 	// they see the text as given: a detector that matched a whole value
 	// containing such a name ("password=foo\.bar") has replaced it, and
 	// must not find a token in it instead (see tokenizeEscapedDots).
-	if strings.Contains(result, `\.`) {
+	if hasDotForm(result) {
 		var keptEsc []string
 		result, keptEsc, err = e.tokenizeEscapedDots(result)
 		if err != nil {
@@ -617,7 +618,7 @@ func (e *Engine) domainBackstopPass(text string) (string, []string, error) {
 // twice) or HTML ("jdoe&#64;acme.com"), where the email detector does
 // not see an address at all and only the domain gets replaced. The name
 // may have its dots escaped, as in a regex ("jane\.roe@acme\.com").
-var cutEmailLocalRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9._%+\-])((?:[A-Za-z0-9._%+\-]|\\{1,2}[.+])*[A-Za-z0-9](?:[A-Za-z0-9._%+\-]|\\{1,2}[.+])*?)(?:@|%(?:25)?40|&#0*64;|&#[xX]0*40;|&commat;)(` +
+var cutEmailLocalRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9._%+\-])((?:[A-Za-z0-9._%+\-]|\\{1,2}[.+])*[A-Za-z0-9](?:[A-Za-z0-9._%+\-]|\\{1,2}[.+])*?)(?:@|\[@\]|\[at\]|%(?:25)?40|&#0*64;|&#[xX]0*40;|&commat;)(` +
 	regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}|` +
 	regexp.QuoteMeta(tokenstore.TokenCustomBlockPrefix) + `[0-9a-f]{32})`)
 
@@ -638,7 +639,7 @@ func (e *Engine) cutEmailLocalPass(text string) (string, error) {
 	// Both token kinds cutEmailLocalRe takes start with "tok"; the regex
 	// itself can't skip ahead, so most text is ruled out here.
 	if !strings.Contains(text, "@"+tokenstore.TokenDomainPrefix) && !strings.Contains(text, "40"+tokenstore.TokenDomainPrefix) &&
-		!strings.Contains(text, ";"+tokenstore.TokenDomainPrefix) {
+		!strings.Contains(text, ";"+tokenstore.TokenDomainPrefix) && !strings.Contains(text, "]"+tokenstore.TokenDomainPrefix) {
 		return text, nil
 	}
 	matches := cutEmailLocalRe.FindAllStringSubmatchIndex(text, -1)
@@ -1036,6 +1037,14 @@ var domainTokenCore = splitBoundary(`\b` + regexp.QuoteMeta(tokenstore.TokenDoma
 // domain that the domain-token pass already restored beside it.
 var emailLocalTokenCore = splitBoundary(`\b` + regexp.QuoteMeta(tokenstore.TokenEmailLocalPrefix) + `[0-9a-f]{12}`)
 
+// The same two in capitals. A model writes a Kerberos realm or a Windows
+// domain that way. Only the full length counts, and only one that is in
+// the store, so no ordinary text is touched.
+var (
+	upperDomainTokenCore = boundaryCore{re: regexp.MustCompile(`TOK[0-9A-F]{16}`), boundary: true}
+	upperEmailLocalCore  = boundaryCore{re: regexp.MustCompile(`USER-[0-9A-F]{12}`), boundary: true}
+)
+
 // tokenPatterns match this tool's own generated token formats that are
 // fully self-contained: a match is the whole token. Domain, email-local,
 // IPv4, IPv6, and international-phone tokens are NOT here: those carry a
@@ -1131,7 +1140,7 @@ var ipv6TokenCandidateRe = regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenI
 // against a fake hostname, which is visibly wrong to the operator, not a
 // silent PII leak.
 func (e *Engine) Detokenize(text string) string {
-	if strings.Contains(text, `\.`) {
+	if hasDotForm(text) {
 		text = e.detokenizeEscapedDots(text)
 	}
 	return e.detokenizeText(text)
@@ -1139,46 +1148,43 @@ func (e *Engine) Detokenize(text string) string {
 
 // escapedDotsRe finds a dotted name, for one written with its dots
 // escaped, as in a regex or sed pattern ("portal\.acme\.com",
-// "10\.20\.30\.40"), or escaped twice inside a JSON string. Hand-written
-// patterns often miss a dot ("10\.20.30\.40"), so each may be escaped or
-// not; a match with none escaped is no concern of this pass. The
-// detectors need plain dots, so such a name went out as written.
-var escapedDotsRe = regexp.MustCompile(`[A-Za-z0-9-]+(?:\\{0,2}\.[A-Za-z0-9-]+)+`)
+// "10\.20\.30\.40"), or escaped twice inside a JSON string, or defanged, as
+// reports write a hostile host ("acme[.]com"). Hand-written ones often
+// miss a dot ("10\.20.30\.40"), so each may be plain; a match with only
+// plain dots is no concern of this pass. The detectors need plain dots, so
+// such a name went out as written.
+var escapedDotsRe = regexp.MustCompile(`[A-Za-z0-9-]+(?:` + dotForms + `[A-Za-z0-9-]+)+`)
 
-// splitDotEscapes returns name with plain dots, and what stood before
-// each dot: "", "\" or "\\".
-func splitDotEscapes(name string) (plain string, escapes []string) {
-	var b strings.Builder
-	from := 0
-	for i := 0; i < len(name); i++ {
-		if name[i] == '.' {
-			label := strings.TrimRight(name[from:i], `\`)
-			escapes = append(escapes, name[from+len(label):i])
-			b.WriteString(label)
-			b.WriteByte('.')
-			from = i + 1
-		}
-	}
-	b.WriteString(name[from:])
-	return b.String(), escapes
+const dotForms = `(?:\\{0,2}\.|\[\.\]|\[dot\])`
+
+var dotFormRe = regexp.MustCompile(dotForms)
+
+// hasDotForm reports whether text may hold a name for this pass.
+func hasDotForm(text string) bool {
+	return strings.Contains(text, `\.`) || strings.Contains(text, "[.]") || strings.Contains(text, "[dot]")
 }
 
-// joinDotEscapes is the reverse: name with escapes put back before its
-// dots, in order. A name that now has another number of dots takes them
-// only if they are all alike; otherwise ok is false.
-func joinDotEscapes(name string, escapes []string) (escaped string, ok bool) {
-	if strings.Count(name, ".") != len(escapes) {
-		for _, esc := range escapes {
-			if esc != escapes[0] {
+// splitDots returns name with plain dots, and each dot as it was written.
+func splitDots(name string) (plain string, dots []string) {
+	return dotFormRe.ReplaceAllString(name, "."), dotFormRe.FindAllString(name, -1)
+}
+
+// joinDots is the reverse: name with its dots written as in dots, in
+// order. A name that now has another number of them can take them only if
+// they are all alike; otherwise ok is false.
+func joinDots(name string, dots []string) (written string, ok bool) {
+	if strings.Count(name, ".") != len(dots) {
+		for _, d := range dots {
+			if d != dots[0] {
 				return "", false
 			}
 		}
-		return strings.ReplaceAll(name, ".", escapes[0]+"."), true
+		return strings.ReplaceAll(name, ".", dots[0]), true
 	}
 	var b strings.Builder
-	for _, esc := range escapes {
+	for _, d := range dots {
 		label, rest, _ := strings.Cut(name, ".")
-		b.WriteString(label + esc + ".")
+		b.WriteString(label + d)
 		name = rest
 	}
 	b.WriteString(name)
@@ -1195,10 +1201,10 @@ func (e *Engine) tokenizeEscapedDots(text string) (string, []string, error) {
 	var kept []string
 	var firstErr error
 	out := escapedDotsRe.ReplaceAllStringFunc(text, func(m string) string {
-		if firstErr != nil || strings.IndexByte(m, '\\') < 0 {
+		if firstErr != nil || !hasDotForm(m) {
 			return m
 		}
-		plain, escapes := splitDotEscapes(m)
+		plain, escapes := splitDots(m)
 		out, k, err := e.tokenizeKept(plain)
 		if err != nil {
 			firstErr = err
@@ -1207,7 +1213,7 @@ func (e *Engine) tokenizeEscapedDots(text string) (string, []string, error) {
 		if out == plain {
 			return m
 		}
-		escaped, ok := joinDotEscapes(out, escapes)
+		escaped, ok := joinDots(out, escapes)
 		if real := e.Detokenize(m); !ok || !strings.EqualFold(e.Detokenize(escaped), real) {
 			// Something in it was found but would not come back the same
 			// this way. Replace the run as one opaque value, which does.
@@ -1234,21 +1240,21 @@ func (e *Engine) tokenizeEscapedDots(text string) (string, []string, error) {
 // echoed "\.com" after the real domain ("acme.com\.com"). As in
 // escapedDotsRe, not every dot need be escaped. Bounded, as no
 // placeholder's name has more labels.
-var escapedDotRunCore = boundaryCore{re: regexp.MustCompile(`(?:` + regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}|198|240)(?:\\{0,2}\.[A-Za-z0-9-]+){1,12}`), boundary: true}
+var escapedDotRunCore = boundaryCore{re: regexp.MustCompile(`(?:` + regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}|TOK[0-9A-F]{16}|198|240)(?:` + dotForms + `[A-Za-z0-9-]+){1,12}`), boundary: true}
 
 // detokenizeEscapedDots restores each escapedDotRunCore run with its dots
 // unescaped, then escapes the restored value's dots the same way.
 func (e *Engine) detokenizeEscapedDots(text string) string {
 	return replaceSpans(text, coreMatches(escapedDotRunCore, text), func(m string) string {
-		if strings.IndexByte(m, '\\') < 0 {
+		if !hasDotForm(m) {
 			return m
 		}
-		plain, escapes := splitDotEscapes(m)
+		plain, escapes := splitDots(m)
 		restored := e.detokenizeText(plain)
 		if restored == plain {
 			return m
 		}
-		if escaped, ok := joinDotEscapes(restored, escapes); ok {
+		if escaped, ok := joinDots(restored, escapes); ok {
 			return escaped
 		}
 		return m
@@ -1310,9 +1316,25 @@ func (e *Engine) detokenizeText(text string) string {
 // before the request that could produce this response was ever sent, so
 // there's nothing here Claude could echo that isn't already a known,
 // exact, complete string.
+//
+// A defanged placeholder ("tok<hex>[.]com") is written with brackets, at
+// which text is cut otherwise, so one still arriving is held back here.
 func (e *Engine) SafeFlushPoint(buf []byte) int {
-	return e.store.SafeFlushPoint(buf)
+	n := e.store.SafeFlushPoint(buf)
+	from := max(0, len(buf)-maxDefangedLen)
+	if tail := buf[from:]; bytes.IndexByte(tail, '[') >= 0 {
+		if loc := defangedTailRe.FindIndex(tail); loc != nil {
+			n = min(n, from+loc[0])
+		}
+	}
+	return n
 }
+
+const maxDefangedLen = 200
+
+// defangedTailRe is a defanged placeholder at the end of a text, whole or
+// up to any point after its first bracket.
+var defangedTailRe = regexp.MustCompile(`(?:` + regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}|TOK[0-9A-F]{16}|198|240)(?:(?:\.|\[\.\]|\[dot\])[A-Za-z0-9-]+){0,12}(?:\.|\[(?:\.\]?|d(?:o(?:t\]?)?)?)?)?$`)
 
 // KeepWholeSpans moves a flush point n back to the start of any
 // complete known span in buf that it would cut. A caller that lowers
@@ -1333,7 +1355,7 @@ func (e *Engine) KeepWholeSpans(buf []byte, n int) int {
 	// Placeholders written another way than registered: with escaped dots
 	// ("198\.18\.0\.40", where an email's local part is then on its own)
 	// or as a wildcard ("198.18.0.*").
-	for _, re := range []*regexp.Regexp{escapedDotRunCore.re, ipNetworkWildcardCore.re, emailLocalTokenCore.re} {
+	for _, re := range []*regexp.Regexp{escapedDotRunCore.re, ipNetworkWildcardCore.re, emailLocalTokenCore.re, upperEmailLocalCore.re, upperDomainTokenCore.re} {
 		for _, loc := range re.FindAllIndex(buf, -1) {
 			if loc[0] < n && n < loc[1] {
 				n = loc[0]
@@ -1355,10 +1377,17 @@ func isASCIILetter(c byte) bool {
 // would duplicate the domain the domain-token pass already restores next
 // to it.
 func (e *Engine) detokenizeEmailLocalTokens(text string, dbg *debuglog.Logger) string {
-	return replaceSpans(text, coreMatches(emailLocalTokenCore, text), func(tok string) string {
-		real, ok := e.store.LookupReal(tok)
+	cands := emailLocalTokenCore.candidates(text, 0, nil)
+	if strings.Contains(text, "USER-") {
+		cands = upperEmailLocalCore.candidates(text, 1, cands)
+	}
+	return replaceSpans(text, pickMatches(cands), func(tok string) string {
+		real, ok := e.store.LookupReal(strings.ToLower(tok))
 		if !ok {
 			return tok
+		}
+		if tok != strings.ToLower(tok) {
+			real = strings.ToUpper(real)
 		}
 		dbg.Replacement("detokenize", "email_local", real, tok)
 		if at := strings.LastIndexByte(real, '@'); at != -1 {
@@ -1555,7 +1584,11 @@ func hexToIPv6Groups(h string) string {
 // looks the real value up first, then checks how much of the text
 // immediately following the token matches that value's own suffix.
 func (e *Engine) detokenizeDomainTokens(text string, dbg *debuglog.Logger) string {
-	matches := coreMatches(domainTokenCore, text)
+	cands := domainTokenCore.candidates(text, 0, nil)
+	if strings.Contains(text, "TOK") {
+		cands = upperDomainTokenCore.candidates(text, 1, cands)
+	}
+	matches := pickMatches(cands)
 	if matches == nil {
 		return text
 	}
@@ -1574,8 +1607,14 @@ func (e *Engine) detokenizeDomainTokens(text string, dbg *debuglog.Logger) strin
 		end := tokEnd
 		replacement := tok // fail open: unrecognized token stays literal
 
-		if real, ok := e.store.LookupReal(tok); ok {
+		if real, ok := e.store.LookupReal(strings.ToLower(tok)); ok {
+			// Written in capitals, as for a Kerberos realm, it is restored
+			// in capitals.
+			if tok != strings.ToLower(tok) {
+				real = strings.ToUpper(real)
+			}
 			replacement = real
+			real = strings.ToLower(real)
 			suffix := ""
 			if parts, ok := splitTenantSubdomainSaaS(real); ok {
 				suffix = parts.suffix
@@ -1613,8 +1652,10 @@ func (e *Engine) detokenizeDomainTokens(text string, dbg *debuglog.Logger) strin
 				// letter continues it, since a suffix never goes on
 				// with a digit: "tok….com-subs.txt" and "tok….com1" are
 				// the suffix followed by something else.
-				if after := text[end:]; strings.HasPrefix(after, echoed) &&
+				if after := text[end:]; len(after) >= len(echoed) && strings.EqualFold(after[:len(echoed)], echoed) &&
 					(len(after) == len(echoed) || !isASCIILetter(after[len(echoed)]) || startsWithScheme(after[len(echoed):])) {
+					// The ending as the model wrote it: "tok<hex>.COM".
+					replacement = replacement[:len(replacement)-len(echoed)] + after[:len(echoed)]
 					end += len(echoed)
 				}
 			}
