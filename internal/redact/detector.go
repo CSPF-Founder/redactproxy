@@ -436,6 +436,9 @@ func (d domainDetector) Detect(text string) ([]Detection, error) {
 			if !d.forceAsDomain[registrable] && isCodeObjectAccess(strings.ToLower(candidate)) {
 				continue
 			}
+			if !d.forceAsDomain[registrable] && isNamespace(text, matchStart, cand.ToOrig(len(cand.Clean)), cand.Clean) {
+				continue
+			}
 			if internalTLDs[parts.suffix] && !d.forceAsDomain[registrable] && isPackageName(text, matchStart, parts) {
 				continue
 			}
@@ -975,6 +978,26 @@ var codeObjectNames = map[string]bool{
 func isCodeObjectAccess(candidate string) bool {
 	name, rest, ok := strings.Cut(candidate, ".")
 	return ok && codeObjectNames[name] && !strings.Contains(rest, ".") && !commonDomainTLDs[rest]
+}
+
+// namespaceRe matches the names of .NET, Java and Android types and
+// packages: "System.Net.WebClient", "java.io.File", "org.apache.commons.io".
+// A host is not written with these roots and a capitalised part, and
+// replacing one breaks more than the reading: it comes back in lower
+// case, "system.io.File", which no longer matches the file it stands in.
+var namespaceRe = regexp.MustCompile(`^(?:(?:System|Microsoft|Windows)\.[A-Z]\w*(?:\.|$)|(?:javax?|jakarta|androidx?|kotlinx?|scala)\.(?:[a-z]\w*\.)*[A-Z]\w*(?:\.|$)|org\.(?:apache|springframework|junit)\.[a-z]\w*(?:\.|$)|com\.google\.common\.)`)
+
+// isNamespace reports whether the dotted name text[start:end] is one of
+// those. A URL's or an email's host, or one with a port, is a host.
+func isNamespace(text string, start, end int, name string) bool {
+	if !namespaceRe.MatchString(name) {
+		return false
+	}
+	if doubleSlashBefore(text[:start]) == afterScheme || start > 0 && text[start-1] == '@' {
+		return false
+	}
+	rest := text[end:]
+	return len(rest) < 2 || rest[0] != ':' || rest[1] < '0' || rest[1] > '9'
 }
 
 // internalTLDs are the endings of company networks that are also names of
