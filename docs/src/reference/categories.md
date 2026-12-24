@@ -226,7 +226,7 @@ innocent text costs more than one that misses an edge case:
   Use `rules block --domain` for these.
 - **Reserved and documentation values.** `example.com`, RFC 5737
   documentation IP ranges and similar are excluded, since they are not
-  client data and tokenizing them just adds noise.
+  sensitive data and tokenizing them just adds noise.
 - **Internal hostnames with no dot, outside a host position.** A name
   like `appdbnode02` is redacted as the host of a URL or before a port
   after `@`, and only if it contains a digit. Mentioned in a sentence,

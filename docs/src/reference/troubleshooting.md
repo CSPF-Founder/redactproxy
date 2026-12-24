@@ -69,7 +69,7 @@ See [Tokens and the live console](../tokens.md#the-live-console).
 
 By default only `127.0.0.1`, `::1` and `localhost` are accepted. The bare
 `:8787` shorthand is refused on purpose: it genuinely binds every
-interface, and this proxy handles real client data with no
+interface, and this proxy handles sensitive data with no
 authentication in front of it.
 
 If the agent really does run on another machine, add
@@ -157,7 +157,7 @@ To have it redacted, run `redactproxy wizard` here and choose Chat Completions.
 ```
 
 Working as described. Re-run the wizard and choose Chat Completions, or
-keep client details out of `AGENTS.md` and the folder path. See
+keep sensitive details out of `AGENTS.md` and the folder path. See
 [Coverage and limits](../security/gaps.md#the-messages-api-system-prompt).
 
 ## `could not read this folder's OpenCode config`
@@ -322,7 +322,7 @@ which case it is:
 - **`the link holds client data`**: media is allowed, but the request
   gives a link to it instead of the file, and the link names something
   the proxy would redact. Download the file and attach it, or
-  `redactproxy rules allow` the host if it is not client data. As above,
+  `redactproxy rules allow` the host if it is not sensitive data. As above,
   the link stays in the conversation.
 - **`... is not an API it can redact`**, or **`the OpenAI Responses API
   is not supported`**: the agent sent a body to a path the proxy has no
@@ -330,7 +330,7 @@ which case it is:
   [Providers and API formats](../providers.md).
 - **`has an unrecognized field`** or **`unrecognized type`**: a Chat
   Completions field or Messages content block the proxy does not know,
-  usually from a newer client or provider feature. Turning the feature
+  usually from a newer agent or provider feature. Turning the feature
   off in the agent usually helps; otherwise open an issue naming the
   field (not its value).
 - **`the request body is not JSON`** (415): a form upload or other
@@ -419,7 +419,7 @@ redactproxy --debug-level new
 ```
 
 > [!WARNING]
-> Every level above `off` writes real client values to `debug.log` in
+> Every level above `off` writes real values to `debug.log` in
 > plaintext. Read
 > [Debug logging](../security/debug-logging.md) before turning it on,
 > and delete the file afterwards.
@@ -435,6 +435,6 @@ recognized, and went out as it is.
 Include `redactproxy version`. Bug reports, including suspected
 redaction leaks, go to the [issue
 tracker](https://github.com/CSPF-Founder/redactproxy/issues), and should
-not themselves contain client data.
+not themselves contain sensitive data.
 [SECURITY.md](https://github.com/CSPF-Founder/redactproxy/blob/main/SECURITY.md)
 lists what to report privately instead.

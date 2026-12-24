@@ -54,10 +54,10 @@ proxy that only the agent's own settings can close:
   forwarded, so an agent on the OpenAI Responses API does not work.
 - **Chat Completions where you can.** On the Messages API the proxy
   leaves the top-level system prompt untouched. If the agent puts the
-  working directory or project instructions there and they hold client
+  working directory or project instructions there and they hold sensitive
   data the proxy recognizes, the request is refused. See
   [Coverage and limits](./security/gaps.md#the-messages-api-system-prompt).
 
 The proxy cannot see these settings, so it cannot warn about them the
 way it does for Claude Code and OpenCode. Check them before you send
-client data.
+sensitive data.

@@ -56,7 +56,7 @@ fill it in.
 The default. For Claude Code, redactproxy never asks for an Anthropic
 credential: whatever Claude Code is already signed in with, subscription
 login or otherwise, reaches the upstream exactly as before, because
-every client header is forwarded untouched. The proxy only ever needs to
+every header the agent sends is forwarded untouched. The proxy only ever needs to
 know a URL.
 
 Switching an engagement back to Claude removes `upstream.txt` entirely
@@ -109,7 +109,7 @@ internal background calls. The `[1m]` suffix is Claude Code's own
 marker for a 1M-token context window; it is not sent to z.ai.
 
 When you type a key, the wizard checks it with one tiny request to z.ai
-that carries no client data, and warns if z.ai refuses it. Leaving the
+that carries no sensitive data, and warns if z.ai refuses it. Leaving the
 key prompt blank means "don't touch the existing one", not "clear it".
 
 A folder set up by an older redactproxy, whose upstream is
@@ -158,7 +158,7 @@ a config option. See CONTRIBUTING.md's "Adding a provider".
 Picking z.ai or manual sets `ANTHROPIC_API_KEY` to an empty string in
 Claude Code's env block.
 
-Every client header is forwarded untouched. So if you, your shell, or
+Every header the agent sends is forwarded untouched. So if you, your shell, or
 your user-level Claude settings already have a **real Anthropic API
 key** set, and this folder's `ANTHROPIC_BASE_URL` now points at a third
 party, that real Anthropic credential would go out as a header on every

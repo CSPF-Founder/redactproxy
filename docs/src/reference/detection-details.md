@@ -11,7 +11,7 @@ Base64 is decoded and checked. Decode what is listed here under "not
 decoded" on your own machine first.
 
 A piece of 24 characters or more is decoded, wrapped lines are joined,
-and the text is checked like any other. If it holds client data, the
+and the text is checked like any other. If it holds sensitive data, the
 whole piece becomes one placeholder, which is swapped back byte for byte.
 This covers Kubernetes secrets, a `.env` piped through `base64`, base64
 values in Terraform state, and PowerShell's `-EncodedCommand`.
@@ -67,6 +67,10 @@ In quotes these are found (`password="Win;ter,2025"`), but not a leading
 Not found at all: `&pass=...`, and a cracked SHA-1 hash with its password
 (`<40 hex>:password`), which looks the same as a Git commit and a file
 name.
+
+An AWS session token written as `aws_session_token = ...` or
+`AWS_SESSION_TOKEN=...` is not found either. The access key and the
+labelled secret key next to it are.
 
 ## Domains
 
@@ -205,7 +209,7 @@ would send it.
 
 ## Request parts that are not scanned
 
-Keep client data out of these. They go to the API as sent.
+Keep sensitive data out of these. They go to the API as sent.
 
 ### Messages API
 
@@ -241,7 +245,7 @@ text scanned.
 
 - **Tool and function names.** The model calls a tool by name, so it
   cannot be rewritten. Descriptions and schema text are scanned.
-- **A `response_format` schema**, which is your client's own output
+- **A `response_format` schema**, which is the agent's own output
   schema, and the model name.
 - **The names of unrecognized fields that hold no text:** a number, a
   boolean, null, or a list or object of only those. They pass; an

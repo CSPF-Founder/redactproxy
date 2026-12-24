@@ -180,7 +180,7 @@ like a malformed body. A gzip-compressed body is decompressed, scanned and forwa
 uncompressed. Any other `Content-Encoding` is refused with a `415`,
 because a body the proxy cannot read is one it cannot redact.
 
-Message Batches are covered as well, for other clients you point at the
+Message Batches are covered as well, for other agents you point at the
 proxy (Claude Code does not use them): each entry of a create-batch body
 is scanned like a normal request, and each line of the batch's results
 has its real values restored.
@@ -199,7 +199,7 @@ blocks above. What separates them is where the tool runs: web search and
 code execution run on Anthropic's own infrastructure, while an MCP
 server is local infrastructure you control (a database query tool, an
 internal API client, a custom tool of your own), and its output is
-exactly the kind of real client data this proxy exists to keep off the
+exactly the kind of sensitive data this proxy exists to keep off the
 wire.
 
 The proxy sits between the agent and the API, never between the agent
@@ -236,7 +236,7 @@ would silently destroy caching.
 
 The same idea, with three deliberate differences.
 
-**The system prompt is scanned.** A Chat Completions client has no
+**The system prompt is scanned.** An agent on Chat Completions has no
 separate system field: its system prompt is an ordinary message.
 OpenCode's carries the working directory and the project's `AGENTS.md`,
 both of which can name the client, so system and developer messages are
@@ -251,16 +251,16 @@ string, and are redacted key by key and value by value.
 **It is strict about fields.** Every field is checked against the
 fields Chat Completions is known to have, and a request with a field the
 walker does not recognize is refused, because a field nobody has looked
-at could carry client text. A field whose value is a number, a boolean
+at could carry sensitive text. A field whose value is a number, a boolean
 or null passes, since none of those can hold text; providers add plenty
 of them.
 
-Also scanned: message text and refusals, reasoning text the client
+Also scanned: message text and refusals, reasoning text the agent
 sends back (`reasoning_content`), a participant's `name`, an attached
 file's file name, `stop` sequences and `user`. In responses, streamed or
 not, message text, reasoning text and tool calls are restored.
 
-Not scanned: the model name, a `response_format` schema (the client's
+Not scanned: the model name, a `response_format` schema (the agent's
 own schema, checked for shape), and media parts. Image, video and audio
 parts, and file data, are refused by default, each with its own setting.
 
@@ -279,7 +279,7 @@ What follows from that:
   domain: caught. A client's name, a codename, a project name: not
   caught, because there is no shape to match. That is what
   [rules](./rules.md) are for, and why the wizard asks for names first.
-- **Base64 is decoded and checked.** If the text inside holds client
+- **Base64 is decoded and checked.** If the text inside holds sensitive
   data, the whole piece becomes one placeholder. Decode other formats
   locally first: hex, compressed or encrypted data; see
   [Encoded data](./security/gaps.md#encoded-data).

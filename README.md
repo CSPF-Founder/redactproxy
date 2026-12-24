@@ -78,7 +78,7 @@ context window is measured in.
 
 - Domains, hostnames, IP and MAC addresses, emails and phone numbers
 - API keys for 25+ vendors, tokens, private keys, passwords and hashes
-- Client data inside base64, such as Kubernetes secrets, Terraform state
+- Sensitive data inside base64, such as Kubernetes secrets, Terraform state
   and PowerShell commands
 - Client names and codenames you add with `rules block`
 - PDFs, images, video and audio are blocked by default
@@ -96,7 +96,7 @@ see [How it is tested](https://cspf-founder.github.io/redactproxy/security/threa
   `.do`) with `rules block --domain`.
 - Name the folder after an engagement code, not the client: the agent
   sends the folder path in its system prompt.
-- Keep client details out of custom agent prompts. With OpenCode, use
+- Keep sensitive details out of custom agent prompts. With OpenCode, use
   Chat Completions.
 - Let the wizard write the agent's settings.
 - Try it on sample data first with `redactproxy check`.
@@ -109,8 +109,8 @@ Found something that isn't on that page? Please open an
 the shape of the value rather than the value itself.
 [SECURITY.md](SECURITY.md) covers what to report privately instead.
 
-> Before you point this at real client data: `--debug-level` anything
-> above `off` writes real client values to `debug.log` in plaintext.
+> Before you point this at sensitive data: `--debug-level` anything
+> above `off` writes real values to `debug.log`.
 > Leave it off unless you are actively debugging, and never share that
 > file. See [Debug logging](#debug-logging).
 
@@ -126,7 +126,7 @@ placeholder shapes, and `rules.json`.
 Start with
 [Your first engagement](https://cspf-founder.github.io/redactproxy/quickstart.html).
 Read [Coverage and limits](https://cspf-founder.github.io/redactproxy/security/gaps.html)
-before you point this at real client data.
+before you point this at sensitive data.
 
 ## Quick start
 
@@ -330,9 +330,9 @@ and `redactproxy` logs a one-time warning at startup or reload.
 ## Debug logging
 
 `--debug-level` controls diagnostic logging to `debug.log`, off by
-default. Every level above `off` writes real client values to disk in
-plaintext. Treat the file like the engagement data itself and delete it
-when you're done.
+default. Every level above `off` writes real values to `debug.log`.
+Treat the file like the engagement data itself and delete it when you're
+done.
 
 | Level | Logs |
 |---|---|

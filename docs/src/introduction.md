@@ -1,6 +1,6 @@
 # Introduction
 
-### The model does the work. The client's data stays home.
+### The model does the work. Your sensitive data stays home.
 
 redactproxy is a local, two-way redaction proxy for AI coding agents:
 [Claude Code](https://claude.com/claude-code),
@@ -27,7 +27,7 @@ machine you run it on.
 
 - Domains, hostnames, IP and MAC addresses, emails and phone numbers
 - API keys for 25+ vendors, tokens, private keys, passwords and hashes
-- Client data inside base64, such as Kubernetes secrets, Terraform state
+- Sensitive data inside base64, such as Kubernetes secrets, Terraform state
   and PowerShell commands
 - Client names and codenames you add with `rules block`
 - PDFs, images, video and audio are blocked by default
@@ -45,8 +45,8 @@ provider.
 **Running an engagement** covers the day-to-day: adding rules, fixing a
 bad mapping mid-session, setting up Claude Code, OpenCode or another
 agent, pointing an engagement at a different provider.
-**Security** is the part worth reading before you point this at real
-client data: what it covers, what to handle yourself, and how to treat
+**Security** is the part worth reading before you point this at
+sensitive data: what it covers, what to handle yourself, and how to treat
 the debug log, which holds real values. **Reference** holds the command line, the detector
 categories, the placeholder shapes, and the troubleshooting list.
 

@@ -11,7 +11,7 @@ start, and which limits to know about. The fine print is in
 
 - Domains, hostnames, IP and MAC addresses, emails and phone numbers
 - API keys for 25+ vendors, tokens, private keys, passwords and hashes
-- Client data inside base64
+- Sensitive data inside base64
 - Client names and codenames you add with `rules block`
 - PDFs, images, video and audio are blocked by default
 
@@ -73,13 +73,13 @@ default. If you allow one, it goes out as it is. To block them again, see
 [Rules](../rules.md#attachments-images-video-and-audio).
 
 A document's title, a file name and a plain-text document are redacted. A
-link to media that holds client data is refused, even where the media is
+link to media that holds sensitive data is refused, even where the media is
 allowed. So is any content of a type the proxy does not know.
 
 ## Encoded data
 
 Decode hex, compressed and other formats locally first. Base64 is
-checked: if the text inside holds client data, the whole piece becomes
+checked: if the text inside holds sensitive data, the whole piece becomes
 one placeholder. Very short pieces, and pieces broken up by quotes, are
 not checked; see [Base64](../reference/detection-details.md#base64) for
 the exact limits. Ordinary escaping, as in JSON and URLs, is
@@ -89,7 +89,7 @@ few exceptions.
 ## The Messages API system prompt
 
 For OpenCode, use Chat Completions, where the system prompt is redacted
-like any message. For Claude Code, keep client details out of custom
+like any message. For Claude Code, keep sensitive details out of custom
 agents (`.claude/agents/`), output styles, `--system-prompt` and
 `--append-system-prompt`. Put them in `CLAUDE.md` or in the conversation,
 which are redacted.
@@ -108,7 +108,7 @@ request is sent, whichever agent made it.
 
 OpenCode puts the folder path, the whole `AGENTS.md` and your other
 instruction files there. With Claude it has only the Messages API, so
-keep client details out of all of them. The wizard and the proxy warn
+keep sensitive details out of all of them. The wizard and the proxy warn
 when OpenCode uses this API.
 
 ## The agent's non-proxied traffic
@@ -177,7 +177,7 @@ few other fields are passed on unscanned; see
 ## HTTP headers
 
 Headers are passed on unchanged, because your login to the provider
-travels in them. Keep client data out of custom headers.
+travels in them. Keep sensitive data out of custom headers.
 
 ## Transcripts and scrollback
 

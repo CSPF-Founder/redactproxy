@@ -272,9 +272,9 @@ Allowing one does not cover a link to it. If the request gives an
 address for the provider to download the image or file from, and the
 address holds something the proxy would redact, the request is refused:
 a redacted link would not load. Download the file and attach it instead,
-or `rules allow` the host if it is not client data.
+or `rules allow` the host if it is not sensitive data.
 
-Allow one only for an engagement where it can't carry client data, or
+Allow one only for an engagement where it can't carry sensitive data, or
 for a short task, and block it again afterwards. To have the agent read
 a client PDF, extract the text locally (`pdftotext report.pdf
 report.txt`) and point it at the text file, which is redacted like
@@ -287,8 +287,8 @@ seconds.
 ## Base64
 
 Text of 24 or more base64 characters is decoded and checked like any
-other text, with your block and allow entries. If it holds client data,
-the whole piece becomes one placeholder, and the original comes back byte
+other text, with your block and allow entries. If it holds sensitive
+data, the whole piece becomes one placeholder, and the original comes back byte
 for byte. The category is `encoded.base64`, and it is on by default, also
 for engagements set up with an older version:
 
@@ -297,7 +297,8 @@ redactproxy rules disable encoded.base64
 redactproxy rules enable encoded.base64
 ```
 
-With it off, client data inside base64 is sent to the provider as it is.
+With it off, sensitive data inside base64 is sent to the provider as it
+is.
 Placeholders made while it was on are still swapped back, and other
 detectors keep working, such as those for JWTs, private keys, and a
 password found by its label. The wizard asks about it after the media

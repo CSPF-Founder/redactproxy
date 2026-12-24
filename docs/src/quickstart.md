@@ -269,7 +269,7 @@ The agent's own answers can't tell you: replies come back with real
 values restored, so they look the same whether or not anything was
 redacted. Check on the proxy's side instead.
 
-Ask the agent to read a file that holds a client value, then type this
+Ask the agent to read a file that holds a real value, then type this
 in the proxy's own terminal:
 
 ```text
@@ -290,5 +290,5 @@ so turn it off again afterwards (see
 
 - [How redaction works](./concepts.md) for what's actually happening.
 - [Rules: what to redact](./rules.md) to add values mid-engagement.
-- [Coverage and limits](./security/gaps.md) before you use it with real
-  client data. This is the important one.
+- [Coverage and limits](./security/gaps.md) before you use it with
+  sensitive data. This is the important one.

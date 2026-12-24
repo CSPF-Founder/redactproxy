@@ -42,7 +42,7 @@ every `rules` and `tokens` subcommand.
 | `--allow-non-loopback` | `false` | allow a non-loopback `--listen`; logs a warning; see below |
 | `--extended-ipv4-pool` | `false` | continue IPv4 placeholders in `240.0.0.0/8` after the 512 in `198.18.0.0/15` are used; see [Placeholder shapes](./placeholders.md) |
 | `--allow-unscanned-system` | `false` | send a Messages request whose system prompt holds something the proxy would redact, instead of refusing it; see [Coverage and limits](../security/gaps.md#the-messages-api-system-prompt) |
-| `--allow-host` | none | comma-separated DNS names clients may use to reach the proxy; see below |
+| `--allow-host` | none | comma-separated DNS names the agent may use to reach the proxy; see below |
 | `--upstream` | `upstream.txt`, else `https://api.anthropic.com` | the API base URL to proxy to |
 | `--disable` | none | comma-separated categories to disable for this run only |
 | `--debug-level` | `off` | `off`, `new`, `replacements`, `full`; see [Debug logging](../security/debug-logging.md) |
@@ -63,8 +63,8 @@ Every request's `Host` header must be `localhost`, an IP address, or a
 name listed in `--allow-host`; anything else gets a `403`. So does a
 request carrying a web page's `Origin`. This stops a page open in your
 browser from reaching the proxy (DNS rebinding, or a cross-origin
-request). Clients that connect by IP address, loopback or LAN, are not
-affected. Only a client that reaches the proxy by DNS name needs the
+request). Agents that connect by IP address, loopback or LAN, are not
+affected. Only an agent that reaches the proxy by DNS name needs the
 flag, for example `--allow-host buildbox.lan`.
 
 `--upstream` must be absolute and use `http` or `https`. An explicit
@@ -244,7 +244,7 @@ documentation names are left as they are, and `check` says so.
 
 It works on a temporary token store, so it can run next to the proxy and
 uses up no placeholders; the placeholders it prints are not the ones the
-proxy uses. The output can still hold client data: only what a detector
+proxy uses. The output can still hold sensitive data: only what a detector
 or a rule finds is replaced.
 
 ## `redactproxy version`

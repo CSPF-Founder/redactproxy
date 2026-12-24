@@ -6,7 +6,7 @@ the same subject entry by entry, with what to do about each.
 
 ## What it defends against
 
-**One adversary: the model provider seeing client data it has no need
+**One adversary: the model provider seeing sensitive data it has no need
 to see.** Not an attacker on your network, not a malicious client, not a
 compromised host. A tester using an AI coding agent on a live engagement
 produces API traffic full of client-identifying material that has no
@@ -114,7 +114,7 @@ provider feature cannot carry text past it unscanned.
 
 ## Scope boundaries
 
-Four things look like they should be covered, and are not:
+Four things to know about:
 
 - **The agent's other traffic.** Only model requests go through the
   proxy. See
