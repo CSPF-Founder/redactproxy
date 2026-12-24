@@ -178,9 +178,9 @@ z.ai, or another). It finishes by offering two things for this folder:
   limits](https://cspf-founder.github.io/redactproxy/security/gaps.html#the-agents-non-proxied-traffic)).
 
 It also warns if the folder you run it in is named after the client.
-Claude Code puts a name built from that path into its system prompt. It
-is checked but not rewritten. With Claude Code the proxy warns you and
-sends it; other agents are refused if client data is found.
+Claude Code sends that name in its [system
+prompt](https://cspf-founder.github.io/redactproxy/security/gaps.html#the-messages-api-system-prompt),
+which the proxy does not rewrite.
 
 Then, in the same folder:
 
@@ -363,9 +363,9 @@ run against different providers side by side. See
 [Providers and API formats](https://cspf-founder.github.io/redactproxy/providers.html).
 
 For OpenCode, prefer Chat Completions: on the Messages API OpenCode puts
-the working directory and the whole `AGENTS.md` into the system prompt,
-which the proxy checks but does not rewrite: a request with client data
-in it is refused. The wizard and the proxy both say so.
+the working directory and the whole `AGENTS.md` into the [system
+prompt](https://cspf-founder.github.io/redactproxy/security/gaps.html#the-messages-api-system-prompt),
+which the proxy does not rewrite.
 
 One proxy can serve Claude Code and OpenCode in the same folder at once.
 To run several engagements at once, start one `redactproxy` per

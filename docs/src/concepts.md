@@ -152,15 +152,8 @@ come back in `safeguard_results`, which the proxy returns unchanged.
 
 Checked or passed on, but not rewritten:
 
-- The top-level `system` field. It is checked but not rewritten. With
-  Claude Code the proxy warns you and sends it; other agents are refused
-  if client data is found. It is mostly Claude Code's own prompt
-  boilerplate, but it also carries the project-memory directory name
-  behind the folder-name leak, and any system-prompt text of your own,
-  such as a custom agent's prompt. It is left exactly as Claude Code sent
-  it. OpenCode on the Messages API puts the working directory and the
-  whole `AGENTS.md` there, so for OpenCode prefer Chat Completions. See
-  [Coverage and limits](./security/gaps.md#the-messages-api-system-prompt).
+- The top-level `system` field, which is checked but not rewritten; see
+  [The Messages API system prompt](./security/gaps.md#the-messages-api-system-prompt).
 - `thinking` and `redacted_thinking` blocks. The text and its signature
   together are a cryptographic proof the API validates on replay, so any
   edit makes the next request fail.

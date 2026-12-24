@@ -11,13 +11,8 @@ the engagement marker, the agent's settings, the placeholder note.
 
 > [!WARNING]
 > **Name the folder after an engagement code, not the client.** Claude
-> Code puts a name built from its working directory into the system
-> prompt of every request, and OpenCode on the Messages API puts the full
-> path there. It is checked but not rewritten. With Claude Code the proxy
-> warns you and sends it; other agents are refused if client data is
-> found. So with Claude Code a folder called `acme-bank-pentest` sends
-> "acme bank" to the model, whatever your rules say. See
-> [Coverage and limits](./security/gaps.md#your-folder-name).
+> Code sends the folder name with every request, whatever your rules say.
+> See [Your folder name](./security/gaps.md#your-folder-name).
 
 ```bash
 mkdir ~/engagements/eng-2026-014

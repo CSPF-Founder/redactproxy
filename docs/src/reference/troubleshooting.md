@@ -191,19 +191,15 @@ With OpenCode on the Messages API the message says instead that requests
 from the folder are refused, or sent with the path in them if the proxy
 runs with `--allow-unscanned-system`.
 
-Your working directory is named after the client. Claude Code puts a
-name built from its working directory, and OpenCode on the Messages API
-the full path, into the system prompt of every request. It is checked but
-not rewritten. With Claude Code the proxy warns you and sends it, so the
-name reaches the model whatever your rules say; other agents are refused
-if client data is found. The warning names the agent.
+Your working directory is named after the client, and the agent puts it
+into its system prompt, which the proxy does not rewrite. The warning
+names the agent. See
+[Your folder name](../security/gaps.md#your-folder-name).
 
 A folder set up only for OpenCode on Chat Completions gets an `INFO`
 note instead: its path is scanned, so the rule you added redacts it.
 
-Rename the folder to an engagement code and work from there. This is the
-most important entry in
-[Coverage and limits](../security/gaps.md).
+Rename the folder to an engagement code and work from there.
 
 ## The model keeps "correcting" the placeholder values
 
