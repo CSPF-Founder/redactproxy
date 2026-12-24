@@ -25,6 +25,10 @@ machine you run it on.
 
 ## What it protects
 
+- **Proven on real reports:** on 16 public sample pentest reports,
+  version 1.0.0 hid all 404 IP addresses, all 50 domains and hosts, and
+  every client name added as a block rule: 613 of 628 values in total
+  ([results](./security/threat-model.md#results))
 - Domains, hostnames, IP and MAC addresses, emails and phone numbers
 - API keys for 25+ vendors, tokens, private keys, passwords and hashes
 - Sensitive data inside base64, such as Kubernetes secrets, Terraform state

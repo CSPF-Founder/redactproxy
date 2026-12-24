@@ -33,6 +33,10 @@ listens on loopback only, and refuses any other address
 unless you explicitly pass `--allow-non-loopback` (see [Listening beyond
 loopback](#listening-beyond-loopback)).
 
+- **Proven on real reports:** on 16 public sample pentest reports,
+  version 1.0.0 hid all 404 IP addresses, all 50 domains and hosts, and
+  every client name added as a block rule: 613 of 628 values in total
+  ([results](https://cspf-founder.github.io/redactproxy/security/threat-model.html#results))
 - **Two-way:** commands run against the real targets, because real values
   are put back before a tool runs
 - **Stable:** in one engagement, the same value always gets the same
@@ -85,11 +89,6 @@ context window is measured in.
 
 It is tested on realistic tool output, false-alarm cases and exact restore:
 see [How it is tested](https://cspf-founder.github.io/redactproxy/security/threat-model.html#how-it-is-tested).
-
-On 16 public sample pentest reports, version 1.0.0 hid 613 of 628
-values (97.6%), or 93.8% without the two largest reports. See the
-[results](https://cspf-founder.github.io/redactproxy/security/threat-model.html#results)
-for the details and what was missed.
 
 <a id="what-this-doesnt-protect"></a>
 

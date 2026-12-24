@@ -260,7 +260,9 @@ written another way:
 
 - International phone numbers written with spaces are restored without
   them: `+91 98450 12345` comes back as `+919845012345`. US and Canadian
-  numbers come back as written.
+  numbers come back as written. A version number such as
+  `+20210922.102044` can be taken for a phone number, and then comes back
+  without its dot.
 - Domains and email names come back in lower case. A Kerberos realm is
   case-sensitive; see
   [Placeholder shapes](./placeholders.md#properties-worth-relying-on).

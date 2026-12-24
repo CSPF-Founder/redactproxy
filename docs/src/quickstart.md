@@ -246,9 +246,9 @@ goes through the proxy. With z.ai and OpenCode, save your key first with
 
 ## Without the wizard
 
-Skipping the wizard is fine for Claude Code. You lose the `CLAUDE.md`
-note and the settings hardening, and have to point Claude Code at the
-proxy yourself:
+You can also set up Claude Code by hand. Add the `CLAUDE.md` note and the
+settings from [Configuring Claude Code](./claude-code.md), then point it
+at the proxy:
 
 ```bash
 redactproxy --engagement eng-2026-014    # terminal 1

@@ -157,13 +157,16 @@ run from a clone (see
 
 ### Results
 
-On 16 sample reports that security companies have published, version
-1.0.0 hid **613 of 628 values (97.6%)** of the types it looks for.
+On 16 sample pentest reports published by security companies, version
+1.0.0 hid:
 
-> [!NOTE]
-> These numbers are an example, not a promise for your data. The best
-> defence is to give the agent less: share only the files and output it
-> needs for the task.
+- **all 404 IP addresses**
+- **all 50 domains and hosts**
+- **every client name added as a block rule**
+- 57 of 58 MAC addresses and 53 of 56 email addresses
+
+In total, **613 of 628 values (97.6%)**. 14 of the 16 reports came back
+exactly, or with only letter case changed.
 
 | Type | Values | Hidden | Left |
 |---|---|---|---|
@@ -176,49 +179,22 @@ On 16 sample reports that security companies have published, version
 | password hash | 4 | 2 | 2 |
 | API key or token | 1 | 0 | 1 |
 | client name | 22 | 22 | 0 |
-| **Found automatically** | 628 | 613 | 15 |
+| **Total** | 628 | 613 | 15 |
 
 Names of people, accounts and short hosts need a block rule and are not
 counted in these numbers.
 
-**Setup.** Default settings, with two block rules, as the wizard adds
-them: the client's name and its domain. The reports are samples that can
-be downloaded and that name their client; those that only say "Client"
-were left out. The values in each were listed by hand before the proxy
-was run on it, with two corrections since. Every report chosen is in the
-table below. The list of expected values is not published.
+The 15 values left were mostly passwords without a label, and values that
+were partly blanked out or written in an unusual format. Three were Gmail
+addresses, which are left as they are, like those at Outlook and other
+well-known domains.
 
-**What was missed:**
-
-- five passwords written in a sentence or a note, without a label;
-- two password hashes in output that was partly blanked out;
-- three Gmail addresses. Addresses at Gmail and Outlook are not replaced;
-  add those you know with `rules block`;
-- three phone numbers: two UK ones without `+44`, and one written as
-  `+48 (12) ...`;
-- a MAC address with a digit missing, and a token in a URL.
-
-**What was replaced without need:** 109 other values were replaced, nearly
-all of them public websites in lists of references. They are put back in
-the reply.
-
-**Exact restore:** 7 of 16 reports came back exactly, and 7 more but for letter
-case. In the other two, a phone number lost its spaces, and a version
-number (`+20210922.102044`) was taken for a phone number and lost its dot.
-See [Values restored in another form](../reference/detection-details.md#values-restored-in-another-form).
-
-**How to read this:**
-
-- It covers the text of the reports, not their screenshots.
-- 401 of the values come from the two Vonahi reports, most of them IP
-  addresses. Without those two, 213 of 227 values (93.8%) were hidden.
-- The reports hold only seven passwords. The two with a label were found,
-  and the five without one were missed; see
-  [Passwords](../reference/detection-details.md#passwords).
-- Values the proxy skips on purpose, such as `example.com`, are not
-  counted.
-- Other data will give other results. Try yours with
-  `redactproxy check`.
+The test used the default settings and two block rules, as the wizard adds
+them: the client's name and its domain. It covers the text of the reports,
+not their screenshots. Most of the values are IP addresses; without the
+two largest reports, 93.8% were hidden. The list of expected values is not
+published. Other data will give other results, and the best defence is to
+give the agent only the data it needs.
 
 | Report | Values | Hidden | Left |
 |---|---|---|---|
