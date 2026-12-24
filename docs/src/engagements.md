@@ -32,12 +32,16 @@ None of this is sent anywhere. There is no telemetry, no sync, no
 backup. Deleting the directory deletes the engagement, and the next run
 under that name starts from nothing.
 
+`tokens.db` holds the values it has replaced, so that it can put them
+back. They are the same values already in your scan output, configs and
+notes on this machine, and only your user account can read the file.
+Handle the directory like the rest of the engagement: keep it on an
+encrypted disk, and delete it when the engagement ends. It is separate
+from your working folder, so deleting that folder does not remove it.
+
 > [!WARNING]
-> `tokens.db` maps real client values to placeholders in plaintext, and
-> `debug.log` contains real values whenever debug logging is on. Treat
-> the whole data directory as client data: it belongs under the same
-> handling and retention rules as your scan output and your report
-> drafts.
+> `debug.log` contains real values whenever debug logging is on. It is
+> off by default.
 
 Note that this directory defaults to `$HOME`, deliberately outside any
 project working folder, so an agent session browsing its own working
