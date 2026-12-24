@@ -288,8 +288,10 @@ re-redacts the whole history each time. That cuts both ways. A new
 the requests that already carried it, so start a fresh conversation if
 that matters. And disabling a category or adding an `allow` entry
 un-redacts too: the next request sends those earlier values in the
-clear, even if they were tokenized before. Change those before a
-conversation starts, not in the middle of one. See [Where rules do and
+clear, even if they were tokenized before. Secrets found by the label
+beside them, such as passwords, are the exception: once replaced, they
+stay hidden when their category is disabled. Change those settings before
+a conversation starts, not in the middle of one. See [Where rules do and
 don't reach back](https://cspf-founder.github.io/redactproxy/security/gaps.html#where-rules-do-and-dont-reach-back).
 
 ### Blocking a domain

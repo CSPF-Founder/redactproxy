@@ -9,6 +9,10 @@ start, and which limits to know about. The fine print is in
 
 ## What is covered
 
+On 16 public sample pentest reports, version 1.0.0 hid 616 of 631 values,
+including all 404 IP addresses and all 50 domains and hosts; see the
+[results](./threat-model.md#results).
+
 - Domains, hostnames, IP and MAC addresses, emails and phone numbers
 - API keys for 25+ vendors, tokens, private keys, passwords and hashes
 - Sensitive data inside base64
@@ -192,10 +196,9 @@ and your terminal keep the real values you saw on screen.
 
 ## How detection works
 
-Try `redactproxy check` on sample data first. No pattern-based tool finds
-everything. The detectors are [tested](./threat-model.md#how-it-is-tested)
-on realistic tool output and on false-alarm cases, which is evidence, not
-proof.
+Try `redactproxy check` on sample data first. No tool finds everything,
+so see for yourself what it does with your kind of data. See also how it
+is [tested](./threat-model.md#how-it-is-tested).
 
 - **Missed:** some [passwords](../reference/detection-details.md#passwords),
   and [addresses](../reference/detection-details.md#addresses-in-file-names-and-version-numbers)

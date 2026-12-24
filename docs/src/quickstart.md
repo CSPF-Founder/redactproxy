@@ -134,9 +134,9 @@ never asks for an Anthropic credential: Claude Code's own authentication
 is forwarded through untouched.
 
 For z.ai the wizard asks for your key, and for OpenCode which API to use
-and which kind of key you have. The wizard writes OpenCode's settings
-only for z.ai; for other providers it prints the values to enter by
-hand. See [Providers and API formats](./providers.md) and
+and which kind of key you have. The wizard sets up OpenCode for z.ai and
+for Claude. For any other provider it prints the values to enter by hand.
+See [Providers and API formats](./providers.md) and
 [Configuring OpenCode](./opencode.md).
 
 After this the wizard checks the folder you are standing in against the

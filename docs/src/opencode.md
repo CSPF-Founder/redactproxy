@@ -2,8 +2,8 @@
 
 [OpenCode](https://opencode.ai) talks to its provider over the OpenAI
 Chat Completions API or the Anthropic Messages API, and redactproxy
-handles both. The wizard sets up OpenCode for z.ai. For any other
-provider it prints the values to enter by hand (see
+handles both. The wizard sets up OpenCode for z.ai and for Claude. For
+any other provider it prints the values to enter by hand (see
 [Other providers](#other-providers) below).
 
 As with Claude Code, two things matter: pointing OpenCode at the proxy,

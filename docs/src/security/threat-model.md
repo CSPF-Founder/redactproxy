@@ -90,11 +90,11 @@ reserved 555-01XX range, Aadhaar placeholders start with a digit UIDAI
 never issues, and most credential placeholders carry a `FAKE` marker. See
 [Placeholder shapes](../reference/placeholders.md).
 
-**Tokens carry no information about the value.** They are drawn from
-`crypto/rand`, not derived from the real value. There is nothing in a
-placeholder to reverse, and nothing that leaks through the mapping
-itself. This is also why removing a mapping and re-encountering the same
-value mints a different placeholder.
+**Tokens cannot be reversed.** They are random or simply numbered, never
+calculated from the real value. Some keep a useful part on purpose, such
+as the last number of an IPv4 address; see
+[Placeholder shapes](../reference/placeholders.md). Removing a mapping
+and meeting the same value again gives a new token.
 
 **No network, no telemetry, no persistence beyond the engagement
 directory.** Detection is local regex matching with no model in the
@@ -140,8 +140,9 @@ run from a clone (see
 - **False-alarm cases.** Version numbers, file names, code, hashes, Git
   commits, certificates and images that must stay as they are.
 - **Exact restore.** Every detector is run through the same checks: the
-  value is gone from what is sent, comes back as it was, and a second
-  pass changes nothing. The same values are also tried inside JSON, log
+  value is gone from what is sent, comes back as it was, apart from letter
+  case and formatting in a few types, and a second pass changes nothing.
+  The same values are also tried inside JSON, log
   lines, URLs and HTML.
 - **Streaming.** Replies are cut at every position, one character at a
   time, and must come back as if they had arrived whole.
