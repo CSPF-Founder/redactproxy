@@ -1,8 +1,7 @@
 # Placeholder shapes
 
-Every placeholder is designed so it can never be mistaken for, or
-collide with, a real value. Where the structure of a value carries
-context that is useful but not identifying, that structure is preserved.
+Every placeholder is built to stay clear of real values. Where the
+structure of a value carries useful context, that structure is kept.
 
 This is the same material `redactproxy memory` puts into an engagement's
 `CLAUDE.md` or `AGENTS.md`, in more detail and written for you rather
