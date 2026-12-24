@@ -162,10 +162,10 @@ On 16 sample pentest reports published by security companies, version
 
 - **all 404 IP addresses**
 - **all 50 domains and hosts**
-- **every client name added as a block rule**
+- **all 25 forms of the blocked client names**
 - 57 of 58 MAC addresses and 53 of 56 email addresses
 
-In total, **615 of 631 values (97.5%)**. 14 of the 16 reports came back
+In total, **616 of 631 values (97.6%)**. 14 of the 16 reports came back
 exactly, or with only letter case changed.
 
 | Type | Values | Hidden | Left |
@@ -178,23 +178,23 @@ exactly, or with only letter case changed.
 | password | 7 | 2 | 5 |
 | password hash | 4 | 2 | 2 |
 | API key or token | 1 | 0 | 1 |
-| client name | 25 | 24 | 1 |
-| **Total** | 631 | 615 | 16 |
+| client name | 25 | 25 | 0 |
+| **Total** | 631 | 616 | 15 |
 
 Names of people, accounts and short hosts need a block rule and are not
 counted in these numbers.
 
-The 16 values left were mostly passwords without a label, and values that
+The 15 values left were mostly passwords without a label, and values that
 were partly blanked out or written in an unusual format. Three were Gmail
 addresses, which are left as they are, like those at Outlook and other
-well-known domains. One was a client name with a typo in the report.
+well-known domains.
 
-The test used the default settings and the block rules the wizard adds:
-the forms of the client's name, and its domain. It covers the text of the
-reports, not their screenshots. Most of the values are IP addresses;
-without the two largest reports, 93.5% were hidden. The list of expected values is not
-published. Other data will give other results, and the best defence is to
-give the agent only the data it needs.
+The test used the default settings and block rules for the client: the
+main word of its name, any other form of it, and its domain. It covers the
+text of the reports, not their screenshots. Most of the values are IP
+addresses; without the two largest reports, 93.9% were hidden. The list of
+expected values is not published. Other data will give other results, and
+the best defence is to give the agent only the data it needs.
 
 | Report | Values | Hidden | Left |
 |---|---|---|---|
@@ -213,7 +213,7 @@ give the agent only the data it needs.
 | OffSec, MegaCorp One | 12 | 11 | 1 |
 | OffSec, PWK example | 4 | 4 | 0 |
 | Secure Ideas, Juice Shop | 4 | 4 | 0 |
-| TCM Security, internal 2025 | 7 | 6 | 1 |
+| TCM Security, internal 2025 | 7 | 7 | 0 |
 
 ## Reporting a leak
 

@@ -39,6 +39,10 @@ their own, because they have no shape to detect. Spell each one as your
 data does; [some spellings](../reference/detection-details.md#spelling-variants-of-blocked-names)
 need an entry of their own.
 
+Block the main word of the name on its own: `Acme` also covers `AcmeCorp`,
+`Acme Corporation` and a misspelled `Acme Corportation`. If it is an
+everyday word that would hide ordinary text, add the full names instead.
+
 Block the name as well as the domain. The domain `acmecorp.com` does not
 cover `acmecorp.sharepoint.com`, a Slack workspace or a storage bucket:
 subdomain labels are kept, and there the label is the client. The name

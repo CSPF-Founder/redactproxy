@@ -27,7 +27,7 @@ machine you run it on.
 
 - **Proven on real reports:** on 16 public sample pentest reports,
   version 1.0.0 hid all 404 IP addresses, all 50 domains and hosts, and
-  every client name added as a block rule: 615 of 631 values in total
+  all 25 forms of the blocked client names: 616 of 631 values in total
   ([results](./security/threat-model.md#results))
 - Domains, hostnames, IP and MAC addresses, emails and phone numbers
 - API keys for 25+ vendors, tokens, private keys, passwords and hashes
