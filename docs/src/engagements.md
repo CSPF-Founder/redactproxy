@@ -34,9 +34,9 @@ under that name starts from nothing.
 
 `tokens.db` holds the values it has replaced, so that it can put them
 back. They are the same values already in your scan output, configs and
-notes on this machine, and only your user account can read the file.
-Handle the directory like the rest of the engagement: keep it on an
-encrypted disk, and delete it when the engagement ends. It is separate
+notes on this machine, and by default the file is kept in your home
+folder. Handle the directory like the rest of the engagement: keep it on
+an encrypted disk, and delete it when the engagement ends. It is separate
 from your working folder, so deleting that folder does not remove it.
 
 > [!WARNING]

@@ -81,8 +81,8 @@ allowed. So is any content of a type the proxy does not know.
 Decode hex, compressed and other formats locally first. Base64 is
 checked: if the text inside holds client data, the whole piece becomes
 one placeholder. Very short pieces, and pieces broken up by quotes, are
-not; see [Base64](../reference/detection-details.md#base64) for the exact
-limits. Ordinary escaping, as in JSON and URLs, is
+not checked; see [Base64](../reference/detection-details.md#base64) for
+the exact limits. Ordinary escaping, as in JSON and URLs, is
 [read through](../reference/detection-details.md#escaped-text), with a
 few exceptions.
 

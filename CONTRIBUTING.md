@@ -179,10 +179,9 @@ than one that misses an edge case, so a new detector should come with
 false-positive cases in `internal/redact/pentest_corpus_test.go`
 alongside the positive ones.
 
-Two things nobody has built yet, if you want somewhere to start: a
-local NER model for prose-shaped PII (names, org references, anything
-without a regex shape), and more Windows/AD artifacts (UNC paths,
-`domain\username`, LDAP DN components). Open an issue to claim either.
+Looking for somewhere to start? Two ideas: a local model that finds
+names in prose, and more Windows formats (UNC paths and
+`domain\username`). Open an issue to claim either.
 
 ## Adding a provider
 
