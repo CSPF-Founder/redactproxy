@@ -28,6 +28,7 @@
 
 - [Command line](./reference/cli.md)
 - [Detector categories](./reference/categories.md)
+- [Detection details](./reference/detection-details.md)
 - [Placeholder shapes](./reference/placeholders.md)
 - [rules.json](./reference/rules-json.md)
 - [Troubleshooting](./reference/troubleshooting.md)
