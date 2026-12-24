@@ -191,10 +191,10 @@ well-known domains.
 
 The test used the default settings and block rules for the client: the
 main word of its name, any other form of it, and its domain. It covers the
-text of the reports, not their screenshots. Most of the values are IP
-addresses; without the two largest reports, 93.9% were hidden. The list of
-expected values is not published. Other data will give other results, and
-the best defence is to give the agent only the data it needs.
+text of the reports, not their screenshots, and most of the values are IP
+addresses. The list of expected values is not published. Other data will
+give other results, and the best defence is to give the agent only the
+data it needs.
 
 | Report | Values | Hidden | Left |
 |---|---|---|---|
