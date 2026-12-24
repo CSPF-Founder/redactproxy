@@ -86,6 +86,13 @@ context window is measured in.
 It is tested on realistic tool output, false-alarm cases and exact restore:
 see [How it is tested](https://cspf-founder.github.io/redactproxy/security/threat-model.html#how-it-is-tested).
 
+On 16 public sample pentest reports, version 1.0.0 hid 613 of 628 values
+(97.6%) of the types it looks for. Names of people, accounts and short
+hosts need a block rule. See the
+[results](https://cspf-founder.github.io/redactproxy/security/threat-model.html#results)
+for what was missed. These numbers are an example: the best defence is
+to give the agent only the data it needs.
+
 <a id="what-this-doesnt-protect"></a>
 
 ## Before you start
