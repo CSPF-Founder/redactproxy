@@ -6,6 +6,7 @@
 
 - [Install](./install.md)
 - [Your first engagement](./quickstart.md)
+- [Pentesting with AI agents](./pentesting.md)
 - [How redaction works](./concepts.md)
 
 # Running an engagement
