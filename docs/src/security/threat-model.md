@@ -114,23 +114,15 @@ provider feature cannot carry text past it unscanned.
 
 ## Scope boundaries
 
-Four things sit outside the proxy entirely and are worth naming
-explicitly, because they look like they should be covered:
+Four things look like they should be covered, and are not:
 
-- **The agent's other traffic.** For Claude Code: feature flags, token
-  refresh, and the `WebFetch` preflight do not go through
-  `ANTHROPIC_BASE_URL` at all. For OpenCode: session sharing, other
-  providers, and web search. What configuration can close, the wizard
-  closes. See [Configuring Claude Code](../claude-code.md) and
-  [Configuring OpenCode](../opencode.md).
+- **The agent's other traffic.** Only model requests go through the
+  proxy. See
+  [The agent's non-proxied traffic](./gaps.md#the-agents-non-proxied-traffic).
 - **The Messages API `system` field.** It is checked but not rewritten.
-  With Claude Code the proxy warns you and sends it; other agents are
-  refused if client data is found. An agent such as OpenCode puts project
-  text there on the Messages API. See
-  [Coverage and limits](./gaps.md#the-messages-api-system-prompt).
-- **HTTP headers.** Forwarded verbatim, never inspected. This is what
-  makes credential passthrough work; it also means anything you put in a
-  header is not redacted.
+  See [The Messages API system prompt](./gaps.md#the-messages-api-system-prompt).
+- **HTTP headers.** They are passed on unchanged. See
+  [HTTP headers](./gaps.md#http-headers).
 - **Local files.** The proxy inspects API traffic, not your files. In
   your working directory it writes only the engagement marker, and reads
   the agent's settings and notes at startup to check them. Only the
