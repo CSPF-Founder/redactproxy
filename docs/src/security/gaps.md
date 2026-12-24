@@ -160,7 +160,9 @@ conversation every time, so a change applies to earlier turns too:
   requests already sent; start a new conversation if that matters.
 - **Disabling a category or adding an allow entry** sends the matching
   values from earlier turns in the clear. Placeholders already made are
-  still swapped back.
+  still swapped back. Disabling a category does not affect passwords and
+  other secrets found by their label that were already replaced: they stay
+  hidden.
 
 A change, or an upgrade of redactproxy, also costs one prompt-cache miss,
 and the API may reject earlier thinking blocks. If requests start

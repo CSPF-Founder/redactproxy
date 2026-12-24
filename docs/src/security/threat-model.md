@@ -224,5 +224,5 @@ by the shape of the value rather than the value itself.
 [SECURITY.md](https://github.com/CSPF-Founder/redactproxy/blob/main/SECURITY.md)
 lists what to report privately instead: findings where the proxy itself
 is the way in, such as code execution from a body it parses, a way to
-bind beyond loopback without `--allow-non-loopback`, or another local
-process reading real values back out of it.
+bind beyond loopback without `--allow-non-loopback`, or a web page
+reading real values back out of it.
