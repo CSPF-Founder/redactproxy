@@ -13,7 +13,7 @@ placeholder, this is the page.
 ## Structure-preserving shapes
 
 These keep part of the real value, because that part is useful to reason
-with and does not identify anyone.
+with.
 
 | Value | Placeholder | What survives |
 |---|---|---|

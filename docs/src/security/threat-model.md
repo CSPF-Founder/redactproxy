@@ -84,12 +84,10 @@ never parsed. Invalid UTF-8 inside a string is rejected for a related
 reason: a real value sliced out of it would corrupt whatever it was
 later substituted back into.
 
-**Tokens cannot be confused with real values.** Every placeholder shape
-is built so that it cannot collide with something real: the
-fake IPv4 range is RFC 2544 benchmarking space, phone placeholders use
-the reserved 555-01XX exchange, Aadhaar placeholders start with a digit
-UIDAI never issues, and credential placeholders embed `FAKE` in a
-position where a real value can only carry hex. See
+**Tokens are built to stay clear of real values.** The fake IPv4 range is
+RFC 2544 benchmarking space, US and Canadian phone placeholders use the
+reserved 555-01XX range, Aadhaar placeholders start with a digit UIDAI
+never issues, and most credential placeholders carry a `FAKE` marker. See
 [Placeholder shapes](../reference/placeholders.md).
 
 **Tokens carry no information about the value.** They are drawn from

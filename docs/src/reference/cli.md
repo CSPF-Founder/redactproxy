@@ -102,15 +102,16 @@ match the one you start the proxy with. It needs a host and a port from
 Interactive setup. In order, it:
 
 1. collects customer names and domains;
-2. asks whether to block file attachments and images;
-3. asks which agent you will run: Claude Code, OpenCode, both, or
-   another (and for anything but Claude Code alone, whether to block
-   video and audio);
-4. asks which provider the engagement talks to (and, for z.ai, your key,
+2. asks which agent you will run: Claude Code, OpenCode, both, or
+   another;
+3. asks whether to block file attachments and images, and for anything
+   but Claude Code alone, video and audio;
+4. asks whether to check base64 text;
+5. asks which provider the engagement talks to (and, for z.ai, your key,
    and for OpenCode which API and which kind of key);
-5. offers the placeholder note (`CLAUDE.md` for Claude Code, `AGENTS.md`
+6. offers the placeholder note (`CLAUDE.md` for Claude Code, `AGENTS.md`
    for the others);
-6. offers to write the agent's settings (`.claude/settings.local.json`,
+7. offers to write the agent's settings (`.claude/settings.local.json`,
    `opencode.json`), or for anything it does not configure, prints the
    values to enter by hand.
 

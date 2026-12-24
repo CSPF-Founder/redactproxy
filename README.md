@@ -207,9 +207,9 @@ engagement's `CLAUDE.md` or `AGENTS.md`. It explains what the
 placeholder shapes mean, so the model treats them as values to reuse
 verbatim instead of typos to correct.
 
-Skipping the wizard is fine. You just lose those two conveniences, the
-note and the settings hardening, and have to do them yourself. For
-OpenCode, see
+You can skip the wizard, but then add the note and the agent's settings
+yourself. Without those settings, some of the agent's traffic goes around
+the proxy. For OpenCode, see
 [Configuring OpenCode](https://cspf-founder.github.io/redactproxy/opencode.html).
 
 ## Storage locations

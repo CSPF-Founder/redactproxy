@@ -117,10 +117,9 @@ non-identifying context:
 
 Every placeholder shape is documented in
 [Placeholder shapes](./reference/placeholders.md). All of them are
-built so that they cannot collide with a real value: the fake
-IPv4 range is RFC 2544 benchmarking space, fake phone numbers use the
-reserved 555-01XX exchange, fake credentials embed a `FAKE` marker in a
-position where real ones can only carry hex.
+built to stay clear of real values: the fake IPv4 range is RFC 2544
+benchmarking space, fake US and Canadian phone numbers use the reserved
+555-01XX range, and most fake credentials carry a `FAKE` marker.
 
 ## What gets scanned
 

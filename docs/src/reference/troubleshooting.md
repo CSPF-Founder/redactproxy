@@ -258,9 +258,9 @@ redactproxy tokens remove "config.live"     # drop the mapping already minted
 
 Three usual causes:
 
-1. **It only applies going forward.** A value that already reached the
-   model earlier in the same conversation is not scrubbed
-   retroactively. Start a fresh conversation.
+1. **Requests already sent cannot be changed.** The new rule hides the
+   value in every later request, earlier turns included, but the model may
+   already have seen it. Start a fresh conversation.
 2. **An allow entry is shadowing it.** An allow entry always overrides a
    block entry for the same value. `rules show` flags the pair.
 3. **The file didn't reload.** Check the proxy's output for
