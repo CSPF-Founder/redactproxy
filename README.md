@@ -1,4 +1,4 @@
-# RedactProxy
+# RedactProxy: keep sensitive data out of Claude Code and OpenCode
 
 A local, two-way redaction proxy for AI coding agents:
 [Claude Code](https://claude.com/claude-code),

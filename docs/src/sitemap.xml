@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://cspf-founder.github.io/redactproxy/introduction.html</loc></url>
+  <url><loc>https://cspf-founder.github.io/redactproxy/install.html</loc></url>
+  <url><loc>https://cspf-founder.github.io/redactproxy/quickstart.html</loc></url>
+  <url><loc>https://cspf-founder.github.io/redactproxy/pentesting.html</loc></url>
+  <url><loc>https://cspf-founder.github.io/redactproxy/concepts.html</loc></url>
+  <url><loc>https://cspf-founder.github.io/redactproxy/engagements.html</loc></url>
+  <url><loc>https://cspf-founder.github.io/redactproxy/rules.html</loc></url>
+  <url><loc>https://cspf-founder.github.io/redactproxy/tokens.html</loc></url>
+  <url><loc>https://cspf-founder.github.io/redactproxy/claude-code.html</loc></url>
+  <url><loc>https://cspf-founder.github.io/redactproxy/opencode.html</loc></url>
+  <url><loc>https://cspf-founder.github.io/redactproxy/other-agents.html</loc></url>
+  <url><loc>https://cspf-founder.github.io/redactproxy/providers.html</loc></url>
+  <url><loc>https://cspf-founder.github.io/redactproxy/security/threat-model.html</loc></url>
+  <url><loc>https://cspf-founder.github.io/redactproxy/security/gaps.html</loc></url>
+  <url><loc>https://cspf-founder.github.io/redactproxy/security/debug-logging.html</loc></url>
+  <url><loc>https://cspf-founder.github.io/redactproxy/reference/cli.html</loc></url>
+  <url><loc>https://cspf-founder.github.io/redactproxy/reference/categories.html</loc></url>
+  <url><loc>https://cspf-founder.github.io/redactproxy/reference/detection-details.html</loc></url>
+  <url><loc>https://cspf-founder.github.io/redactproxy/reference/placeholders.html</loc></url>
+  <url><loc>https://cspf-founder.github.io/redactproxy/reference/rules-json.html</loc></url>
+  <url><loc>https://cspf-founder.github.io/redactproxy/reference/troubleshooting.html</loc></url>
+</urlset>
