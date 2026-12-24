@@ -187,8 +187,7 @@ counted in these numbers.
 
 The 15 values left were mostly passwords without a label, and values that
 were partly blanked out or written in an unusual format. Three were Gmail
-addresses, which are left as they are, like those at Outlook and other
-well-known domains.
+addresses, which need a block rule.
 
 The test used the default settings and block rules for the client: the
 main word of its name, any other form of it, and its domain. It covers the

@@ -144,6 +144,9 @@ Add these with `rules block`:
 Reserved documentation names and addresses are left alone on purpose. See
 [What is deliberately not detected](./categories.md#what-is-deliberately-not-detected).
 
+For a personal address at a large public provider, such as Gmail or
+Outlook, add a block rule.
+
 ## Addresses in file names, and version numbers
 
 An address joined to a `_`, as tools name their output files
