@@ -167,10 +167,10 @@ model itself writes the whole placeholder in capitals, as it often does
 for a realm, the domain is restored in capitals. The name part of an email address is lower-cased the same way:
 `Admin@AcmeCorp.com` comes back as `admin@acmecorp.com`.
 
-**Random, not derived.** Placeholders come from `crypto/rand`. There is
-nothing in one to reverse, and no information about the value it stands
-for. This is also why `tokens remove` followed by re-encountering the
-value produces a *different* placeholder.
+**Cannot be reversed.** Placeholders are random or simply numbered, never
+calculated from the real value. Some keep a useful part on purpose, such
+as the last number of an IPv4 address. This is also why `tokens remove`
+followed by re-encountering the value produces a *different* placeholder.
 
 **Only safe copied verbatim.** A placeholder has to be reproduced
 character for character, from its most recent literal appearance. One
