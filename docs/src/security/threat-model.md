@@ -177,16 +177,16 @@ On 16 sample reports that security companies have published, version
 | API key or token | 1 | 0 | 1 |
 | client name | 22 | 22 | 0 |
 | **Found automatically** | 628 | 613 | 15 |
-| person name (needs a block rule) | 37 | 0 | 37 |
-| account name (needs a block rule) | 26 | 0 | 26 |
-| short host name (needs a block rule) | 14 | 0 | 14 |
+
+Names of people, accounts and short hosts need a block rule and are not
+counted in these numbers.
 
 **Setup.** Default settings, with two block rules, as the wizard adds
 them: the client's name and its domain. The reports are samples that can
 be downloaded and that name their client; those that only say "Client"
 were left out. The values in each were listed by hand before the proxy
 was run on it, with two corrections since. Every report chosen is in the
-table below.
+table below. The list of expected values is not published.
 
 **What was missed:**
 
@@ -212,10 +212,9 @@ See [Values restored in another form](../reference/detection-details.md#values-r
 - It covers the text of the reports, not their screenshots.
 - 401 of the values come from the two Vonahi reports, most of them IP
   addresses. Without those two, 213 of 227 values (93.8%) were hidden.
-- The reports hold only seven passwords, and five were missed. Add the
-  passwords you know with `rules block`.
-- People's names, account names and host names without a dot have no shape
-  to find. None was hidden, because no rule was added for them.
+- The reports hold only seven passwords. The two with a label were found,
+  and the five without one were missed; see
+  [Passwords](../reference/detection-details.md#passwords).
 - Values the proxy skips on purpose, such as `example.com`, are not
   counted.
 - Other data will give other results. Try yours with
@@ -223,22 +222,22 @@ See [Values restored in another form](../reference/detection-details.md#values-r
 
 | Report | Values | Hidden | Left |
 |---|---|---|---|
-| [TCM Security, example 1](https://raw.githubusercontent.com/hmaverickadams/TCM-Security-Sample-Pentest-Report/5ecd5c752551d0b022bdd27ce436fc0f57dd9cbf/Demo%20Company%20-%20Security%20Assessment%20Findings%20Report.docx) | 12 | 11 | 1 |
-| [TCM Security, example 2](https://raw.githubusercontent.com/hmaverickadams/TCM-Security-Sample-Pentest-Report/5ecd5c752551d0b022bdd27ce436fc0f57dd9cbf/TCMS%20-%20Demo%20Corp%20-%20Findings%20Report%20-%20Example%202.docx) | 3 | 3 | 0 |
-| [Vonahi vPenTest](https://help.vonahi.kaseya.com/help/Content/Resources/PDFs/technical-report.pdf) | 351 | 350 | 1 |
-| [Syslifters, Active Directory](https://docs.sysreptor.com/assets/reports/Demo-Report-Syslifters.pdf) | 44 | 44 | 0 |
-| [PrimoConnect](https://raw.githubusercontent.com/juliocesarfort/public-pentesting-reports/df4fe26d98b0e2fd83c4247a9cc24db192b2ffcb/PrimoConnect/SAMPLE%2BSecurity%2BTesting%2BFindings.pdf) | 48 | 43 | 5 |
-| [Red Siege](https://raw.githubusercontent.com/juliocesarfort/public-pentesting-reports/df4fe26d98b0e2fd83c4247a9cc24db192b2ffcb/Red%20Siege/RedSiege-SampleReport.pdf) | 23 | 22 | 1 |
-| [Securitum, Eventory](https://raw.githubusercontent.com/juliocesarfort/public-pentesting-reports/df4fe26d98b0e2fd83c4247a9cc24db192b2ffcb/Securitum/enventory-sample-pentest-report.pdf) | 14 | 13 | 1 |
-| [Hack The Box, Inlanefreight](https://pentestreports.com/files/reports/hackthebox/sample-penetration-testing-report-template.pdf) | 29 | 27 | 2 |
-| [Vonahi vPenTest, gray box](https://help.vonahi.kaseya.com/help/Content/4-Features/GreyBox%20Sample%20Technical%20Report.pdf) | 50 | 50 | 0 |
-| [RMA Security](https://rma3.pages.dev/rma-sample-pentest-report.pdf) | 12 | 10 | 2 |
-| [TrustFoundry](https://raw.githubusercontent.com/juliocesarfort/public-pentesting-reports/df4fe26d98b0e2fd83c4247a9cc24db192b2ffcb/TrustFoundry/TrustFoundry%20-%20Sample%20-%20Application%20Penetration%20Test%20-%20v1.0.pdf) | 6 | 5 | 1 |
-| [OffSec, exam report](https://docs.sysreptor.com/assets/reports/OffSec-OSCP-Exam-Report.pdf) | 11 | 11 | 0 |
-| [OffSec, MegaCorp One](https://www.offsec.com/reports/sample-penetration-testing-report.pdf) | 12 | 11 | 1 |
-| [OffSec, PWK example](https://www.offsec.com/pwk-online/PWK-Example-Report-v1.pdf) | 4 | 4 | 0 |
-| [Secure Ideas, Juice Shop](https://raw.githubusercontent.com/juliocesarfort/public-pentesting-reports/df4fe26d98b0e2fd83c4247a9cc24db192b2ffcb/SecureIdeas/SecureIdeas_SampleReport_2020.pdf) | 4 | 4 | 0 |
-| [TCM Security, internal 2025](https://tcm-sec.com/wp-content/uploads/2025/10/TCM-Internal-Penetration-Test-Sample-Report.pdf) | 5 | 5 | 0 |
+| TCM Security, example 1 | 12 | 11 | 1 |
+| TCM Security, example 2 | 3 | 3 | 0 |
+| Vonahi vPenTest | 351 | 350 | 1 |
+| Syslifters, Active Directory | 44 | 44 | 0 |
+| PrimoConnect | 48 | 43 | 5 |
+| Red Siege | 23 | 22 | 1 |
+| Securitum, Eventory | 14 | 13 | 1 |
+| Hack The Box, Inlanefreight | 29 | 27 | 2 |
+| Vonahi vPenTest, gray box | 50 | 50 | 0 |
+| RMA Security | 12 | 10 | 2 |
+| TrustFoundry | 6 | 5 | 1 |
+| OffSec, exam report | 11 | 11 | 0 |
+| OffSec, MegaCorp One | 12 | 11 | 1 |
+| OffSec, PWK example | 4 | 4 | 0 |
+| Secure Ideas, Juice Shop | 4 | 4 | 0 |
+| TCM Security, internal 2025 | 5 | 5 | 0 |
 
 ## Reporting a leak
 

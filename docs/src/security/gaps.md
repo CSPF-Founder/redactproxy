@@ -199,7 +199,8 @@ proof.
   `rules block`.
 - **Not detected:** payment cards, IBANs and national ID numbers other
   than Aadhaar and PAN. Add a pattern with `rules block --regex` if your
-  data has them.
+  data has them. Addresses at Gmail and Outlook are left as they are;
+  block the ones that matter.
 - **Replaced by mistake:** a name in code that looks like a domain
   (`config.live`). Commands still work. Fix it with `rules allow`; see
   [Over-redaction](../reference/detection-details.md#over-redaction).
