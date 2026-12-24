@@ -6,6 +6,7 @@
 
 - [Install](./install.md)
 - [Your first engagement](./quickstart.md)
+- [Pentesting with AI agents](./pentesting.md)
 - [How redaction works](./concepts.md)
 
 # Running an engagement
@@ -28,6 +29,7 @@
 
 - [Command line](./reference/cli.md)
 - [Detector categories](./reference/categories.md)
+- [Detection details](./reference/detection-details.md)
 - [Placeholder shapes](./reference/placeholders.md)
 - [rules.json](./reference/rules-json.md)
 - [Troubleshooting](./reference/troubleshooting.md)

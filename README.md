@@ -1,4 +1,4 @@
-# RedactProxy
+# RedactProxy: keep sensitive data out of Claude Code and OpenCode
 
 A local, two-way redaction proxy for AI coding agents:
 [Claude Code](https://claude.com/claude-code),
@@ -33,6 +33,10 @@ listens on loopback only, and refuses any other address
 unless you explicitly pass `--allow-non-loopback` (see [Listening beyond
 loopback](#listening-beyond-loopback)).
 
+- **Proven on real reports:** on 16 public sample pentest reports,
+  version 1.0.0 hid all 404 IP addresses, all 50 domains and hosts, and
+  all 25 forms of the blocked client names: 616 of 631 values in total
+  ([results](https://cspf-founder.github.io/redactproxy/security/threat-model.html#results))
 - **Two-way:** commands run against the real targets, because real values
   are put back before a tool runs
 - **Stable:** in one engagement, the same value always gets the same
@@ -78,7 +82,7 @@ context window is measured in.
 
 - Domains, hostnames, IP and MAC addresses, emails and phone numbers
 - API keys for 25+ vendors, tokens, private keys, passwords and hashes
-- Client data inside base64, such as Kubernetes secrets, Terraform state
+- Sensitive data inside base64, such as Kubernetes secrets, Terraform state
   and PowerShell commands
 - Client names and codenames you add with `rules block`
 - PDFs, images, video and audio are blocked by default
@@ -96,7 +100,7 @@ see [How it is tested](https://cspf-founder.github.io/redactproxy/security/threa
   `.do`) with `rules block --domain`.
 - Name the folder after an engagement code, not the client: the agent
   sends the folder path in its system prompt.
-- Keep client details out of custom agent prompts. With OpenCode, use
+- Keep sensitive details out of custom agent prompts. With OpenCode, use
   Chat Completions.
 - Let the wizard write the agent's settings.
 - Try it on sample data first with `redactproxy check`.
@@ -109,8 +113,8 @@ Found something that isn't on that page? Please open an
 the shape of the value rather than the value itself.
 [SECURITY.md](SECURITY.md) covers what to report privately instead.
 
-> Before you point this at real client data: `--debug-level` anything
-> above `off` writes real client values to `debug.log` in plaintext.
+> Before you point this at sensitive data: `--debug-level` anything
+> above `off` writes real values to `debug.log`.
 > Leave it off unless you are actively debugging, and never share that
 > file. See [Debug logging](#debug-logging).
 
@@ -126,7 +130,7 @@ placeholder shapes, and `rules.json`.
 Start with
 [Your first engagement](https://cspf-founder.github.io/redactproxy/quickstart.html).
 Read [Coverage and limits](https://cspf-founder.github.io/redactproxy/security/gaps.html)
-before you point this at real client data.
+before you point this at sensitive data.
 
 ## Quick start
 
@@ -178,9 +182,9 @@ z.ai, or another). It finishes by offering two things for this folder:
   limits](https://cspf-founder.github.io/redactproxy/security/gaps.html#the-agents-non-proxied-traffic)).
 
 It also warns if the folder you run it in is named after the client.
-Claude Code puts a name built from that path into its system prompt. It
-is checked but not rewritten. With Claude Code the proxy warns you and
-sends it; other agents are refused if client data is found.
+Claude Code sends that name in its [system
+prompt](https://cspf-founder.github.io/redactproxy/security/gaps.html#the-messages-api-system-prompt),
+which the proxy does not rewrite.
 
 Then, in the same folder:
 
@@ -207,9 +211,9 @@ engagement's `CLAUDE.md` or `AGENTS.md`. It explains what the
 placeholder shapes mean, so the model treats them as values to reuse
 verbatim instead of typos to correct.
 
-Skipping the wizard is fine. You just lose those two conveniences, the
-note and the settings hardening, and have to do them yourself. For
-OpenCode, see
+You can skip the wizard, but then add the note and the agent's settings
+yourself. Without those settings, some of the agent's traffic goes around
+the proxy. For OpenCode, see
 [Configuring OpenCode](https://cspf-founder.github.io/redactproxy/opencode.html).
 
 ## Storage locations
@@ -284,8 +288,10 @@ re-redacts the whole history each time. That cuts both ways. A new
 the requests that already carried it, so start a fresh conversation if
 that matters. And disabling a category or adding an `allow` entry
 un-redacts too: the next request sends those earlier values in the
-clear, even if they were tokenized before. Change those before a
-conversation starts, not in the middle of one. See [Where rules do and
+clear, even if they were tokenized before. Secrets found by the label
+beside them, such as passwords, are the exception: once replaced, they
+stay hidden when their category is disabled. Change those settings before
+a conversation starts, not in the middle of one. See [Where rules do and
 don't reach back](https://cspf-founder.github.io/redactproxy/security/gaps.html#where-rules-do-and-dont-reach-back).
 
 ### Blocking a domain
@@ -330,9 +336,9 @@ and `redactproxy` logs a one-time warning at startup or reload.
 ## Debug logging
 
 `--debug-level` controls diagnostic logging to `debug.log`, off by
-default. Every level above `off` writes real client values to disk in
-plaintext. Treat the file like the engagement data itself and delete it
-when you're done.
+default. Every level above `off` writes real values to `debug.log`.
+Treat the file like the engagement data itself and delete it when you're
+done.
 
 | Level | Logs |
 |---|---|
@@ -363,9 +369,9 @@ run against different providers side by side. See
 [Providers and API formats](https://cspf-founder.github.io/redactproxy/providers.html).
 
 For OpenCode, prefer Chat Completions: on the Messages API OpenCode puts
-the working directory and the whole `AGENTS.md` into the system prompt,
-which the proxy checks but does not rewrite: a request with client data
-in it is refused. The wizard and the proxy both say so.
+the working directory and the whole `AGENTS.md` into the [system
+prompt](https://cspf-founder.github.io/redactproxy/security/gaps.html#the-messages-api-system-prompt),
+which the proxy does not rewrite.
 
 One proxy can serve Claude Code and OpenCode in the same folder at once.
 To run several engagements at once, start one `redactproxy` per

@@ -41,8 +41,8 @@ every `rules` and `tokens` subcommand.
 | `--listen` | `127.0.0.1:8787` | address to listen on; loopback only unless `--allow-non-loopback` is given |
 | `--allow-non-loopback` | `false` | allow a non-loopback `--listen`; logs a warning; see below |
 | `--extended-ipv4-pool` | `false` | continue IPv4 placeholders in `240.0.0.0/8` after the 512 in `198.18.0.0/15` are used; see [Placeholder shapes](./placeholders.md) |
-| `--allow-unscanned-system` | `false` | send a Messages request whose system prompt holds something the proxy would redact, instead of refusing it; see [Coverage and limits](../security/gaps.md#the-messages-api-system-prompt) |
-| `--allow-host` | none | comma-separated DNS names clients may use to reach the proxy; see below |
+| `--allow-unscanned-system` | `false` | for agents other than Claude Code: send a Messages request whose system prompt holds something the proxy would redact, instead of refusing it. From Claude Code such a request is sent anyway, with a warning; see [Coverage and limits](../security/gaps.md#the-messages-api-system-prompt) |
+| `--allow-host` | none | comma-separated DNS names the agent may use to reach the proxy; see below |
 | `--upstream` | `upstream.txt`, else `https://api.anthropic.com` | the API base URL to proxy to |
 | `--disable` | none | comma-separated categories to disable for this run only |
 | `--debug-level` | `off` | `off`, `new`, `replacements`, `full`; see [Debug logging](../security/debug-logging.md) |
@@ -63,8 +63,8 @@ Every request's `Host` header must be `localhost`, an IP address, or a
 name listed in `--allow-host`; anything else gets a `403`. So does a
 request carrying a web page's `Origin`. This stops a page open in your
 browser from reaching the proxy (DNS rebinding, or a cross-origin
-request). Clients that connect by IP address, loopback or LAN, are not
-affected. Only a client that reaches the proxy by DNS name needs the
+request). Agents that connect by IP address, loopback or LAN, are not
+affected. Only an agent that reaches the proxy by DNS name needs the
 flag, for example `--allow-host buildbox.lan`.
 
 `--upstream` must be absolute and use `http` or `https`. An explicit
@@ -102,15 +102,16 @@ match the one you start the proxy with. It needs a host and a port from
 Interactive setup. In order, it:
 
 1. collects customer names and domains;
-2. asks whether to block file attachments and images;
-3. asks which agent you will run: Claude Code, OpenCode, both, or
-   another (and for anything but Claude Code alone, whether to block
-   video and audio);
-4. asks which provider the engagement talks to (and, for z.ai, your key,
+2. asks which agent you will run: Claude Code, OpenCode, both, or
+   another;
+3. asks whether to block file attachments and images, and for anything
+   but Claude Code alone, video and audio;
+4. asks whether to check base64 text;
+5. asks which provider the engagement talks to (and, for z.ai, your key,
    and for OpenCode which API and which kind of key);
-5. offers the placeholder note (`CLAUDE.md` for Claude Code, `AGENTS.md`
+6. offers the placeholder note (`CLAUDE.md` for Claude Code, `AGENTS.md`
    for the others);
-6. offers to write the agent's settings (`.claude/settings.local.json`,
+7. offers to write the agent's settings (`.claude/settings.local.json`,
    `opencode.json`), or for anything it does not configure, prints the
    values to enter by hand.
 
@@ -244,7 +245,7 @@ documentation names are left as they are, and `check` says so.
 
 It works on a temporary token store, so it can run next to the proxy and
 uses up no placeholders; the placeholders it prints are not the ones the
-proxy uses. The output can still hold client data: only what a detector
+proxy uses. The output can still hold sensitive data: only what a detector
 or a rule finds is replaced.
 
 ## `redactproxy version`

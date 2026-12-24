@@ -11,13 +11,8 @@ the engagement marker, the agent's settings, the placeholder note.
 
 > [!WARNING]
 > **Name the folder after an engagement code, not the client.** Claude
-> Code puts a name built from its working directory into the system
-> prompt of every request, and OpenCode on the Messages API puts the full
-> path there. It is checked but not rewritten. With Claude Code the proxy
-> warns you and sends it; other agents are refused if client data is
-> found. So with Claude Code a folder called `acme-bank-pentest` sends
-> "acme bank" to the model, whatever your rules say. See
-> [Coverage and limits](./security/gaps.md#your-folder-name).
+> Code sends the folder name with every request, whatever your rules say.
+> See [Your folder name](./security/gaps.md#your-folder-name).
 
 ```bash
 mkdir ~/engagements/eng-2026-014
@@ -139,9 +134,9 @@ never asks for an Anthropic credential: Claude Code's own authentication
 is forwarded through untouched.
 
 For z.ai the wizard asks for your key, and for OpenCode which API to use
-and which kind of key you have. The wizard writes OpenCode's settings
-only for z.ai; for other providers it prints the values to enter by
-hand. See [Providers and API formats](./providers.md) and
+and which kind of key you have. The wizard sets up OpenCode for z.ai and
+for Claude. For any other provider it prints the values to enter by hand.
+See [Providers and API formats](./providers.md) and
 [Configuring OpenCode](./opencode.md).
 
 After this the wizard checks the folder you are standing in against the
@@ -251,9 +246,9 @@ goes through the proxy. With z.ai and OpenCode, save your key first with
 
 ## Without the wizard
 
-Skipping the wizard is fine for Claude Code. You lose the `CLAUDE.md`
-note and the settings hardening, and have to point Claude Code at the
-proxy yourself:
+You can also set up Claude Code by hand. Add the `CLAUDE.md` note and the
+settings from [Configuring Claude Code](./claude-code.md), then point it
+at the proxy:
 
 ```bash
 redactproxy --engagement eng-2026-014    # terminal 1
@@ -274,7 +269,7 @@ The agent's own answers can't tell you: replies come back with real
 values restored, so they look the same whether or not anything was
 redacted. Check on the proxy's side instead.
 
-Ask the agent to read a file that holds a client value, then type this
+Ask the agent to read a file that holds a real value, then type this
 in the proxy's own terminal:
 
 ```text
@@ -295,5 +290,5 @@ so turn it off again afterwards (see
 
 - [How redaction works](./concepts.md) for what's actually happening.
 - [Rules: what to redact](./rules.md) to add values mid-engagement.
-- [Coverage and limits](./security/gaps.md) before you use it with real
-  client data. This is the important one.
+- [Coverage and limits](./security/gaps.md) before you use it with
+  sensitive data. This is the important one.

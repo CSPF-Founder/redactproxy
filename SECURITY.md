@@ -28,11 +28,10 @@ get closed faster in the open.
   makes the proxy reachable by design, without authentication; exposure
   that follows from using that flag is documented behavior, not a
   vulnerability.)
-- **A way for another local process to read real values without reading
-  the store file.** Anything on the machine can send requests through
-  the proxy, and the inbound path detokenizes. It should not be usable
-  as a detokenization oracle by a process that has no access to the
-  store.
+- **A way for a web page or another machine to read real values through
+  the proxy** while it listens on loopback only. The host itself is
+  trusted; see the
+  [threat model](https://cspf-founder.github.io/redactproxy/security/threat-model.html#assumptions-it-makes).
 - **Traffic reaching a host you did not configure.** A rewritten
   upstream URL, credentials attached to the wrong destination.
 - **Anything in the release path**, such as a tampered artifact or a

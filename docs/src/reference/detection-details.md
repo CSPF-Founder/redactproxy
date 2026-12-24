@@ -1,0 +1,292 @@
+# Detection details
+
+The fine print behind [Coverage and limits](../security/gaps.md): what
+exactly is found, what is not, and what to do about it. Read that page
+first. To see what happens to your own data, run it through
+`redactproxy check`.
+
+## Base64
+
+Base64 is decoded and checked. Decode what is listed here under "not
+decoded" on your own machine first.
+
+A piece of 24 characters or more is decoded, wrapped lines are joined,
+and the text is checked like any other. If it holds sensitive data, the
+whole piece becomes one placeholder, which is swapped back byte for byte.
+This covers Kubernetes secrets, a `.env` piped through `base64`, base64
+values in Terraform state, and PowerShell's `-EncodedCommand`.
+
+Not decoded:
+
+- hex and `xxd` dumps, gzip and other compressed or encrypted data, and
+  base64 inside base64;
+- pieces under 24 characters, and pieces broken up by quotes or `>`
+  marks, such as a string split over several lines of source code;
+- base64 with its `+` or `/` URL-encoded (`%2B`, `%2F`);
+- text in single-byte encodings other than Windows-1252 and Latin-1, such
+  as Windows-1251, and anything else that decodes to mostly binary data,
+  such as an image or a certificate;
+- the rest of a very long piece. The first 1 MB of decoded text is
+  checked, and the proxy's console says so when a piece is longer.
+
+The placeholder note (`CLAUDE.md` or `AGENTS.md`) asks the model to
+decode with a shell command and show only what it needs, so that the
+decoded text is redacted like any other. See
+[the CLAUDE.md note](../claude-code.md#the-claudemd-note). To switch the
+check off, run `rules disable encoded.base64`; see
+[Rules](../rules.md#base64).
+
+## Escaped text
+
+Ordinary escaping is read through: text inside a JSON string, a log line
+with `\n` written out, `%20`-style URL escapes and HTML entities.
+`\n10.1.2.3`, `https:\/\/host` and `\"password\":\"...\"` are all
+detected. Not read through:
+
+- an address or a phone number with its own separators escaped
+  (`2001%3Adb8%3A%3A1`);
+- a `+` for a space;
+- UTF-16 text outside base64.
+
+## Passwords
+
+Add a password with `rules block` if it is unusual and you know it. A
+password has no shape, so it is found by its label or by the tool that
+printed it; [Detector categories](./categories.md) lists both.
+
+An unquoted password (`password=...`) may be missed or only partly found:
+
+- one that starts with `$` or `/` is taken for a variable or a path;
+- one that contains `;`, `&`, `,`, `<`, `>`, a space, or a `)`, `]` or
+  `}` without its opening bracket, is taken to end there;
+- one made only of letters (`changeme`) is taken for a name in code.
+
+In quotes these are found (`password="Win;ter,2025"`), but not a leading
+`$` or `/`.
+
+Not found at all: `&pass=...`, and a cracked SHA-1 hash with its password
+(`<40 hex>:password`), which looks the same as a Git commit and a file
+name.
+
+An AWS session token written as `aws_session_token = ...` or
+`AWS_SESSION_TOKEN=...` is not found either. The access key and the
+labelled secret key next to it are.
+
+## Domains
+
+In each case below, `rules block --domain` redacts the client's domain in
+every spelling.
+
+### Endings that are also file types
+
+Add the client's domain if it ends in `.do`, `.ai`, `.rs`, `.sh`, `.py`
+or another file type. On its own such a name is not detected, because
+`main.rs` and `logo.ai` are far more often file names.
+
+Subdomains and URLs on these endings are detected. A name on `.ai` or
+`.in` is also detected before a colon or a query (`acme.in: 10.1.2.3`),
+where it is a host more often than a file.
+
+### Domains that read as code
+
+`errors.Is`, `log.info`, `p.Internal` and `r.mu` have the shape of a
+domain. These are left alone:
+
+- a lower-case name with a capitalised ending, a one-letter name, and a
+  logger's `.info`, unless written as a URL or email host, or followed by
+  a path or a port. Common endings such as `.com` and `.io` are never
+  read this way;
+- the names of .NET, Java and Android types and packages
+  (`System.IO.File`, `java.net.URL`, `org.apache.commons.io`).
+
+Once a domain has been seen as a host, it is redacted in every spelling.
+
+Endings that are single companies' own (`.barclays`) or everyday words in
+code (`.map`, `.inc`, `.zip`) are not detected at all.
+
+### Unusual internal endings
+
+Add an internal domain if it ends in `.home`, `.private`, `.domain` or
+`.test`. Those are everyday words in code, so they are not detected on
+their own. The usual internal endings, such as `.local`, `.corp`, `.lan`,
+`.internal` and `.intranet`, are.
+
+### Domains in paths and file names
+
+A domain that is a folder in a path, as in
+`/home/you/acme-bank.com/notes`, is redacted only if it is on your block
+list, or if the proxy has seen `acme-bank.com` somewhere else, in the
+same request or earlier.
+
+A domain joined to a `_`, as in a tool's output file
+(`scan_portal.acmebank.com_80.txt`), is redacted on `.com` and on
+two-part endings such as `.co.uk`. Other endings are also names of
+members in code (`self.org_id`), so there it is redacted once the domain
+has been seen elsewhere.
+
+### Cloud host names
+
+A cloud provider's own host names, such as
+`ec2-54-210-11-12.compute-1.amazonaws.com`, are on the built-in
+allowlist, so the name stays readable. The client's address written in it
+is replaced, the same as on its own.
+
+## Host names and accounts without a dot
+
+Add these with `rules block`:
+
+- a host name with no dot (`fileserver`), which is an ordinary word
+  outside a URL or an `@host:port`. The same goes for the server in a
+  Windows share (`\\FILESRV01\finance`);
+- a Windows domain and user (`ACMEBANK\jdoe`). Where a known tool prints
+  a login that way, the password is found, not the names.
+
+Reserved documentation names and addresses are left alone on purpose. See
+[What is deliberately not detected](./categories.md#what-is-deliberately-not-detected).
+
+For a personal address at a large public provider, such as Gmail or
+Outlook, add a block rule.
+
+## Addresses in file names, and version numbers
+
+An address joined to a `_`, as tools name their output files
+(`nmap_10.1.2.3.xml`, `10.1.2.3_scan.txt`), is replaced and restored like
+any other.
+
+Two kinds of name stay readable until their network has been seen
+elsewhere, because the number is nearly always a version: Debian and RPM
+packages (`foo_1.2.3.4_amd64.deb`) and `version_1.2.3.4`. For version
+numbers in text, see [Version numbers](./categories.md#version-numbers).
+
+An address joined to a letter (`host10.1.2.3`) or written with dashes
+(`scan_10-1-2-3.xml`) is not recognized.
+
+## Spelling variants of blocked names
+
+Spell a `rules block` entry as your data does. Letter case, spacing,
+zero-width characters and soft hyphens are allowed for. A multi-word
+entry also matches `Acme_Corp`, `Acme-Corp` and the URL and HTML forms of
+a space; see [Rules](../rules.md).
+
+Add these as entries of their own if your data has them:
+
+- a name with a separate combining accent, as macOS stores `Müller` in
+  file names;
+- `\u00fc` escapes in raw JSON output;
+- lookalike letters from another alphabet;
+- a multi-word name written joined up (`AcmeCorp`).
+
+The name in an email address is recognized as part of the address. The
+agent can use it alone, for example in a `grep` pattern made from
+`jane.roe@acmecorp.com`, and `jane.roe` is then sent as it is. The
+placeholder note asks the agent not to. Block the name if it matters.
+
+## The folder path, by agent
+
+Name the folder after an engagement code, and none of this matters.
+
+| Agent | What happens to the folder path |
+|---|---|
+| Claude Code | A name built from it is sent, in the `system` field |
+| OpenCode, Messages API | The full path is in the `system` field; the request is refused if it matches a rule |
+| OpenCode, Chat Completions | Redacted where it matches a rule |
+| Another agent | Depends on the agent; assume it is not rewritten on the Messages API |
+
+Claude Code sends the path in more than one place:
+
+- **The environment details in `messages`**, and, in auto mode, the
+  `safeguards` field. Both are scanned, so the path is redacted there
+  wherever it matches a detector or a block entry.
+- **The project-memory directory name in the `system` field**, built from
+  the path with every `/` and `.` turned into `-`:
+  `~/clients/acme-bank-pentest` becomes
+  `-home-you-clients-acme-bank-pentest`. This one is not rewritten. A
+  folder named after a domain, such as `acme-bank.com`, no longer looks
+  like a domain there.
+
+The wizard warns about such a folder when you set up, and the proxy at
+startup and on every rule reload. For a folder set up only for OpenCode
+on Chat Completions it is a note. Even there, only a client name you
+added as a rule is redacted, and Claude Code run in the same folder later
+would send it.
+
+## Request parts that are not scanned
+
+Keep sensitive data out of these. They go to the API as sent.
+
+### Messages API
+
+The `system` field has its own rule; see
+[The Messages API system prompt](../security/gaps.md#the-messages-api-system-prompt).
+Besides that:
+
+- **MCP server and tool names.** A tool is named
+  `mcp__<server>__<tool>`, and the name is an identifier the API matches
+  on, so it cannot be rewritten. The tool's description and schema text
+  are scanned.
+- **The description and schema of every other tool**, that is, one whose
+  name does not start with `mcp__`. For Claude Code these are its own
+  built-in tools. Another agent's own tools are not scanned here either.
+- **Thinking blocks**, in both directions; see
+  [`thinking` blocks](../security/gaps.md#thinking-blocks).
+- **Parts created on the provider's side:** `server_tool_use`, web search
+  and code execution results, citations, and compaction. They hold
+  placeholders only, unless the conversation was started without the
+  proxy: then begin a new one.
+- **`mcp_servers`**, the API-side MCP connector: its URLs and
+  authorization tokens. Claude Code's ordinary local MCP servers do not
+  use this field.
+- **`stop_sequences`** and **`metadata`**.
+- **Claude Code's own settings and protocol values:** `thinking`,
+  `context_management`, `output_config`, `tool_choice` and the model
+  name.
+
+Any other top-level field, such as one from a newer API feature, has its
+text scanned.
+
+### Chat Completions
+
+- **Tool and function names.** The model calls a tool by name, so it
+  cannot be rewritten. Descriptions and schema text are scanned.
+- **A `response_format` schema**, which is the agent's own output
+  schema, and the model name.
+- **The names of unrecognized fields that hold no text:** a number, a
+  boolean, null, or a list or object of only those. They pass; an
+  unrecognized field with a string anywhere in it blocks the request.
+- **A tool schema's `pattern`** and the other keywords that decide what
+  validates. Rewriting them would change which calls are valid.
+
+## Values restored in another form
+
+Check these where the exact spelling matters. They are the same value,
+written another way:
+
+- International phone numbers written with spaces are restored without
+  them: `+91 98450 12345` comes back as `+919845012345`. US and Canadian
+  numbers come back as written. A version number such as
+  `+20210922.102044` can be taken for a phone number, and then comes back
+  without its dot.
+- Domains and email names come back in lower case. A Kerberos realm is
+  case-sensitive; see
+  [Placeholder shapes](./placeholders.md#properties-worth-relying-on).
+- IPv6 addresses come back in their shortest form.
+- A MAC address in mixed case comes back in lower case.
+
+## Over-redaction
+
+Fix a false match for good with `rules allow`, and drop the mapping
+already made with `tokens remove`. Commands still work either way,
+because the real value is put back. The model may misread a hidden
+version number; `rules allow` fixes that too.
+
+The proxy has no notion of code structure, so something merely
+domain-shaped can get replaced. Two common code shapes are left alone:
+
+- names that look like file names on an ending that is also a domain
+  ending (`main.rs`, `server.py`, `table.style`);
+- method calls whose name is also a domain ending (`datetime.now()`,
+  `subprocess.run(...)`, `m.group(1)`), recognized by the `(` that
+  follows.
+
+Plain attribute access (`config.live`, `user.email`) has no such signal
+and can still be replaced.

@@ -1,7 +1,7 @@
 # Debug logging
 
 > [!WARNING]
-> **Every level above `off` writes real client values to `debug.log` in
+> **Every level above `off` writes real values to `debug.log` in
 > plaintext.** Leave it off unless you are actively debugging, never
 > share the file, and delete it when you are done. Treat it exactly like
 > the engagement data itself.
@@ -101,7 +101,7 @@ covers this too. See
 
 ## Reporting a leak with it
 
-If you are attaching log output to a report, redact the client values by
+If you are attaching log output to a report, redact the real values by
 hand first, or reproduce against synthetic data shaped like the real
 thing. Leak reports are public issues (see
 [SECURITY.md](https://github.com/CSPF-Founder/redactproxy/blob/main/SECURITY.md)),

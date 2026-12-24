@@ -2,8 +2,8 @@
 
 [OpenCode](https://opencode.ai) talks to its provider over the OpenAI
 Chat Completions API or the Anthropic Messages API, and redactproxy
-handles both. The wizard sets up OpenCode for z.ai. For any other
-provider it prints the values to enter by hand (see
+handles both. The wizard sets up OpenCode for z.ai and for Claude. For
+any other provider it prints the values to enter by hand (see
 [Other providers](#other-providers) below).
 
 As with Claude Code, two things matter: pointing OpenCode at the proxy,
@@ -50,7 +50,8 @@ Which kind of z.ai API key do you have?
 **Choose Chat Completions.** It is what OpenCode's own z.ai providers
 use, and it is the one where the proxy scans OpenCode's system prompt.
 On the Messages API that prompt, with the working directory and the
-whole `AGENTS.md`, goes to the provider unredacted; see
+whole `AGENTS.md`, is checked but not rewritten, so a request is refused
+if the proxy finds sensitive data in it; see
 [The Messages API leaves the system prompt alone](#the-messages-api-leaves-the-system-prompt-alone).
 
 **Pick the kind of key you actually have.** z.ai gives Coding Plan keys

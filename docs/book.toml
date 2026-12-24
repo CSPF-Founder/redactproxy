@@ -1,7 +1,7 @@
 [book]
-title = "RedactProxy Documentation"
+title = "RedactProxy for Claude Code and OpenCode"
 authors = ["Cyber Security & Privacy Foundation (CSPF)"]
-description = "User manual for redactproxy, a local two-way redaction proxy for AI coding agents (Claude Code, OpenCode) on the Anthropic Messages and OpenAI Chat Completions APIs"
+description = "Keep client data, IPs, domains and passwords away from the AI provider when you use Claude Code or OpenCode for pentesting and other sensitive work. Free, open source and runs locally."
 language = "en"
 src = "src"
 
@@ -10,6 +10,7 @@ build-dir = "book"
 create-missing = false
 
 [output.html]
+site-url = "/redactproxy/"
 default-theme = "light"
 preferred-dark-theme = "navy"
 smart-punctuation = true

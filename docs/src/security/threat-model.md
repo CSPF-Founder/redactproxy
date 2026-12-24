@@ -6,7 +6,7 @@ the same subject entry by entry, with what to do about each.
 
 ## What it defends against
 
-**One adversary: the model provider seeing client data it has no need
+**One adversary: the model provider seeing sensitive data it has no need
 to see.** Not an attacker on your network, not a malicious client, not a
 compromised host. A tester using an AI coding agent on a live engagement
 produces API traffic full of client-identifying material that has no
@@ -84,19 +84,17 @@ never parsed. Invalid UTF-8 inside a string is rejected for a related
 reason: a real value sliced out of it would corrupt whatever it was
 later substituted back into.
 
-**Tokens cannot be confused with real values.** Every placeholder shape
-is built so that it cannot collide with something real: the
-fake IPv4 range is RFC 2544 benchmarking space, phone placeholders use
-the reserved 555-01XX exchange, Aadhaar placeholders start with a digit
-UIDAI never issues, and credential placeholders embed `FAKE` in a
-position where a real value can only carry hex. See
+**Tokens are built to stay clear of real values.** The fake IPv4 range is
+RFC 2544 benchmarking space, US and Canadian phone placeholders use the
+reserved 555-01XX range, Aadhaar placeholders start with a digit UIDAI
+never issues, and most credential placeholders carry a `FAKE` marker. See
 [Placeholder shapes](../reference/placeholders.md).
 
-**Tokens carry no information about the value.** They are drawn from
-`crypto/rand`, not derived from the real value. There is nothing in a
-placeholder to reverse, and nothing that leaks through the mapping
-itself. This is also why removing a mapping and re-encountering the same
-value mints a different placeholder.
+**Tokens cannot be reversed.** They are random or simply numbered, never
+calculated from the real value. Some keep a useful part on purpose, such
+as the last number of an IPv4 address; see
+[Placeholder shapes](../reference/placeholders.md). Removing a mapping
+and meeting the same value again gives a new token.
 
 **No network, no telemetry, no persistence beyond the engagement
 directory.** Detection is local regex matching with no model in the
@@ -114,23 +112,15 @@ provider feature cannot carry text past it unscanned.
 
 ## Scope boundaries
 
-Four things sit outside the proxy entirely and are worth naming
-explicitly, because they look like they should be covered:
+Four things to know about:
 
-- **The agent's other traffic.** For Claude Code: feature flags, token
-  refresh, and the `WebFetch` preflight do not go through
-  `ANTHROPIC_BASE_URL` at all. For OpenCode: session sharing, other
-  providers, and web search. What configuration can close, the wizard
-  closes. See [Configuring Claude Code](../claude-code.md) and
-  [Configuring OpenCode](../opencode.md).
+- **The agent's other traffic.** Only model requests go through the
+  proxy. See
+  [The agent's non-proxied traffic](./gaps.md#the-agents-non-proxied-traffic).
 - **The Messages API `system` field.** It is checked but not rewritten.
-  With Claude Code the proxy warns you and sends it; other agents are
-  refused if client data is found. An agent such as OpenCode puts project
-  text there on the Messages API. See
-  [Coverage and limits](./gaps.md#the-messages-api-system-prompt).
-- **HTTP headers.** Forwarded verbatim, never inspected. This is what
-  makes credential passthrough work; it also means anything you put in a
-  header is not redacted.
+  See [The Messages API system prompt](./gaps.md#the-messages-api-system-prompt).
+- **HTTP headers.** They are passed on unchanged. See
+  [HTTP headers](./gaps.md#http-headers).
 - **Local files.** The proxy inspects API traffic, not your files. In
   your working directory it writes only the engagement marker, and reads
   the agent's settings and notes at startup to check them. Only the
@@ -139,7 +129,8 @@ explicitly, because they look like they should be covered:
 
 ## How it is tested
 
-Everything here is in the repository and can be run from a clone (see
+Everything here except the public reports is in the repository and can be
+run from a clone (see
 [CONTRIBUTING.md](https://github.com/CSPF-Founder/redactproxy/blob/main/CONTRIBUTING.md)):
 
 - **Realistic tool output.** A corpus modelled on nmap, whois, dig,
@@ -149,8 +140,9 @@ Everything here is in the repository and can be run from a clone (see
 - **False-alarm cases.** Version numbers, file names, code, hashes, Git
   commits, certificates and images that must stay as they are.
 - **Exact restore.** Every detector is run through the same checks: the
-  value is gone from what is sent, comes back as it was, and a second
-  pass changes nothing. The same values are also tried inside JSON, log
+  value is gone from what is sent, comes back as it was, apart from letter
+  case and formatting in a few types, and a second pass changes nothing.
+  The same values are also tried inside JSON, log
   lines, URLs and HTML.
 - **Streaming.** Replies are cut at every position, one character at a
   time, and must come back as if they had arrived whole.
@@ -161,6 +153,67 @@ Everything here is in the repository and can be run from a clone (see
   search is `make fuzz`, and a CI job.
 - **Race tests.** CI runs all tests under Go's race detector on every
   change.
+- **Public pentest reports.** Measured by hand before a release; see
+  below.
+
+### Results
+
+On 16 sample pentest reports published by security companies, version
+1.0.0 hid:
+
+- **all 404 IP addresses**
+- **all 50 domains and hosts**
+- **all 25 forms of the blocked client names**
+- 57 of 58 MAC addresses and 53 of 56 email addresses
+
+In total, **616 of 631 values (97.6%)**. 14 of the 16 reports came back
+exactly, or with only letter case changed.
+
+| Type | Values | Hidden | Left |
+|---|---|---|---|
+| IP address | 404 | 404 | 0 |
+| domain or host | 50 | 50 | 0 |
+| MAC address | 58 | 57 | 1 |
+| email | 56 | 53 | 3 |
+| phone number | 26 | 23 | 3 |
+| password | 7 | 2 | 5 |
+| password hash | 4 | 2 | 2 |
+| API key or token | 1 | 0 | 1 |
+| client name | 25 | 25 | 0 |
+| **Total** | 631 | 616 | 15 |
+
+Names of people, accounts and short hosts need a block rule and are not
+counted in these numbers.
+
+The 15 values left were mostly passwords without a label, and values that
+were partly blanked out or written in an unusual format. Three were Gmail
+addresses, which need a block rule.
+
+The test used the default settings and block rules for the client: the
+main word of its name, any other form of it, and its domain. It covers the
+text of the reports, not their screenshots, and most of the values are IP
+addresses. The list of expected values is not published. Other data will
+give other results, and the best defence is to give the agent only the
+data it needs.
+
+| Report | Values | Hidden | Left |
+|---|---|---|---|
+| TCM Security, example 1 | 12 | 11 | 1 |
+| TCM Security, example 2 | 3 | 3 | 0 |
+| Vonahi vPenTest | 351 | 350 | 1 |
+| Syslifters, Active Directory | 44 | 44 | 0 |
+| PrimoConnect | 48 | 43 | 5 |
+| Red Siege | 24 | 23 | 1 |
+| Securitum, Eventory | 14 | 13 | 1 |
+| Hack The Box, Inlanefreight | 29 | 27 | 2 |
+| Vonahi vPenTest, gray box | 50 | 50 | 0 |
+| RMA Security | 12 | 10 | 2 |
+| TrustFoundry | 6 | 5 | 1 |
+| OffSec, exam report | 11 | 11 | 0 |
+| OffSec, MegaCorp One | 12 | 11 | 1 |
+| OffSec, PWK example | 4 | 4 | 0 |
+| Secure Ideas, Juice Shop | 4 | 4 | 0 |
+| TCM Security, internal 2025 | 7 | 7 | 0 |
 
 ## Reporting a leak
 
@@ -171,5 +224,5 @@ by the shape of the value rather than the value itself.
 [SECURITY.md](https://github.com/CSPF-Founder/redactproxy/blob/main/SECURITY.md)
 lists what to report privately instead: findings where the proxy itself
 is the way in, such as code execution from a body it parses, a way to
-bind beyond loopback without `--allow-non-loopback`, or another local
-process reading real values back out of it.
+bind beyond loopback without `--allow-non-loopback`, or a web page
+reading real values back out of it.

@@ -1,8 +1,7 @@
 # Placeholder shapes
 
-Every placeholder is designed so it can never be mistaken for, or
-collide with, a real value. Where the structure of a value carries
-context that is useful but not identifying, that structure is preserved.
+Every placeholder is built to stay clear of real values. Where the
+structure of a value carries useful context, that structure is kept.
 
 This is the same material `redactproxy memory` puts into an engagement's
 `CLAUDE.md` or `AGENTS.md`, in more detail and written for you rather
@@ -13,7 +12,7 @@ placeholder, this is the page.
 ## Structure-preserving shapes
 
 These keep part of the real value, because that part is useful to reason
-with and does not identify anyone.
+with.
 
 | Value | Placeholder | What survives |
 |---|---|---|
@@ -168,10 +167,10 @@ model itself writes the whole placeholder in capitals, as it often does
 for a realm, the domain is restored in capitals. The name part of an email address is lower-cased the same way:
 `Admin@AcmeCorp.com` comes back as `admin@acmecorp.com`.
 
-**Random, not derived.** Placeholders come from `crypto/rand`. There is
-nothing in one to reverse, and no information about the value it stands
-for. This is also why `tokens remove` followed by re-encountering the
-value produces a *different* placeholder.
+**Cannot be reversed.** Placeholders are random or simply numbered, never
+calculated from the real value. Some keep a useful part on purpose, such
+as the last number of an IPv4 address. This is also why `tokens remove`
+followed by re-encountering the value produces a *different* placeholder.
 
 **Only safe copied verbatim.** A placeholder has to be reproduced
 character for character, from its most recent literal appearance. One
