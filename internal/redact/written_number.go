@@ -87,6 +87,9 @@ var usPlaceholderRe = regexp.MustCompile(`\(?\d{3}\)?[-. \t]?555[-. \t]?01\d{2}`
 
 var usCodeEndRe = regexp.MustCompile(`(?i)(?:\+|%2B)1\.?$`)
 
+// usCodeBeforeRe is the "+1" in front of a number.
+var usCodeBeforeRe = regexp.MustCompile(`(?i)(?:\+|%2B)1[-. \t]*$`)
+
 // detokenizeUSPhones restores US numbers as the placeholder is written.
 func (e *Engine) detokenizeUSPhones(text string, dbg *debuglog.Logger) string {
 	if !strings.Contains(text, "555") {
@@ -115,6 +118,10 @@ func (e *Engine) detokenizeUSPhones(text string, dbg *debuglog.Logger) string {
 		}
 		if digits, ok := usDigits(real); ok {
 			real = fillDigits(written, digits)
+		} else if old := stripNonDigits(real); strings.HasPrefix(real, "+1") && len(old) == 11 && usCodeBeforeRe.MatchString(text[max(0, m[0]-8):m[0]]) {
+			// Stored by an older version with the "+1" that is written here
+			// already.
+			real = fillDigits(written, old[1:])
 		} else if written[0] == '(' && !strings.Contains(real, "(") || written[0] != '(' && strings.HasPrefix(written[3:], ")") {
 			// Stored by an older version, as it was written: only the
 			// digits of the placeholder stand for it.
