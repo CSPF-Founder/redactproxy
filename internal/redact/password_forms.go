@@ -54,7 +54,7 @@ var passwordForms = []passwordForm{
 	// mysql -px, with nothing between.
 	{[]string{"mysql", "mariadb"}, re(`\b(?:mysql(?:dump|admin|import|show)?|mariadb(?:-dump)?)\b[^\n|;&]{0,400}?\s-p` + formValue), nil},
 	// .pgpass: host:port:database:user:x, on PostgreSQL's ports.
-	{[]string{":54", ":64", "*:"}, re(`(?m)(?:^|[\s="'>|` + "`" + `])(?:[\w.-]+|\*):(?:54\d\d|6432|\*):[^\s:]+:[^\s:]+:((?:\\.|[^\s\\"'<>|` + "`" + `]){1,200})`), nil},
+	{[]string{":54", ":64", "*:"}, re(`(?m)(?:^|[\s="'>|` + "`" + `])(?:[\w.-]+|\*):(?:54\d\d|6432|\*):[^\s:]+:[^\s:]+:((?:\\.|[^\s\\"'<>|` + "`" + `]){1,200})`), isPgpass},
 	{[]string{"jdbc:oracle"}, re(`\bjdbc:oracle:(?:thin|oci8?):[^/\s'"@]+/([^@\s'"]+)@`), nil},
 	// Oracle's tools: user/x@host.
 	{[]string{"sqlplus", "sqlldr", "expdp", "impdp", "rman", "sqlcl"}, re(`\b(?:sqlplus(?:64)?|sqlldr|expdp|impdp|rman|sqlcl)(?:\.exe)?\b[^\n|;&]{0,200}?[\s='"][\w.$#]{1,64}/(?:"([^"\n]{1,200})"|([^\s@'"/][^\s@'"]{0,199}))@`), nil},
@@ -142,6 +142,14 @@ func isConfigSecret(val string) bool {
 	return isLiteralPassword(val) && !isTemplateVar.MatchString(val) &&
 		!strings.HasPrefix(val, "put your unique phrase") && !strings.HasSuffix(val, "_here")
 }
+
+// isPgpass leaves out the ages in a line of /etc/shadow for an account
+// without a password: "daemon:*:19000:0:99999:7:::".
+func isPgpass(val string) bool {
+	return isLiteralPassword(val) && !shadowAgesRe.MatchString(val)
+}
+
+var shadowAgesRe = regexp.MustCompile(`^\d*:\d*:\d*:\d*:\d*$`)
 
 // isHexSecret accepts hex of any length, but for all zeros or the like.
 func isHexSecret(val string) bool { return strings.Trim(val, val[:1]) != "" }

@@ -28,6 +28,7 @@ var unlabelledPasswords = []func(text string) [][2]int{
 	loginAtHostPasswords,
 	prosePasswords,
 	loginLineEndPasswords,
+	crackedPasswords,
 }
 
 // isLiteralPassword reports whether val, found by position, is a password

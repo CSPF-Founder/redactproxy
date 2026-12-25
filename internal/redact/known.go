@@ -95,6 +95,12 @@ func (k *knownValues) current(store *tokenstore.Store) (*regexp.Regexp, map[stri
 	}
 	for v, t := range values {
 		add(v, t)
+		if t == tokenstore.EntityPasswordHash && len(v) >= 32 && isHex(v) {
+			// Tools write a hash in either letter case. The other one gets a
+			// placeholder of its own, so that it comes back as it was.
+			add(strings.ToLower(v), t)
+			add(strings.ToUpper(v), t)
+		}
 	}
 	// A connection string is stored as "user:pass@host", and its password
 	// is repeated without the rest. The whole login is looked for only when
@@ -190,6 +196,10 @@ func (e *Engine) knownValueDetections(text string) []Detection {
 		out = append(out, simpleDetection(start, end, val, typ[val]))
 	}
 	return out
+}
+
+func isHex(s string) bool {
+	return strings.Trim(s, "0123456789abcdefABCDEF") == ""
 }
 
 func isWordRune(r rune) bool {

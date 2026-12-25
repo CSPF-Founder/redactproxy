@@ -68,7 +68,7 @@ func TestLinkLogin_Passwords(t *testing.T) {
 		"p@ss7Word", "pa:ss7Word", "pa/ss7Word", "p@ss/7Wo:rd", "Win?ter&2025=x", "Winter%232024x", "$ecretPw1", "a", "root", "p@@7", "Pw7x!", "Ünter2025", `Pa\ss7x`,
 		"[Win]7x", "8080x", "x,y;7Z",
 	} {
-		for _, host := range []string{"portal.acmebank.com", "10.20.30.9:8443", "[2001:470:1f0b:16ec::15]:443", "dc01"} {
+		for _, host := range []string{"portal.acmebank.com", "10.20.30.9:8443", "[2001:470:1f0b:16ec::15]:443", "srv01"} {
 			e, store := newTestEngine(t)
 			for _, form := range []string{"see https://bob:%@^/x?y=1 now", "(postgres://bob:%@^)", `{"u":"mysql://bob:%@^/db"}`, "url=https://bob:%@^", "https://bob:%@^/mail/ann@example.com"} {
 				text := strings.NewReplacer("%", pass, "^", host).Replace(form)

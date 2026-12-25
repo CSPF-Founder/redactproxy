@@ -2576,6 +2576,9 @@ func (hashDetector) Detect(text string) ([]Detection, error) {
 			claim(m[2], m[3])
 		}
 	}
+	for _, sp := range hashFormSpans(text) {
+		claim(sp[0], sp[1])
+	}
 	// A cracked password, as hashcat --show and its potfile write it
 	// after the hash ("<hash>:<password>"): the rest of the line.
 	cracked := func(end int) {
