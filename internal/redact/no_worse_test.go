@@ -1,0 +1,271 @@
+package redact
+
+import (
+	"bufio"
+	"compress/gzip"
+	"fmt"
+	"hash/fnv"
+	"math/rand"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
+)
+
+// TestNoWorseThanV100 holds this version to what v1.0.0 hid: the same
+// generated texts, every kind of value between different neighbours, in
+// quotes and in escapes. testdata/v1.0.0-hidden.gz has, for each text, the
+// words v1.0.0 did not send. Each must be hidden now as well, or be one of
+// intendedV100.
+//
+// The file is made by v1.0.0 itself: copy this file into internal/redact of
+// a checkout of that version, and run the test with WRITE_V100=<file>.
+func TestNoWorseThanV100(t *testing.T) {
+	texts := compareTexts()
+	file := filepath.Join("testdata", "v1.0.0-hidden.gz")
+	if out := os.Getenv("WRITE_V100"); out != "" {
+		f, err := os.Create(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		z, _ := gzip.NewWriterLevel(f, gzip.BestCompression)
+		for _, text := range texts {
+			sent, _ := sendOnce(t, text)
+			fmt.Fprintf(z, "%08x %s\n", textID(text), hiddenBits(text, sent))
+		}
+		if z.Close() != nil || f.Close() != nil {
+			t.Fatal("could not write", out)
+		}
+		return
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	z, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reference []string
+	for lines := bufio.NewScanner(z); lines.Scan(); {
+		reference = append(reference, lines.Text())
+	}
+	if len(reference) != len(texts) {
+		t.Fatalf("%d texts, and %d in the file; make it again with v1.0.0", len(texts), len(reference))
+	}
+	every := 1
+	if raceDetectorEnabled {
+		every = 20 // it looks for races, and takes ten times as long
+	}
+	var worse atomic.Int64
+	var wg sync.WaitGroup
+	for part := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for n := part * every; n < len(texts); n += 8 * every {
+				worse.Add(int64(compareOne(t, texts[n], reference[n])))
+			}
+		}()
+	}
+	wg.Wait()
+	t.Logf("%d texts, %d words v1.0.0 hid and this version sends", len(texts)/every, worse.Load())
+}
+
+// compareOne returns how many words of text v1.0.0 hid and this version
+// sends.
+func compareOne(t *testing.T, text, reference string) (worse int) {
+	id, bits, _ := strings.Cut(reference, " ")
+	if id != fmt.Sprintf("%08x", textID(text)) {
+		t.Errorf("%.80q is not the text of the file; make it again with v1.0.0", text)
+		return 0
+	}
+	sent, back := sendOnce(t, text)
+	if !strings.EqualFold(back, text) {
+		t.Errorf("%q came back as %q (sent %q)", text, back, sent)
+	}
+	now := hiddenBits(text, sent)
+	for range 3 { // a random placeholder can hold the word by accident
+		if !anyWorse(bits, now) {
+			break
+		}
+		sent, _ = sendOnce(t, text)
+		now = hiddenBits(text, sent)
+	}
+	for i, w := range compareWords(text) {
+		if bits[i] == '1' && now[i] == '0' && !intendedV100(text, w) {
+			if worse++; worse == 1 {
+				t.Errorf("%q: v1.0.0 hid %q, sent now as %q", text, w, sent)
+			}
+		}
+	}
+	return worse
+}
+
+func anyWorse(before, now string) bool {
+	for i := range before {
+		if before[i] == '1' && now[i] == '0' {
+			return true
+		}
+	}
+	return false
+}
+
+// intendedV100 reports whether word is sent on purpose where v1.0.0 hid it.
+func intendedV100(text, word string) bool {
+	switch word {
+	case "john", "smith", "backup", "root", "5432", "host", "HOST", "hostname", "files", "portal", "dc01", "corp":
+		// v1.0.0 replaced a whole login in a link, with its host. Now the
+		// password and the domain are, and the rest can be read: the user
+		// name, the port, the labels of the host, and names of variables.
+		return strings.Contains(text, "://")
+	case "234567890124":
+		// Twelve digits alone are an account number or a time as often as
+		// an Aadhaar number. They need the word near them.
+		return !regexp.MustCompile(`(?i)aadhaar`).MatchString(text)
+	}
+	return false
+}
+
+func textID(text string) uint32 {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(text))
+	return h.Sum32()
+}
+
+func sendOnce(t *testing.T, text string) (sent, back string) {
+	t.Helper()
+	dir, err := os.MkdirTemp(t.TempDir(), "")
+	if err != nil {
+		t.Error(err)
+		return "", ""
+	}
+	store, err := tokenstore.Open(filepath.Join(dir, "t.db"))
+	if err != nil {
+		t.Error(err)
+		return "", ""
+	}
+	defer func() { _ = store.Close() }()
+	e := New(store, DefaultDetectors()...)
+	sent, err = e.Tokenize(text)
+	if err != nil {
+		t.Errorf("%q: %v", text, err)
+	}
+	return sent, e.Detokenize(sent)
+}
+
+var (
+	compareWordRe = regexp.MustCompile(`[A-Za-z0-9]{4,}`)
+	escapeWordRe  = regexp.MustCompile(`\\u00[0-9a-f]{2}|\x1b\[[0-9;]*m|\\[nt]|%(?:0A|20|22)|&[a-z]+;`)
+)
+
+// compareWords are the words of text that are long enough to be no accident,
+// without the escapes around them.
+func compareWords(text string) []string {
+	return compareWordRe.FindAllString(escapeWordRe.ReplaceAllString(text, " "), -1)
+}
+
+// hiddenBits has a "1" for each word of text that is not in sent.
+func hiddenBits(text, sent string) string {
+	left := map[string]bool{}
+	for _, w := range compareWords(sent) {
+		left[strings.ToLower(w)] = true
+	}
+	var b strings.Builder
+	for _, w := range compareWords(text) {
+		if left[strings.ToLower(w)] {
+			b.WriteByte('0')
+		} else {
+			b.WriteByte('1')
+		}
+	}
+	return b.String()
+}
+
+// compareTexts are the texts, always the same ones. All data is made up.
+func compareTexts() (texts []string) {
+	rnd := rand.New(rand.NewSource(20261225))
+	pick := func(from []string) string { return from[rnd.Intn(len(from))] }
+	hosts := []string{"portal.acmebank.com", "dc01.corp.acmebank.co.uk", "acmebank.in", "files.fjordline.net", "10.20.4.11", "172.16.9.77", "192.168.44.5", "88.12.9.41", "[2a03:2880:f12f:83::25]", "db01"}
+	passwords := []string{"Harbor!Lamp42", "S3cretPass", "2024#Winter!x", "ab/cd9XyZ", "Winter2024", "p@ss7Word", "hunter22", "Zq9+mN8=", "correct-horse-9", "1)Secr3tPw", "99,Bottles!x", "p$word7", "Pa%23ss9", "Ünter2025", "quiet"}
+	users := []string{"app", "john.smith", "svc_backup", "", "jane.roe%40acmebank.com", "sa", "root"}
+	values := [][]string{
+		{"10.20.4.11", "10.20.4.11:8443", "10.20.4.0/24", "10.20.4.*", "172.16.9.77", "88.12.9.41", "010.020.004.011", "10-20-4-11", "ip-10-20-4-11.ec2.internal"},
+		{"2a03:2880:f12f:83:face:b00c:1:25de", "2a03:2880:f12f:83::25", "[2a03:2880:f12f:83::25]:443", "::ffff:10.20.4.11", "2a03:2880:f12f:83::/64", "fe80::250:56ff:feb9:1c7e%eth0"},
+		{"00:50:56:b9:1c:7e", "00-50-56-B9-1C-7E", "0050.56b9.1c7e", "00:50:56:B9:1C:7E"},
+		{"acmebank.com", "portal.acmebank.com", "dc01.corp.acmebank.co.uk", "ACMEBANK.COM", "acmebank.local", "acme-bank.in", "portal.acmebank.com:8443", "*.acmebank.com", "acmebank[.]com", `portal\.acmebank\.com`, "xn--mller-kva.de", "acmebank.azurewebsites.net"},
+		{"jane.roe@acmebank.com", "Jane.Roe@AcmeBank.com", "jane.roe+x@mail.acmebank.co.uk", "jane.roe%40acmebank.com", "j@acmebank.in", "jane_roe@acmebank.local"},
+		{"+14157322671", "415-732-2671", "(415) 732-2671", "+1 415 732 2671", "415.732.2671", "1-415-732-2671", "+1.4157322671", "415 732 2671", "+1-415-732-2671", "+91 98450 12345", "+919845012345", "+44 20 7946 0958", "+49 30 901820", "+33 1 42 68 53 00", "+971 50 123 4567", "+61 2 9374 4000"},
+		{"2345 6789 0124", "ABCPK1234F", "234567890124"},
+		{"AKIA" + "Q7XRPLMN2VBTCD4E", "wJalrXUtnFEM" + "IK7MDENGbPxRf" + "iCYzzKEY4242QQ", "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8", "sk_live_" + "4eC39HqLyjWDarjtT1zdp7dc", "AIza" + "SyD4x9Q2vL8pR4tW6yB3nC5dF7gH1jK0lZq", "xoxb-" + "123456789012-1234567890123-AbCdEfGhIjKlMnOpQrStUvWx",
+			"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U", "glpat-" + "a1B2c3D4e5F6g7H8i9J0", "SG." + "a1B2c3D4e5F6g7H8i9J0k1.L2m3N4o5P6q7R8s9T0u1V2w3X4y5Z6a7B8c9D0e1F2g"},
+		{"aad3b435b51404eeaad3b435b51404ee:8846f7eaee8fb117ad06bdd830b7586c", "$6$abcdefgh$Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw12", "$2b$12$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ01234", "*2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19"},
+	}
+	neighbours := []string{"%", "see %.", "host %, up", "(%)", "<%>", "[%]", "%: open", "a=%&b=2", "x=%;", "%|x", "url https://%/x", "https://x.example.com/?q=%", "-> %\n", "\t%\t", "scan_%.txt", "/loot/%/out", "%_x", "x-%", "%x", "**%**", "`%`", "% % %", "ID % 4", "Fax 1 %", "no. 7 %", "%\\n", "ssh root@%", "// %", "#%", "'%'@'%'"}
+	wraps := []string{"%", `"%"`, "'%'", `\"%\"`, `{"k":"%"}`, `"k\":\"%\"`, `\n%\n`, "%20%", `\u003c%\u003e`, "&quot;%&quot;", "&lt;%&gt;", "\x1b[31m%\x1b[0m", `\\n%`, "%0A%", `C:\\x\\%`, "> %", "| % |", `\t%`}
+	put := func(form, value string) string { return strings.ReplaceAll(form, "%", value) }
+	escaped := func(form, value string) string { // "%" is also part of some forms
+		if i := strings.LastIndex(form, "%"); strings.Contains(form, "%2") || strings.Contains(form, "%0") {
+			return form[:i] + value + form[i+1:]
+		}
+		return put(form, value)
+	}
+	for _, kind := range values {
+		for _, v := range kind {
+			for _, n := range neighbours {
+				texts = append(texts, put(n, v))
+			}
+			for _, w := range wraps {
+				texts = append(texts, escaped(w, v), escaped(w, "x "+v+" y"))
+			}
+			texts = append(texts, put(pick(neighbours), v+" "+pick(kind)), v+","+pick(kind)+","+pick(values[rnd.Intn(len(values))]))
+		}
+	}
+	links := []string{"postgres", "postgresql", "mysql", "mongodb", "mongodb+srv", "redis", "rediss", "amqp", "amqps", "ldap", "ldaps", "ftp", "sqlserver", "http", "https", "jdbc:postgresql", "jdbc:mysql"}
+	odd := []string{"${DB_HOST}", "$DB_HOST", "{host}", "<host>", "%s", "%(host)s", "$(hostname)", "db01:5432:foo", "10.20.4.11:o/r"}
+	labels := []string{"password=%", "password: %", `"password": "%"`, "DB_PASSWORD=%", "PGPASSWORD='%'", "passwd: '%'", "dbPass = \"%\"", "pwd=%;", "Server=10.20.4.11;Uid=sa;Pwd=%;", "Server=db01;User Id=sa;Password=%;Encrypt=no", "[+] ACMEBANK\\jdoe:% (Pwn3d!)", "[-] acmebank.com\\jdoe:% STATUS",
+		"sshpass -p '%' ssh x", "sshpass -p % ssh x", "evil-winrm -i 10.20.4.11 -u bob -p '%'", "nxc smb 10.20.4.11 -u bob -p '%'", "secretsdump.py acmebank/bob:'%'@10.20.4.11", "secretsdump.py acmebank/bob:%@10.20.4.11", "curl -u bob:'%' https://portal.acmebank.com", "curl -u 'bob:%' https://10.20.4.11/", "mysql -u root -p'%' erp",
+		"<password>%</password>", `<add key="DbPassword" value="%" />`, "xfreerdp /u:bob /p:'%' /v:10.20.4.11", `net use \\fs01\x '%' /user:bob`, "password for bob: %", "Authorization: Bearer %x9x9x9x9x9x9x9x9", "smbclient -U 'bob%'"}
+	for _, scheme := range links {
+		for _, u := range users {
+			for _, p := range passwords {
+				host := pick(hosts)
+				if rnd.Intn(4) == 0 {
+					host = pick(odd)
+				}
+				link := scheme + "://" + u + ":" + p + "@" + host + pick([]string{"", "/", "/erp", ":5432/erp", "/x?a=b"})
+				texts = append(texts, link, escaped(pick(wraps), link), escaped(pick(wraps), "url "+link+" now"))
+			}
+		}
+	}
+	for _, l := range labels {
+		for _, p := range passwords {
+			line := strings.Replace(l, "%", p, 1)
+			texts = append(texts, line, escaped(pick(wraps), line), line+"\n"+strings.Replace(pick(labels), "%", pick(passwords), 1), "note: "+line+" and again "+p)
+		}
+	}
+	// An argument of one kind beside others in one text, as in real output.
+	for range 1500 {
+		var b strings.Builder
+		for range 3 + rnd.Intn(4) {
+			v := pick(values[rnd.Intn(len(values))])
+			switch rnd.Intn(4) {
+			case 0:
+				b.WriteString(strings.Replace(pick(labels), "%", pick(passwords), 1))
+			case 1:
+				b.WriteString(escaped(pick(wraps), v))
+			default:
+				b.WriteString(put(pick(neighbours), v))
+			}
+			b.WriteString(pick([]string{" ", "\n", ", ", "\t", "; "}))
+		}
+		texts = append(texts, b.String())
+	}
+	return texts
+}
