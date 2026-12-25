@@ -595,6 +595,10 @@ func (s *Server) proxyBuffered(w http.ResponseWriter, resp *http.Response, path 
 		return
 	}
 
+	if resp.StatusCode == http.StatusBadRequest && bytes.Contains(body, []byte("mcp_tool_use")) {
+		s.logger.Warn("This conversation has tool calls from another provider. Start a new one with /clear.")
+	}
+
 	outBody := body
 	ct := resp.Header.Get("Content-Type")
 	isJSON := looksLikeJSON(ct) || !looksLikeJSONLines(ct) && startsLikeJSON(body) // some servers label it text/plain

@@ -351,6 +351,11 @@ the folder path:
   redacted like any message;
 - or start the proxy with `--allow-unscanned-system` to send it as it is.
 
+## A `400` that names `mcp_tool_use`
+
+The conversation has tool calls made under another provider, and the new
+one does not take them. Start a new conversation with `/clear`.
+
 ## A request failed instead of going through
 
 By design. Anything on the request path that cannot finish redacting

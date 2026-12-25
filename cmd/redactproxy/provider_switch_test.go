@@ -67,13 +67,16 @@ func TestSwitch_OtherAgentStillOnTheOldProvider(t *testing.T) {
 	if f.upstream() != zaiUpstreamURL || !strings.Contains(f.file(claudeSettings), zaiAnthropicPath) || !strings.Contains(f.file("opencode.json"), openCodeZAICodingProvider) {
 		t.Errorf("not switched: %q\n%s", f.upstream(), out)
 	}
+	if !strings.Contains(out, "Provider changed. Start a new conversation: the old one may not work with the new provider.") {
+		t.Error("nothing about a new conversation")
+	}
 	// The same the other way round: OpenCode is on z.ai now.
 	out = f.wizard(upTo("1") + "1\n" + yes)
 	if f.upstream() != zaiUpstreamURL || !strings.Contains(out, "NOT switched") || !strings.Contains(out, "OpenCode") {
 		t.Errorf("switched to %q under OpenCode:\n%s", f.upstream(), out)
 	}
 	// Nothing to say when nothing changes.
-	if out = f.wizard(upTo("2") + "2\n1\n1\n\n" + yes); strings.Contains(out, "NOT switched") {
+	if out = f.wizard(upTo("2") + "2\n1\n1\n\n" + yes); strings.Contains(out, "NOT switched") || strings.Contains(out, "Provider changed") {
 		t.Errorf("the same provider again:\n%s", out)
 	}
 }

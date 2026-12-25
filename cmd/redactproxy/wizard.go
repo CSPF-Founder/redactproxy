@@ -197,6 +197,7 @@ func runWizard(args []string) error {
 	if stop := checkProviderSwitch(reader, cwd, *listen, currentUpstream, newUpstream, client); stop {
 		return nil
 	}
+	inUse := claudeSettingsThroughProxy(cwd, *listen) || openCodeThroughProxy(cwd, *listen)
 	// Saved only after the agents' settings below: see
 	// saveUpstreamAfterAgents.
 	if newUpstream == "" {
@@ -263,10 +264,14 @@ func runWizard(args []string) error {
 		fmt.Println("instructions file it reads (AGENTS.md for many agents):")
 		fmt.Println("  redactproxy memory --write <file>")
 	}
-	_, err = saveUpstreamAfterAgents(upstreamPath, currentUpstream, newUpstream, cwd, *listen,
+	switched, err := saveUpstreamAfterAgents(upstreamPath, currentUpstream, newUpstream, cwd, *listen,
 		client.claudeCode() && !wroteSettings && !sameZAI, client.openCode() && !wroteOpenCode)
 	if err != nil {
 		return err
+	}
+	if switched && inUse && !sameZAI {
+		fmt.Println()
+		fmt.Println("Provider changed. Start a new conversation: the old one may not work with the new provider.")
 	}
 
 	fmt.Println()
