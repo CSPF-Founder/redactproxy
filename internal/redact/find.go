@@ -40,13 +40,13 @@ func (e *Engine) findIn(text string, established map[string]bool, encoded bool) 
 		}
 	}
 	dets = append(dets, e.filterAllowed(backstop, text)...)
-	dets = e.filterAlreadyTokenized(dets, text)
+	dets, kept = e.settle(e.filterAlreadyTokenized(dets, text), established)
 	if encoded {
 		hits, unknown, err := e.findBase64(text, dets)
 		if err != nil {
 			return nil, nil, err
 		}
-		kept = unknown
+		kept = append(kept, unknown...)
 		for _, h := range hits {
 			for _, s := range h.run.spans()[:1] {
 				out = append(out, Found{Type: h.first.Type + " in base64", Value: text[s[0]:s[1]]})
@@ -56,12 +56,6 @@ func (e *Engine) findIn(text string, established map[string]bool, encoded bool) 
 	dets = resolveOverlaps(dets)
 	var spans [][2]int
 	for _, d := range dets {
-		if d.PreserveIfUnknown {
-			if _, known := e.store.LookupToken(d.Lookups[0].Real); !known && !established[d.Lookups[0].Real] {
-				kept = append(kept, d.Lookups[0].Real)
-				continue
-			}
-		}
 		out = append(out, Found{Type: string(d.Lookups[0].Type), Value: text[d.Start:d.End]})
 		spans = append(spans, [2]int{d.Start, d.End})
 	}

@@ -533,15 +533,9 @@ func (e *Engine) findBase64(text string, dets []Detection) (hits []base64Hit, ke
 	return hits, kept, err
 }
 
-// coveredBy returns a test for whether one of dets, any that is replaced
-// for certain, spans all of [start, end).
+// coveredBy returns a test for whether one of dets spans all of [start, end).
 func coveredBy(dets []Detection) func(start, end int) bool {
-	var certain []Detection
-	for _, d := range dets {
-		if !d.PreserveIfUnknown {
-			certain = append(certain, d)
-		}
-	}
+	certain := slices.Clone(dets)
 	slices.SortFunc(certain, func(a, b Detection) int { return a.Start - b.Start })
 	reach := make([]int, len(certain)) // the furthest end up to each
 	for i, d := range certain {
@@ -554,20 +548,6 @@ func coveredBy(dets []Detection) func(start, end int) bool {
 		i, _ := slices.BinarySearchFunc(certain, start+1, func(d Detection, s int) int { return d.Start - s })
 		return i > 0 && reach[i-1] >= end
 	}
-}
-
-// establishedBy returns the real values dets make known by being replaced;
-// see applyDetectionsOpen.
-func establishedBy(dets []Detection) map[string]bool {
-	out := map[string]bool{}
-	for _, d := range dets {
-		if !d.PreserveIfUnknown {
-			for _, lk := range d.Lookups {
-				out[lk.Real] = true
-			}
-		}
-	}
-	return out
 }
 
 // addBase64 adds a detection for each base64 run that holds client data,

@@ -449,11 +449,21 @@ func (d domainDetector) Detect(text string) ([]Detection, error) {
 			if internalTLDs[parts.suffix] && !d.forceAsDomain[registrable] && isPackageName(text, matchStart, parts) {
 				continue
 			}
+			// An address in front of a domain shows a host name, also in a
+			// path: "/loot/10.20.30.40.acme.com/". A file named after an
+			// address keeps the rest of its name: "10.20.30.40.report.sh".
+			inPath := isPathSegmentPosition(text, matchStart)
+			if addressInFrontRe.MatchString(parts.subdomainPrefix) {
+				bare := parts
+				bare.subdomainPrefix = ""
+				inPath = hostDottedIPRe.MatchString(parts.subdomainPrefix) && !companyTLDs[parts.suffix] &&
+					!d.forceAsDomain[registrable] && looksLikeBareFilename(text, matchStart, end, bare)
+			}
 			out = append(out, withHostIP(Detection{
 				Start: matchStart, End: end,
 				Lookups:           []lookup{{Real: registrable, Type: tokenstore.EntityDomain}},
 				Format:            func(tokens []string) string { return repl.format(tokens[0]) },
-				PreserveIfUnknown: isPathSegmentPosition(text, matchStart) || !d.forceAsDomain[registrable] && looksLikeCodeMember(text, matchStart, end) || member,
+				PreserveIfUnknown: inPath || !d.forceAsDomain[registrable] && looksLikeCodeMember(text, matchStart, end) || member,
 			}, parts.subdomainPrefix))
 			continue
 		}
@@ -504,6 +514,9 @@ var (
 	hostDashedIPRe = regexp.MustCompile(`(?:^|[.\-])(\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3})[.\-]`)
 	hostDottedIPRe = regexp.MustCompile(`(?:^|[.\-])(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\.`)
 )
+
+// addressInFrontRe is an address right in front of the domain.
+var addressInFrontRe = regexp.MustCompile(`(?:^|[.\-])\d{1,3}(?:\.\d{1,3}\.\d{1,3}\.|-\d{1,3}-\d{1,3}-)\d{1,3}\.$`)
 
 // withHostIP adds to a domain detection the IPv4 network of an address
 // written in its subdomain prefix, and formats that address the way the

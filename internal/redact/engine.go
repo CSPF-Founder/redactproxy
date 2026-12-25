@@ -263,7 +263,7 @@ func (e *Engine) tokenizeKept(text string) (string, []string, error) {
 	}
 
 	key := text // the cache key: the text as given, before the backstop rewrites it
-	text, keptPre, err := e.domainBackstopPass(text)
+	text, err := e.domainBackstopPass(text)
 	if err != nil {
 		return "", nil, err
 	}
@@ -285,7 +285,6 @@ func (e *Engine) tokenizeKept(text string) (string, []string, error) {
 			return "", nil, err
 		}
 	}
-	kept = append(kept, keptPre...)
 
 	// Unconditional final pass: re-scan the block patterns against the
 	// already-substituted output; see blockListSafetyPass's doc comment
@@ -346,17 +345,14 @@ func (e *Engine) anyKnownNow(kept []string) bool {
 }
 
 // applyDetections substitutes every detection in dets (already
-// allow-filtered and overlap-resolved by the caller) into text, minting
-// whatever tokens are new. Returns the substituted text and the real
-// values of the PreserveIfUnknown detections it left as plain text: the
-// result stays exact only while none of those has a token (see
-// Engine.anyKnownNow). Factored out of
-// Tokenize so blockListSafetyPass's final pass can reuse the exact same
+// allow-filtered, settled and overlap-resolved by the caller) into text,
+// minting whatever tokens are new. Factored out of Tokenize so
+// blockListSafetyPass's final pass can reuse the exact same
 // mint/format/debug-log path rather than a second, subtly-divergent copy
 // of it.
-func (e *Engine) applyDetections(text string, dets []Detection) (result string, kept []string, err error) {
-	result, kept, _, err = e.applyDetectionsOpen(text, dets)
-	return result, kept, err
+func (e *Engine) applyDetections(text string, dets []Detection) (result string, err error) {
+	result, _, err = e.applyDetectionsOpen(text, dets)
+	return result, err
 }
 
 // applyDetectionsOpen is applyDetections that also returns, in result's
@@ -367,57 +363,10 @@ func (e *Engine) applyDetections(text string, dets []Detection) (result string, 
 // they are what blockListSafetyPass may still rewrite (see
 // filterInsideTokens). Everything else in a replacement is this tool's
 // own output, which the restore expects exactly as written.
-func (e *Engine) applyDetectionsOpen(text string, dets []Detection) (result string, kept []string, open []tokenstore.Span, err error) {
-
-	// PreserveIfUnknown's own contract is "established ... in this call
-	// or a prior one" (see its doc comment), but dets is processed
-	// strictly in left-to-right text order below to build the output:
-	// a path-segment mention earlier in the text than the non-path-
-	// segment mention that establishes the same value would otherwise
-	// only ever see the "prior one" half of that contract, since its
-	// own store lookup runs before the later detection in this same
-	// batch has minted anything. Pre-scanning every non-PreserveIfUnknown
-	// detection's real values up front (no store writes, just what
-	// THIS batch is already going to establish regardless of order)
-	// closes that gap without changing the left-to-right output order.
-	//
-	// Only built when dets actually contains a PreserveIfUnknown entry;
-	// a bare-path-segment-shaped domain is a rare match shape, so most
-	// calls would otherwise pay for a map allocation and a full scan of
-	// every lookup in the batch for a check they never need.
-	var establishedThisCall map[string]bool
-	for _, d := range dets {
-		if d.PreserveIfUnknown {
-			establishedThisCall = make(map[string]bool)
-			break
-		}
-	}
-	if establishedThisCall != nil {
-		for _, d := range dets {
-			if d.PreserveIfUnknown {
-				continue
-			}
-			for _, lk := range d.Lookups {
-				establishedThisCall[lk.Real] = true
-			}
-		}
-	}
-
+func (e *Engine) applyDetectionsOpen(text string, dets []Detection) (result string, open []tokenstore.Span, err error) {
 	var sb strings.Builder
 	last := 0
 	for _, d := range dets {
-		if d.PreserveIfUnknown {
-			_, inStore := e.store.LookupToken(d.Lookups[0].Real)
-			if !inStore && !establishedThisCall[d.Lookups[0].Real] {
-				// Not already an established real value elsewhere (this
-				// call or a prior one), so treat it as a coincidentally
-				// domain-shaped path segment, not a real second domain.
-				// Leave it as literal text: don't write a replacement,
-				// don't advance last, don't mint a token for it.
-				kept = append(kept, d.Lookups[0].Real)
-				continue
-			}
-		}
 		dbg := e.debug.Load()
 		wantNewValueLog := dbg.Enabled(debuglog.NewValues) // nil-safe; see Logger.Enabled
 		newlyMinted := make([]bool, len(d.Lookups))
@@ -460,7 +409,7 @@ func (e *Engine) applyDetectionsOpen(text string, dets []Detection) (result stri
 		// coverage, not something to paper over.
 		tokens, mintErr := e.store.MintAndRegisterSpan(reals, types, buildSpan)
 		if mintErr != nil {
-			return "", nil, nil, fmt.Errorf("tokenize %q: %w", text[d.Start:d.End], mintErr)
+			return "", nil, fmt.Errorf("tokenize %q: %w", text[d.Start:d.End], mintErr)
 		}
 		replacement := buildSpan(tokens)
 		// NewValue is logged AFTER Format runs (not inside the mint loop
@@ -490,7 +439,7 @@ func (e *Engine) applyDetectionsOpen(text string, dets []Detection) (result stri
 		last = d.End
 	}
 	sb.WriteString(text[last:])
-	return sb.String(), kept, open, nil
+	return sb.String(), open, nil
 }
 
 // appendKeptPrefixes adds to open, offset by at, the labels replacement
@@ -600,23 +549,23 @@ func (e *Engine) blockListSafetyPass(text string, open []tokenstore.Span) (strin
 		return text, nil
 	}
 	dets = resolveOverlaps(dets) // in case two block patterns overlap each other
-	result, _, err := e.applyDetections(text, dets)
-	return result, err
+	return e.applyDetections(text, dets)
 }
 
 // mainPass runs every detector and the known-value search over text and
-// substitutes the result; see applyDetections for kept and
-// applyDetectionsOpen for open.
+// substitutes the result; see settle for kept and applyDetectionsOpen for
+// open.
 func (e *Engine) mainPass(text string) (string, []string, []tokenstore.Span, error) {
 	dets, err := e.allDetections(text)
 	if err != nil {
 		return "", nil, nil, err
 	}
-	dets, keptEncoded, err := e.addBase64(e.filterAlreadyTokenized(dets, text), text)
+	dets, kept := e.settle(e.filterAlreadyTokenized(dets, text), nil)
+	dets, keptEncoded, err := e.addBase64(dets, text)
 	if err != nil {
 		return "", nil, nil, err
 	}
-	result, kept, open, err := e.applyDetectionsOpen(text, resolveOverlaps(dets))
+	result, open, err := e.applyDetectionsOpen(text, resolveOverlaps(dets))
 	return result, append(kept, keptEncoded...), open, err
 }
 
@@ -625,7 +574,7 @@ func (e *Engine) mainPass(text string) (string, []string, []tokenstore.Span, err
 // main pass. Done first because the main pass would otherwise take the
 // whole host as one domain under its own registrable part (edgekey.net,
 // cloudflare.net) and keep, or mangle, the client's labels in it.
-func (e *Engine) domainBackstopPass(text string) (string, []string, error) {
+func (e *Engine) domainBackstopPass(text string) (string, error) {
 	var dets []Detection
 	for _, d := range *e.detectors.Load() {
 		if b, ok := d.(domainBackstop); ok {
@@ -633,12 +582,12 @@ func (e *Engine) domainBackstopPass(text string) (string, []string, error) {
 		}
 	}
 	if len(dets) == 0 {
-		return text, nil, nil
+		return text, nil
 	}
 	dets = e.filterAllowed(dets, text)
 	dets = e.filterAlreadyTokenized(dets, text)
 	if len(dets) == 0 {
-		return text, nil, nil
+		return text, nil
 	}
 	return e.applyDetections(text, resolveOverlaps(dets))
 }
@@ -717,8 +666,7 @@ func (e *Engine) cutEmailLocalPass(text string) (string, error) {
 	if len(dets) == 0 {
 		return text, nil
 	}
-	result, _, err := e.applyDetections(text, dets)
-	return result, err
+	return e.applyDetections(text, dets)
 }
 
 // leavesWords reports whether s holds a letter or digit outside the
@@ -1247,7 +1195,7 @@ func (e *Engine) tokenizeEscapedDots(text string) (string, []string, error) {
 		if real := e.Detokenize(m); !ok || !strings.EqualFold(e.Detokenize(escaped), real) {
 			// Something in it was found but would not come back the same
 			// this way. Replace the run as one opaque value, which does.
-			whole, _, err := e.applyDetections(m, []Detection{simpleDetection(0, len(m), real, tokenstore.EntityCustomBlock)})
+			whole, err := e.applyDetections(m, []Detection{simpleDetection(0, len(m), real, tokenstore.EntityCustomBlock)})
 			if err != nil {
 				firstErr = err
 				return m
