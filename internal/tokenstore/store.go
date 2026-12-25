@@ -386,7 +386,7 @@ func (s *Store) GetOrCreateToken(real string, et EntityType) (string, error) {
 			return genErr
 		}
 
-		meta := entityMeta{EntityType: et, FirstSeen: time.Now().UTC()}
+		meta := entityMeta{EntityType: et.base(), FirstSeen: time.Now().UTC()}
 		metaBytes, err := json.Marshal(meta)
 		if err != nil {
 			return err

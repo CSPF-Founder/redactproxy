@@ -40,6 +40,9 @@ import (
 type lookup struct {
 	Real string
 	Type tokenstore.EntityType
+	// was, if set, is the form older versions stored the value in. One
+	// that is in the store keeps its token.
+	was string
 }
 
 // Detection is a single real-value match found in text, in byte offsets
@@ -1759,7 +1762,7 @@ func (ipv6Detector) Detect(text string) ([]Detection, error) {
 // number with no separators at all counts only as "+1" and ten digits
 // that can be a US number ("+14155550100"), and not after a letter or
 // digit, where the "+" is a sum.
-var phoneRe = regexp.MustCompile(`\b(?:\+1[-.\s]?)?\(?(?:\d{3}\)[-.\s]?|\d{3}[-.\s])\d{3}[-.\s]\d{4}\b|\+\d{1,3}\.\d{6,14}\b|\+1[2-9]\d{2}[2-9]\d{6}\b`)
+var phoneRe = regexp.MustCompile(`\b(?:\+1[-. \t]?)?\(?(?:\d{3}\)[-. \t]?|\d{3}[-. \t])\d{3}[-. \t]\d{4}\b|\+1\.\d{10}\b|\+1[2-9]\d{2}[2-9]\d{6}\b`)
 
 type phoneDetector struct{}
 
@@ -1777,11 +1780,16 @@ func (phoneDetector) Detect(text string) ([]Detection, error) {
 			strings.Trim(val[1:], "0123456789") == "" {
 			continue // "x+14152670137"
 		}
-		normalized := strings.ReplaceAll(strings.ReplaceAll(val, ".", "-"), " ", "-")
-		if strings.Contains(normalized, tokenstore.TokenPhonePrefix) {
-			continue // already a token
+		digits := stripNonDigits(val)
+		digits = digits[len(digits)-10:]
+		if !isUSNumber(digits) || digits[3:8] == "55501" && len(val) > 12 || isNumberList(text, loc[0], loc[1]) {
+			continue // no number in use, already a token, or a list of ports
 		}
-		out = append(out, simpleDetection(loc[0], loc[1], val, tokenstore.EntityPhone))
+		out = append(out, Detection{
+			Start: loc[0], End: loc[1],
+			Lookups: []lookup{{Real: canonicalUS(digits), Type: tokenstore.EntityPhone, was: val}},
+			Format:  func(tokens []string) string { return fillDigits(val, stripNonDigits(tokens[0])) },
+		})
 	}
 	return out, nil
 }
@@ -1816,7 +1824,7 @@ func (phoneDetector) Detect(text string) ([]Detection, error) {
 // Snyk/Azure-key above, whose capture group insulates them from this),
 // that would silently drop "\n3" from the output, corrupting the list
 // numbering below.
-var intlPhoneCandidateRe = regexp.MustCompile(`\+[1-9](?:[ \t]?\(0\)[ \t]?\d|[ \t().-]?\d){6,14}`)
+var intlPhoneCandidateRe = regexp.MustCompile(`\+[1-9](?:[ \t]?\(0\)[ \t]?\d|[ \t]\(\d|\)[ \t]\d|[ \t().-]?\d){6,14}`)
 
 // ownIntlPhoneTokenRe matches this detector's OWN emitted output shape:
 // "+<real country code>-" followed by the minted subscriber token
@@ -1862,12 +1870,21 @@ func (intlPhoneDetector) Detect(text string) ([]Detection, error) {
 		if !ok {
 			continue
 		}
-		real := "+" + cc + subscriber // canonical E.164-style form, restored verbatim on Detokenize
+		if writtenDateRe.MatchString(val) || plusIPv4Re.MatchString(val) {
+			continue
+		}
+		real, typ := "+"+cc+subscriber, tokenstore.IntlPhoneType(len(subscriber))
+		if typ == tokenstore.EntityIntlPhone {
+			real = val // too short for a placeholder of its length
+		}
 
 		out = append(out, Detection{
 			Start: loc[0], End: loc[1],
-			Lookups: []lookup{{Real: real, Type: tokenstore.EntityIntlPhone}},
+			Lookups: []lookup{{Real: real, Type: typ}},
 			Format: func(tokens []string) string {
+				if !strings.HasPrefix(tokens[0], tokenstore.TokenIntlPhonePrefix) {
+					return fillDigits(val, tokens[0])
+				}
 				// The real country calling code is preserved literally,
 				// the same principle as a domain's public suffix, so Claude
 				// retains the number's country/region context; only the
@@ -2968,11 +2985,17 @@ func (aadhaarDetector) Detect(text string) ([]Detection, error) {
 		// convention) rather than the exact matched text, so a
 		// continuous and a spaced mention of the SAME number share one
 		// token, the same principle as lowercasing a domain before using it
-		// as the store key. This also means Detokenize always restores
-		// the conventional spaced form, not necessarily byte-identical
-		// to however the original was written.
-		canonical := digits[:4] + " " + digits[4:8] + " " + digits[8:]
-		out = append(out, simpleDetection(loc[0], loc[1], canonical, tokenstore.EntityAadhaar))
+		// as the store key.
+		// Twelve digits in a row are more often an account number, a
+		// timestamp or an id.
+		if len(val) == 12 && !aadhaarCueRe.MatchString(text[max(0, loc[0]-200):loc[0]]) {
+			continue
+		}
+		out = append(out, Detection{
+			Start: loc[0], End: loc[1],
+			Lookups: []lookup{{Real: spacedAadhaar(digits), Type: tokenstore.EntityAadhaar}},
+			Format:  func(tokens []string) string { return fillDigits(val, stripNonDigits(tokens[0])) },
+		})
 	}
 	return out, nil
 }

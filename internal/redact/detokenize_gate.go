@@ -273,9 +273,9 @@ const maxPlaceholderLen = 200
 // text. The other kinds (domain, address, email) stand for values that end
 // where a word does, so nothing follows them directly.
 var placeholderEndRe = func() *regexp.Regexp {
-	alts := make([]string, len(tokenPatternCores))
-	for i, c := range tokenPatternCores {
-		alts[i] = "(?:" + c.re.String() + ")"
+	alts := []string{usPlaceholderRe.String(), aadhaarPlaceholderRe.String()}
+	for _, c := range tokenPatternCores {
+		alts = append(alts, "(?:"+c.re.String()+")")
 	}
 	return regexp.MustCompile("(?:" + strings.Join(alts, "|") + ")$")
 }()

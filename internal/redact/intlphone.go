@@ -33,7 +33,7 @@ import "strings"
 // through.
 
 const (
-	minNationalDigits = 4
+	minNationalDigits = 6
 	maxNationalDigits = 12
 )
 
@@ -108,15 +108,20 @@ func splitCallingCode(digits string) (cc string, rest string, ok bool) {
 	return "", "", false
 }
 
-// nationalMax is the longest national number of the countries whose
-// numbers have a fixed or a short range of lengths. Digits past it are not
-// part of the number: "+91 98450 12345 2 times".
-var nationalMax = map[string]int{
-	"7": 10, "20": 10, "27": 9, "30": 10, "31": 9, "32": 9, "33": 9, "34": 9, "36": 9, "39": 11, "40": 9, "41": 9, "44": 10, "45": 8, "46": 9, "47": 8,
-	"48": 9, "49": 11, "51": 9, "52": 10, "54": 11, "55": 11, "56": 9, "57": 10, "60": 10, "61": 9, "62": 12, "63": 10, "64": 10, "65": 8, "66": 9,
-	"81": 10, "82": 10, "84": 10, "86": 11, "90": 10, "91": 10, "92": 10, "94": 9, "98": 10, "212": 9, "213": 9, "233": 9, "234": 10, "254": 10,
-	"351": 9, "352": 9, "353": 9, "358": 10, "359": 9, "370": 8, "371": 8, "372": 8, "380": 9, "381": 9, "385": 9, "420": 9, "421": 9,
-	"852": 8, "880": 10, "886": 9, "961": 8, "962": 9, "965": 8, "966": 9, "968": 8, "971": 9, "972": 9, "973": 8, "974": 8, "977": 10,
+// nationalLen is the length of the national number, shortest and longest,
+// in the countries where it is fixed or has a narrow range. Digits past it
+// are not part of the number ("+91 98450 12345 2 times"), and fewer are no
+// number at all ("+49152 65535 tcp").
+var nationalLen = map[string][2]int{
+	"7": {10, 10}, "20": {8, 10}, "27": {9, 9}, "30": {10, 10}, "31": {9, 9}, "32": {8, 9}, "33": {9, 9}, "34": {9, 9}, "36": {8, 9},
+	"39": {6, 11}, "40": {9, 9}, "41": {9, 9}, "43": {7, 12}, "44": {9, 10}, "45": {8, 8}, "46": {7, 9}, "47": {8, 8}, "48": {9, 9}, "49": {7, 11},
+	"51": {8, 9}, "52": {10, 10}, "54": {10, 11}, "55": {10, 11}, "56": {9, 9}, "57": {8, 10}, "58": {10, 10}, "60": {8, 10}, "61": {9, 9},
+	"62": {8, 12}, "63": {8, 10}, "64": {8, 10}, "65": {8, 8}, "66": {8, 9}, "81": {9, 10}, "82": {8, 10}, "84": {9, 10}, "86": {10, 11},
+	"90": {10, 10}, "91": {10, 10}, "92": {9, 10}, "93": {9, 9}, "94": {9, 9}, "95": {7, 10}, "98": {10, 10}, "212": {9, 9}, "213": {8, 9},
+	"233": {9, 9}, "234": {8, 10}, "254": {9, 10}, "351": {9, 9}, "352": {6, 9}, "353": {7, 9}, "358": {6, 10}, "359": {8, 9}, "370": {8, 8},
+	"371": {8, 8}, "372": {7, 8}, "380": {9, 9}, "381": {8, 9}, "385": {8, 9}, "420": {9, 9}, "421": {9, 9}, "852": {8, 8}, "880": {8, 10},
+	"886": {8, 9}, "961": {7, 8}, "962": {8, 9}, "965": {8, 8}, "966": {9, 9}, "968": {8, 8}, "971": {8, 9}, "972": {8, 9}, "973": {8, 8},
+	"974": {8, 8}, "977": {8, 10},
 }
 
 // intlPhoneEnd returns where the number that starts at start ends, given
@@ -129,11 +134,8 @@ func intlPhoneEnd(text string, start, end int) int {
 		if sep <= 0 {
 			return end // one run of digits, nothing to cut at
 		}
-		cc, national, ok := splitCallingCode(stripNonDigits(val))
-		most := nationalMax[cc]
-		if most > 0 && strings.Contains(val, "(0)") {
-			most++ // the trunk zero, which is not dialled from abroad
-		}
+		cc, national, ok := splitCallingCode(stripNonDigits(strings.Replace(val, "(0)", "", 1)))
+		most := nationalLen[cc][1]
 		cut := ok && most > 0 && len(national) > most
 		if end < len(text) && isAlnumByte(text[end]) || end+1 < len(text) && text[end] == ':' && isAlnumByte(text[end+1]) {
 			cut = true // the last digits are the start of something else
@@ -154,12 +156,20 @@ func parseIntlPhone(candidate string) (cc string, subscriber string, ok bool) {
 	if !strings.HasPrefix(candidate, "+") {
 		return "", "", false
 	}
-	digits := stripNonDigits(candidate[1:])
+	// Without the trunk zero, which is not dialled from abroad.
+	digits := stripNonDigits(strings.Replace(candidate[1:], "(0)", "", 1))
 	cc, rest, ok := splitCallingCode(digits)
 	if !ok {
 		return "", "", false
 	}
-	if len(rest) < minNationalDigits || len(rest) > maxNationalDigits {
+	least, most := minNationalDigits, maxNationalDigits
+	if n, ok := nationalLen[cc]; ok {
+		least, most = n[0], n[1]
+		if cc == "49" && rest[0] == '1' {
+			least = 10 // a mobile number
+		}
+	}
+	if len(rest) < least || len(rest) > most {
 		return "", "", false
 	}
 	if isDegenerateDigitRun(rest) {

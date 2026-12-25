@@ -319,7 +319,7 @@ func (s *Store) MintAndRegisterSpan(reals []string, types []EntityType, buildSpa
 			if genErr != nil {
 				return fmt.Errorf("mint token for %s: %w", types[i], genErr)
 			}
-			meta := entityMeta{EntityType: types[i], FirstSeen: time.Now().UTC()}
+			meta := entityMeta{EntityType: types[i].base(), FirstSeen: time.Now().UTC()}
 			metaBytes, jerr := json.Marshal(meta)
 			if jerr != nil {
 				return jerr

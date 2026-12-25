@@ -527,19 +527,14 @@ func TestIntlPhone_PreservesCountryCode(t *testing.T) {
 	if strings.Contains(out, "98123") || strings.Contains(out, "7946") {
 		t.Fatalf("real subscriber digits leaked: %q", out)
 	}
-	if !strings.Contains(out, "+91-555-") {
+	if !strings.Contains(out, "+91 555") {
 		t.Fatalf("expected the real India country code (+91) preserved, got %q", out)
 	}
-	if !strings.Contains(out, "+44-555-") {
+	if !strings.Contains(out, "+44 55") {
 		t.Fatalf("expected the real UK country code (+44) preserved, got %q", out)
 	}
-	// Detokenize restores the canonical E.164 form, not the original
-	// human spacing, a deliberate tradeoff; see intlPhoneDetector's doc
-	// comment (the store key has to be format-invariant for dedup, so
-	// the restored value is whatever was stored under that key).
-	back := e.Detokenize(out)
-	if !strings.Contains(back, "+919812345678") || !strings.Contains(back, "+442079460958") {
-		t.Fatalf("expected canonical E.164 numbers restored, got %q", back)
+	if back := e.Detokenize(out); back != in {
+		t.Fatalf("restored to %q", back)
 	}
 }
 
@@ -554,11 +549,11 @@ func TestIntlPhone_ConsistentAcrossTwoCalls(t *testing.T) {
 		t.Fatal(err)
 	}
 	extract := func(s string) string {
-		i := strings.Index(s, "+91-555-")
+		i := strings.Index(s, "+91 555")
 		if i == -1 {
 			t.Fatalf("no intl phone token found in %q", s)
 		}
-		return s[i : i+12]
+		return s[i : i+15]
 	}
 	if extract(first) != extract(second) {
 		t.Fatalf("same real number got different tokens across calls: %q vs %q", first, second)
@@ -611,7 +606,7 @@ func TestIntlPhone_OwnTokenIsNotReTokenized(t *testing.T) {
 	if again != out {
 		t.Fatalf("re-tokenizing already-tokenized text changed it:\n  first:  %q\n  second: %q", out, again)
 	}
-	if back := e.Detokenize(again); !strings.Contains(back, "+919812345678") {
+	if back := e.Detokenize(again); back != in {
 		t.Fatalf("expected the real number restored after a re-tokenize round trip, got %q", back)
 	}
 }
@@ -1761,8 +1756,8 @@ func TestPhone_ParenthesizedAreaCodeReplacedWhole(t *testing.T) {
 		}
 	}
 	out, _ := e.Tokenize("call (212) 734-2196 now")
-	if !strings.HasPrefix(out, "call ") || strings.Contains(out, "(") {
-		t.Errorf("expected both brackets replaced, got %q", out)
+	if e.Detokenize(out) != "call (212) 734-2196 now" || !strings.HasPrefix(out, "call (") {
+		t.Errorf("expected a placeholder in brackets, got %q", out)
 	}
 }
 

@@ -415,6 +415,11 @@ func (e *Engine) applyDetectionsOpen(text string, dets []Detection) (result stri
 		for i, lk := range d.Lookups {
 			reals[i] = lk.Real
 			types[i] = lk.Type
+			if lk.was != "" {
+				if _, ok := e.store.LookupToken(lk.was); ok {
+					reals[i] = lk.was
+				}
+			}
 		}
 		buildSpan := func(toks []string) string {
 			if d.Format != nil {
@@ -817,7 +822,7 @@ func (e *Engine) filterAllowed(dets []Detection, text string) []Detection {
 			if ip != nil && lk.Type == tokenstore.EntityIPNetwork {
 				continue // decided above
 			}
-			if matches(lk.Real) {
+			if matches(lk.Real) || lk.was != "" && matches(lk.was) {
 				allowed = true
 				break
 			}
@@ -1061,14 +1066,12 @@ var (
 // dedicated detokenizeXxx methods below) that a single fixed-shape
 // pattern can't express.
 var tokenPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`\b\d{3}-` + regexp.QuoteMeta(tokenstore.TokenPhonePrefix) + `\d{2}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenJWTPrefix) + `[0-9a-f]{8}\.[0-9a-f]{32}\.[0-9a-f]{32}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenBearerPrefix) + `[0-9a-f]{32}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenAWSKeyPrefix) + `[0-9A-F]{12}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenAWSSecretKeyPrefix) + `[0-9a-f]{32}`),
 	regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenPEMKeyBeginMarker) + `[0-9a-f]{48}` + regexp.QuoteMeta(tokenstore.TokenPEMKeyEndMarker)),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenMACPrefix) + `[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}`),
-	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenAadhaarPrefix) + `\d{4} \d{4}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenPANPrefix) + `\d{4}[A-Z]`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenGitHubPrefix) + `[0-9a-f]{32}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenGitLabPrefix) + `[0-9a-f]{16}`),
@@ -1302,7 +1305,10 @@ func (e *Engine) detokenizeText(text string) string {
 	text = e.detokenizeIPv4Tokens(text, dbg)
 	text = e.detokenizeDashedIPv4Tokens(text, dbg)
 	text = e.detokenizeIPv6Tokens(text, dbg)
+	text = e.detokenizeIntlPhones(text, dbg)
 	text = e.detokenizeIntlPhoneTokens(text, dbg)
+	text = e.detokenizeUSPhones(text, dbg)
+	text = e.detokenizeAadhaar(text, dbg)
 	text = e.detokenizeMACs(text, dbg)
 	mask := tokenPatternMask(text) // see detokenize_gate.go
 	if mask == 0 {

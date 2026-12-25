@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 
 	bolt "go.etcd.io/bbolt"
@@ -302,6 +303,37 @@ var randomTokenShapes = map[EntityType]func() string{
 	EntityPassword:          func() string { return TokenPasswordPrefix + randomHex(12) },
 }
 
+// intlPhoneTypePrefix begins the types IntlPhoneType returns.
+const intlPhoneTypePrefix = string(EntityIntlPhone) + "/"
+
+// IntlPhoneType is EntityIntlPhone for a number whose national part has n
+// digits: its placeholder has as many, "555" first, so that it can be
+// written the way the number is. Under seven digits there would be too few
+// placeholders, and it is EntityIntlPhone itself.
+func IntlPhoneType(n int) EntityType {
+	if n < 7 {
+		return EntityIntlPhone
+	}
+	return EntityType(intlPhoneTypePrefix + strconv.Itoa(n))
+}
+
+func (et EntityType) intlPhoneDigits() (int, bool) {
+	digits, ok := strings.CutPrefix(string(et), intlPhoneTypePrefix)
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.Atoi(digits)
+	return n, err == nil && n >= 7
+}
+
+// base is et as it is stored and shown.
+func (et EntityType) base() EntityType {
+	if _, ok := et.intlPhoneDigits(); ok {
+		return EntityIntlPhone
+	}
+	return et
+}
+
 // AllEntityTypes returns every entity type this package can mint a token
 // for, sorted so callers get a stable order.
 //
@@ -339,6 +371,9 @@ func nextToken(tx *bolt.Tx, et EntityType, existingTokens map[string]string, ipN
 		return nextIPNetwork(tx, existingTokens, ipNetworkLimit)
 	case EntityIPv6Network:
 		return nextIPv6Network(tx, existingTokens)
+	}
+	if n, ok := et.intlPhoneDigits(); ok {
+		return nextRandom(existingTokens, func() string { return "555" + randomDigits(n-3) })
 	}
 	shape, ok := randomTokenShapes[et]
 	if !ok {
