@@ -72,10 +72,7 @@ func (e *Engine) findIn(text string, established map[string]bool, encoded bool) 
 			if !startsWord(text, loc[0]) {
 				continue
 			}
-			var names []string
-			for _, m := range ldapLabelRe.FindAllStringSubmatch(run, -1) {
-				names = append(names, strings.ToLower(m[1]))
-			}
+			names, _, _ := ldapNames(run)
 			in, unknown, err := e.findIn(strings.Join(names, "."), established, false)
 			if err != nil {
 				return nil, nil, err

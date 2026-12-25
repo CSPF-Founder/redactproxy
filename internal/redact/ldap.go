@@ -2,6 +2,7 @@ package redact
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/CSPF-Founder/redactproxy/internal/debuglog"
@@ -15,8 +16,11 @@ import (
 // keeps its structure: "DC=corp,DC=tok<hex>,DC=com".
 
 const (
-	ldapDC    = `[Dd][Cc](?:\\{0,2}=|%3[Dd])`
-	ldapComma = `[ \t]*(?:\\{0,2},|%2[Cc])(?:[ \t]*|%20)`
+	// OpenSSL writes "DC = acme, DC = com", and in its old form
+	// "/DC=com/DC=acme". With spaces only in capitals: "dc = x, dc = y" is
+	// code.
+	ldapDC    = `(?:[Dd][Cc](?:\\{0,2}=|%3[Dd])|DC = )`
+	ldapComma = `[ \t]*(?:\\{0,2}[,/+]|%2[Cc])(?:[ \t]*|%20)`
 )
 
 var (
@@ -27,7 +31,30 @@ var (
 )
 
 func hasLDAPName(text string) bool {
-	return containsAny(text, "DC=", "dc=", "Dc=", `DC\`, `dc\`, "DC%3", "dc%3")
+	return containsAny(text, "DC=", "dc=", "Dc=", `DC\`, `dc\`, "DC%3", "dc%3", "DC = ")
+}
+
+// ldapNames returns the labels of an LDAP domain name and where they stand
+// in it, the most general last. A certificate may have them the other way
+// round, "DC=com, DC=acme"; reversed is set then.
+func ldapNames(run string) (names []string, at [][2]int, reversed bool) {
+	for _, m := range ldapLabelRe.FindAllStringSubmatchIndex(run, -1) {
+		names = append(names, strings.ToLower(run[m[2]:m[3]]))
+		at = append(at, [2]int{m[2], m[3]})
+	}
+	isDomain := func() bool {
+		_, _, ok := domainReplacement(strings.Join(names, "."))
+		return ok
+	}
+	if !isDomain() {
+		slices.Reverse(names)
+		if reversed = isDomain(); reversed {
+			slices.Reverse(at)
+		} else {
+			slices.Reverse(names)
+		}
+	}
+	return names, at, reversed
 }
 
 // startsWord reports whether text[at] is not in the middle of a word:
@@ -46,11 +73,7 @@ func (e *Engine) tokenizeLDAPNames(text string) (result string, kept []string, e
 			continue
 		}
 		run := text[loc[0]:loc[1]]
-		labels := ldapLabelRe.FindAllStringSubmatchIndex(run, -1)
-		names := make([]string, len(labels))
-		for i, m := range labels {
-			names[i] = strings.ToLower(run[m[2]:m[3]])
-		}
+		names, labels, reversed := ldapNames(run)
 		plain := strings.Join(names, ".")
 		out, k, err := e.tokenizeKept(plain)
 		if err != nil {
@@ -73,17 +96,22 @@ func (e *Engine) tokenizeLDAPNames(text string) (result string, kept []string, e
 			b.WriteString(whole)
 			continue
 		}
+		if reversed { // back to the order they are written in
+			slices.Reverse(names)
+			slices.Reverse(labels)
+			slices.Reverse(changed)
+		}
 		at := 0
 		for i, m := range labels {
 			if changed[i] == names[i] {
 				continue
 			}
 			label := changed[i]
-			if was := run[m[2]:m[3]]; was != strings.ToLower(was) && was == strings.ToUpper(was) {
+			if was := run[m[0]:m[1]]; was != strings.ToLower(was) && was == strings.ToUpper(was) {
 				label = strings.ToUpper(label) // restored in capitals
 			}
-			b.WriteString(run[at:m[2]] + label)
-			at = m[3]
+			b.WriteString(run[at:m[0]] + label)
+			at = m[1]
 		}
 		b.WriteString(run[at:])
 	}
