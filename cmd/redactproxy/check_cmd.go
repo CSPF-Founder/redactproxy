@@ -8,11 +8,13 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 
 	"github.com/CSPF-Founder/redactproxy/internal/redact"
@@ -199,8 +201,18 @@ func checkText(text string, compiled *rules.Compiled, diff bool, out, info io.Wr
 	if err != nil {
 		return false, err
 	}
-	// It holds the real values found, so failing to remove it is an error.
+	// It holds the real values found, so failing to remove it is an error,
+	// and it must go when the output is cut off or on Ctrl-C too.
 	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
+	signal.Ignore(syscall.SIGPIPE) // a closed pipe is a failed write, below
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(stop)
+	go func() {
+		<-stop
+		_ = os.RemoveAll(dir)
+		os.Exit(130)
+	}()
 	store, err := tokenstore.Open(filepath.Join(dir, "tokens.db"))
 	if err != nil {
 		return false, err
@@ -222,7 +234,9 @@ func checkText(text string, compiled *rules.Compiled, diff bool, out, info io.Wr
 	} else {
 		_, _ = w.WriteString(sent) // Flush reports a failed write
 	}
-	if err := w.Flush(); err != nil {
+	if err := w.Flush(); errors.Is(err, syscall.EPIPE) {
+		return false, nil // whoever read it has seen enough
+	} else if err != nil {
 		return false, err
 	}
 
