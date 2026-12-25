@@ -1,0 +1,67 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// wizardIn runs the wizard in dir with the given answers and returns what
+// it printed. No test reaches a provider.
+func wizardIn(t *testing.T, dir, answers string, args ...string) (string, error) {
+	t.Helper()
+	old := zaiKeyCheck
+	zaiKeyCheck = func(string, *zaiPlan) error { return nil }
+	defer func() { zaiKeyCheck = old }()
+	t.Chdir(dir)
+	in := filepath.Join(t.TempDir(), "in")
+	if err := os.WriteFile(in, []byte(answers), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	stdin := os.Stdin
+	os.Stdin = f
+	defer func() { os.Stdin = stdin }()
+	var werr error
+	out := captureStdout(t, func() { werr = runWizard(args) })
+	return out, werr
+}
+
+func write(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func read(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestWizard_NextStepNamesTheDataDir(t *testing.T) {
+	data := filepath.Join(t.TempDir(), "my data")
+	out, err := wizardIn(t, t.TempDir(), "acmebank\n\n\n", "--engagement", "e1", "--data-dir", data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `redactproxy --data-dir "`+data+`"`) {
+		t.Errorf("the next step starts another engagement's proxy:\n%s", out)
+	}
+	out, err = wizardIn(t, t.TempDir(), "\n\n", "--engagement", "e1", "--data-dir", data, "--listen", "127.0.0.1:8899")
+	if err != nil || !strings.Contains(out, "redactproxy --listen 127.0.0.1:8899 --data-dir ") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}

@@ -276,11 +276,14 @@ func runWizard(args []string) error {
 
 	fmt.Println()
 	fmt.Println("Next: start the proxy:")
-	if *listen == defaultListenAddr {
-		fmt.Println("  redactproxy")
-	} else {
-		fmt.Printf("  redactproxy --listen %s\n", *listen)
+	start := "redactproxy"
+	if *listen != defaultListenAddr {
+		start += " --listen " + *listen
 	}
+	if *dataDir != "" {
+		start += " --data-dir " + shellWord(*dataDir)
+	}
+	fmt.Println("  " + start)
 	fmt.Printf("(this folder now remembers engagement %s, so there's no need to pass --engagement again from here)\n", engagement)
 	if client.claudeCode() {
 		if wroteSettings {
@@ -1485,6 +1488,14 @@ func addNewBlockEntries(out io.Writer, cfg *rules.Config, entries []rules.Entry)
 		added++
 	}
 	return added
+}
+
+// shellWord is s as it can be typed in a shell.
+func shellWord(s string) string {
+	if strings.ContainsAny(s, " \t'\"$&;|<>()*?`\\") {
+		return strconv.Quote(s)
+	}
+	return s
 }
 
 func plural(n int) string {
