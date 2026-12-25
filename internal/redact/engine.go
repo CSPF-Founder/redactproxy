@@ -1475,7 +1475,9 @@ func (e *Engine) SafeFlushPoint(buf []byte) int {
 			n = min(n, len(buf)-len(tail)+loc[2])
 		}
 	}
-	return n
+	// What is held back may look like the end of a whole placeholder:
+	// "02-00-00-1F-26-DC" and then "DC = ...".
+	return e.KeepWholeSpans(buf, n)
 }
 
 const maxDefangedLen = 200
