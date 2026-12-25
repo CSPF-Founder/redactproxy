@@ -507,3 +507,30 @@ func TestReplies_ChatCompletions(t *testing.T) {
 		}
 	}
 }
+
+// A value the model repeated is recognized only later.
+func TestThinking_ValueRecognizedLater(t *testing.T) {
+	m := newModel(t)
+	m.reply = func([]byte) []block {
+		return []block{{typ: "thinking", text: "so Zebra!Lamp77 opened it, see notes.example.com", signature: "s1"}, {typ: "text", text: "done with Zebra!Lamp77"}}
+	}
+	p := startProxy(t, m, t.TempDir())
+	a := &agent{t: t, stream: true}
+	a.mustSay(p, "I tried Zebra!Lamp77 at site A")
+	a.mustSay(p, "go on")
+	if sent := m.thinkingSent(); sent[0] != "so Zebra!Lamp77 opened it, see notes.example.com" {
+		t.Fatalf("sent %q", sent)
+	}
+	m.secret = []string{"Zebra!Lamp77"}
+	m.reply = func([]byte) []block { return []block{{typ: "text", text: "ok"}} }
+	a.mustSay(p, "at site B password=Zebra!Lamp77")
+	a.mustSay(p, "and Zebra!Lamp77 at site C")
+	if sent := m.thinkingSent(); sent[0] != "" || strings.Count(p.log.String(), "without its text") != 1 {
+		t.Errorf("sent %q, log %s", sent, p.log)
+	}
+	// One placeholder in all three.
+	tok, _ := p.store.LookupToken("Zebra!Lamp77")
+	if tok == "" || strings.Count(string(m.body), tok) != 5 { // 3 of the user's, 2 replies
+		t.Errorf("%d of %q in %s", strings.Count(string(m.body), tok), tok, m.body)
+	}
+}
