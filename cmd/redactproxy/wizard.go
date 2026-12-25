@@ -67,13 +67,12 @@ func runWizard(args []string) error {
 		}
 		engagement = picked
 	}
-	if err := rememberEngagement(engagement); err != nil {
-		fmt.Printf("(couldn't remember this folder's engagement for next time: %v)\n", err)
-	}
-
 	path, err := rulesPathFor(*dataDir, engagement)
 	if err != nil {
 		return err
+	}
+	if err := rememberEngagement(engagement); err != nil {
+		fmt.Printf("(couldn't remember this folder's engagement for next time: %v)\n", err)
 	}
 
 	fmt.Printf("redactproxy setup wizard, engagement %q\n", engagement)

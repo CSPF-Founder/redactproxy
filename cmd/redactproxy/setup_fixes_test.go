@@ -148,3 +148,14 @@ func TestInsideFolder(t *testing.T) {
 		}
 	}
 }
+
+func TestWizard_BadNameChangesNothing(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, engagementMarkerFile), "eng-1\n")
+	if _, err := wizardIn(t, dir, "", "--engagement", "acme.com", "--data-dir", t.TempDir()); err == nil {
+		t.Fatal("a name with a dot was taken")
+	}
+	if got := read(t, filepath.Join(dir, engagementMarkerFile)); got != "eng-1\n" {
+		t.Errorf("the folder now remembers %q", got)
+	}
+}
