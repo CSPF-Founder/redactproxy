@@ -1514,6 +1514,9 @@ func (e *Engine) detokenizeIPv6Tokens(text string, dbg *debuglog.Logger) string 
 
 // detokenizeIPv6Token restores one IPv6 placeholder m, or returns m.
 func (e *Engine) detokenizeIPv6Token(m string, dbg *debuglog.Logger) string {
+	if _, to := trimIPv6(m); to < len(m) {
+		return e.detokenizeIPv6Token(m[:to], dbg) + m[to:] // a port after it
+	}
 	addr, err := netip.ParseAddr(m)
 	if err != nil {
 		return m // over-matched a trailing character or similar; not a fully valid address

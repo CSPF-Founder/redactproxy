@@ -19,3 +19,15 @@ func TestNmapLDAPDomain(t *testing.T) {
 	}
 	runLeakCases(t, same("Domain: 10., x", "see fig.com0. or not", "v1.app0.1"))
 }
+func TestIPv6JoinedToOther(t *testing.T) {
+	runLeakCases(t, []leakCase{
+		{"line number", "src/hosts.txt:7:2a03:2880:f12f:83::15 web01", []string{"2a03", "f12f"}, []string{"hosts.txt:7:fd00:c0de:", "::15 web01"}},
+		{"line and column", "src/hosts.txt:7:12:2a03:2880:f12f:83::15 web01", []string{"2a03"}, []string{"hosts.txt:7:12:fd00"}},
+		{"port", "tcp6 0 0 2a03:2880:f12f:83:face:b00c:1:25de:443 :::* LISTEN", []string{"2a03", "f12f"}, []string{":face:b00c:1:25de:443 :::*"}},
+		{"label", "addr:2001:db9:1:2::15", []string{"db9"}, []string{"addr:fd00:c0de:"}},
+		{"label of hex letters", "bad:2a03:2880:f12f:83::15", []string{"2a03"}, []string{"bad:fd00"}},
+		{"both", "a.txt:3:2a03:2880:f12f:83:face:b00c:1:25de:8080 x", []string{"2a03"}, []string{"a.txt:3:fd00", ":8080 x"}},
+		{"unique local", "x:9:fd12:3456:789a:1::5", []string{"3456"}, nil},
+	})
+	runLeakCases(t, same("12:30:45:123456", "a:1:2:3:4", "file.go:12:5: x", "std::vec::Vec", "::1", "sha256:12:34:56", "1:2:3:4:5:6:7:8:9"))
+}

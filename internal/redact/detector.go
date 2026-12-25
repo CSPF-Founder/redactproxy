@@ -1593,7 +1593,45 @@ func isPairGroups(v string) bool {
 // superficially similar (hex groups separated by colons) but is
 // syntactically invalid IPv6 (6 groups of exactly 2 hex digits, no valid
 // "::" compression), so it fails to parse and is skipped for free.
-var ipv6CandidateRe = regexp.MustCompile(`[0-9A-Fa-f:]{2,45}`)
+var ipv6CandidateRe = regexp.MustCompile(`[0-9A-Fa-f:]{2,64}`)
+
+// ipv6StartRe is how the addresses in use begin: global, unique local,
+// link-local, multicast, and NAT64.
+var ipv6StartRe = regexp.MustCompile(`(?i)^(?:[23][0-9a-f]{3}|f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]|ff[0-9a-f]{2}|64:ff9b):`)
+
+// isIPv6 reports whether s is an IPv6 address.
+func isIPv6(s string) bool {
+	addr, err := netip.ParseAddr(s)
+	return err == nil && addr.Is6()
+}
+
+// trimIPv6 returns the part of val that is the address, where a line
+// number, a column or a label stands before it ("hosts.txt:7:2a03:...") or
+// a port after it. val is returned whole if it is an address, unless it
+// begins as none does and one that does is inside.
+func trimIPv6(val string) (from, to int) {
+	if isIPv6(val) && (ipv6StartRe.MatchString(val) || strings.HasPrefix(val, "::")) {
+		return 0, len(val)
+	}
+	for from := 0; from < len(val); {
+		if rest := val[from:]; ipv6StartRe.MatchString(rest) {
+			if isIPv6(rest) {
+				return from, len(val)
+			}
+			// Eight groups and a port.
+			if i := strings.LastIndexByte(rest, ':'); i > 0 && len(rest)-i <= 6 &&
+				strings.Trim(rest[i+1:], "0123456789") == "" && isIPv6(rest[:i]) {
+				return from, from + i
+			}
+		}
+		i := strings.IndexByte(val[from:], ':')
+		if i < 0 {
+			break
+		}
+		from += i + 1
+	}
+	return 0, len(val)
+}
 
 // formatIPv6Groups renders an even-length byte slice as colon-separated
 // 4-hex-digit groups, e.g. formatIPv6Groups([]byte{0,0,0,0,0,0,0x12,0x34})
@@ -1657,6 +1695,8 @@ func (ipv6Detector) Detect(text string) ([]Detection, error) {
 				loc[1] = loc[0] + i + 1
 			}
 		}
+		from, to := trimIPv6(text[loc[0]:loc[1]])
+		loc[0], loc[1] = loc[0]+from, loc[0]+to
 		val := text[loc[0]:loc[1]]
 		if strings.Count(val, ":") < 2 {
 			continue
