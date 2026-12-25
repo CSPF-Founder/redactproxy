@@ -144,8 +144,9 @@ otherwise. The ones worth reacting to:
 - `allowlist category disabled: values normally exempted by this
   allowlist will now be redacted instead`: the inverted case, more gets
   redacted rather than less.
-- `rules.json reload failed; keeping previous rules active`: your edit
-  is invalid. Run `redactproxy rules validate` to see why. The proxy is
+- `rules.json could not be read again; the previous rules stay active`,
+  or `rules.json reload failed; keeping previous rules active`: the file
+  is damaged or gone, or your edit is invalid. Run `redactproxy rules validate` to see why. The proxy is
   still running on the last good ruleset.
 - `block entry marked "is_domain" doesn't look like a real domain`: a
   hand edit set `is_domain` on something that isn't one. It has fallen
