@@ -534,3 +534,32 @@ func TestThinking_ValueRecognizedLater(t *testing.T) {
 		t.Errorf("%d of %q in %s", strings.Count(string(m.body), tok), tok, m.body)
 	}
 }
+
+// A "connector_text" block has not been seen from Claude Code. If one
+// comes it is a signed text, like "thinking".
+func TestConnectorText(t *testing.T) {
+	m := newModel(t, "acmebank")
+	wrote := ""
+	m.reply = func(body []byte) []block {
+		if wrote == "" {
+			wrote = "about " + strings.Fields(gjson.GetBytes(body, "messages.0.content").String())[3]
+		}
+		return []block{{typ: "connector_text", text: wrote, signature: "s1"}, {typ: "text", text: "ok"}}
+	}
+	p := startProxy(t, m, t.TempDir())
+	a := &agent{t: t, stream: true}
+	if got := a.mustSay(p, replySecrets); got[0]["connector_text"] != "about db01.acmebank.com" || got[0]["signature"] != "s1" {
+		t.Errorf("the agent got %v", got)
+	}
+	a.messages = append(a.messages, map[string]any{"role": "assistant", "content": []any{
+		map[string]any{"type": "connector_text", "connector_text": "on db02.acmebank.com", "signature": "other"},
+		map[string]any{"type": "connector_text", "connector_text": "on db03.acmebank.com"},
+	}})
+	a.mustSay(p, "go on")
+	sent := gjson.GetBytes(m.body, "messages.1.content.0.connector_text").String()
+	unknown := gjson.GetBytes(m.body, "messages.2.content.0.connector_text").String()
+	unsigned := gjson.GetBytes(m.body, "messages.2.content.1.connector_text").String()
+	if sent != wrote || unknown != "" || !strings.HasPrefix(unsigned, "on db03.tok") {
+		t.Errorf("sent %q, %q, %q", sent, unknown, unsigned)
+	}
+}
