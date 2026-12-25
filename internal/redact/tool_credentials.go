@@ -123,14 +123,14 @@ func loginLinePasswords(text string) (out [][2]int) {
 // toolFlagRe is the password flag of a tool whose -p can only be a
 // password. The tool's name must stand on the same command line, since
 // -p is a port to nmap and ssh.
-var toolFlagRe = regexp.MustCompile(`\b(?:evil-winrm|netexec|nxc|crackmapexec|cme|smbmap|certipy(?:-ad)?|bloodhound-python|ldapdomaindump)(?:\.py)?[ \t](?:[^\n|;&]|\\\r?\n){0,400}?[ \t](?:-p|--?password)(?:[ \t]+|=)`)
+var toolFlagRe = regexp.MustCompile(`\b(?:evil-winrm|netexec|nxc|crackmapexec|cme|smbmap|certipy(?:-ad)?|bloodhound-python|ldapdomaindump|hydra|medusa|bloodyAD)(?:\.py)?[ \t](?:[^\n|;&]|\\\r?\n){0,400}?[ \t](?:-p|--?password)(?:[ \t]+|=)`)
 
 // wordListRe is a file of passwords given to -p.
 var wordListRe = regexp.MustCompile(`(?i)\.(?:txt|lst|list|dic|dict)$`)
 
 func toolFlagPasswords(text string) [][2]int {
 	// Searching for the names first is far cheaper than the pattern.
-	if !containsAny(text, "evil-winrm", "netexec", "nxc", "crackmapexec", "cme", "smbmap", "certipy", "bloodhound-python", "ldapdomaindump") {
+	if !containsAny(text, "evil-winrm", "netexec", "nxc", "crackmapexec", "cme", "smbmap", "certipy", "bloodhound-python", "ldapdomaindump", "hydra", "medusa", "bloodyAD") {
 		return nil
 	}
 	return shellPasswords(text, toolFlagRe)

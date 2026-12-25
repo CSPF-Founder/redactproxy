@@ -2783,8 +2783,8 @@ func (passwordDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
 	for _, m := range passwordKeyRe.FindAllStringIndex(text, -1) {
 		start, end, ok := passwordValueSpan(text, m[1])
-		if !ok {
-			continue
+		if !ok || strings.HasPrefix(text[start:end], `{\"`) {
+			continue // the second is JSON in a string: LAPS; see passwordForms
 		}
 		out = append(out, simpleDetection(start, end, text[start:end], tokenstore.EntityPassword))
 	}

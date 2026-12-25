@@ -64,6 +64,32 @@ var passwordForms = []passwordForm{
 	{[]string{" 7 "}, re(`(?i)\b(?:password|secret|key|key-string)[ \t]+7[ \t]+([0-9A-F]{6,})\b`), isHexSecret},
 	// SNMP community names.
 	{[]string{"snmp"}, re(`\bsnmp(?:walk|get|getnext|bulkwalk|bulkget|set|table|status|-check)\b[^\n|;&]{0,300}?\s-c[ \t]*` + formValue), isCommunity},
+	// secretsdump, for an account with reversible encryption.
+	{[]string{":CLEARTEXT:"}, re(`:CLEARTEXT:([^\r\n]+)`), nil},
+	// LAPS, old and new.
+	{[]string{"dmPwd", "dmpwd", "DMPWD"}, re(`(?i)\bms-mcs-admpwd["']?[ \t]*[:=][ \t]*(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s"'][^\r\n]*))`), nil},
+	{[]string{"LAPS-", "laps-"}, re(`(?i)\bmslaps-password\b[^\r\n]{0,300}?\\?"p\\?"[ \t]*:[ \t]*\\?"([^"\\\r\n]+)`), nil},
+	// kerbrute, hydra -V, nmap's brute scripts, Metasploit.
+	{[]string{"VALID LOGIN"}, re(`\bVALID LOGIN[^:\r\n]{0,20}:[ \t]+[^\s:]+:(\S+)`), nil},
+	{[]string{`- pass "`}, re(`"[ \t]+- pass "([^"\r\n]+)"`), nil},
+	{[]string{"Valid credentials"}, re(`(?:^|[\s|])[^\s:]+:(\S+)[ \t]+(?:=>|-)[ \t]+Valid credentials`), nil},
+	{[]string{"Success: '"}, re(`\bSuccess: '[^':\r\n]*:([^'\r\n]+)'`), nil},
+	{[]string{"SMBPass", "SMBPASS", "smbpass"}, re(`(?i)\bsmbpass(?:[ \t]+=>)?[ \t]+` + formValue), nil},
+	{[]string{"set ", "setg "}, re(`(?m)(?:^|[>;][ \t]*)setg?[ \t]+(?:PASSWORD|HttpPassword|DB_?PASS(?:WORD)?|BIND_?PASS(?:WORD)?)[ \t]+` + formValue), isLikelyPassword},
+	// pypykatz, mimikatz.
+	{[]string{"assword"}, re(`(?m)^[ \t]+password[ \t]+(\S+)[ \t]*\r?$`), isLikelyPassword},
+	{[]string{"Credential"}, re(`(?m)^[ \t]*Credential[ \t]*:[ \t]*(\S+)[ \t]*\r?$`), isLikelyPassword},
+	// Commands that set one.
+	{[]string{" user ", " USER ", " User "}, re(`(?i)\bnet1?(?:\.exe)?[ \t]+user[ \t]+(?:"[^"\r\n]+"|[^\s/"]\S*)[ \t]+(?:"([^"\r\n]+)"|([^\s/"*][^\s"]*))[ \t]+/(?:add|domain|active|y\b|expires|comment)`), nil},
+	{[]string{" user "}, re(`(?im)\bnet1?(?:\.exe)?[ \t]+user[ \t]+[^\s/"]\S*[ \t]+([^\s/"*]\S*)[ \t]*\r?$`), isLikelyPassword},
+	{[]string{"-newpass", "-new-pass", "-computer-pass", "-machine-pass"}, re(`(?:^|\s)--?(?:new-?pass(?:word)?|computer-pass|machine-pass)(?:[ \t]+|=)` + formValue), isOptionValue},
+	{[]string{"bloodyAD"}, re(`\bbloodyAD(?:\.py)?\b[^\r\n|;]{0,300}?[ \t]set password[ \t]+(?:'[^'\r\n]*'|"[^"\r\n]*"|\S+)[ \t]+` + formValue), nil},
+	{[]string{"net rpc"}, re(`\bnet rpc (?:user )?password[ \t]+(?:'[^'\r\n]*'|"[^"\r\n]*"|[^\s-]\S*)[ \t]+` + formValue), isOptionValue},
+	{[]string{"sexec", "SEXEC", "sExec"}, re(`(?i)\bpsexec(?:64)?(?:\.exe)?[ \t][^\r\n|]{0,300}?[ \t]-p[ \t]+` + formValue), isOptionValue},
+	{[]string{"/rp", "/RP"}, re(`(?i)\bschtasks(?:\.exe)?\b[^\r\n|]{0,500}?[ \t]/rp[ \t]+` + formValue), nil},
+	// What people write in descriptions and notes.
+	{[]string{"ass", "PASS", "pw", "PW"}, re(`(?im)(?:^|[,;(/"'])[ \t]*(?:pass|pw)[ \t]*:[ \t]*(\S+)`), isLikelyPassword},
+	{[]string{"ass", "PASS", "pw", "PW"}, re(`(?i)\b(?:default|temp|temporary|initial|new|old|current|domain|admin|local)[ \t]+(?:pass|password|pw|pwd)[ \t:=]+(\S+)`), isLikelyPassword},
 	// secretsdump's LSA secrets.
 	{[]string{"plain_password_hex:", "dpapi_"}, re(`\b(?:plain_password_hex|dpapi_(?:machine|user)key):(?:0x)?([0-9a-fA-F]{32,})\b`), isHexSecret},
 	{[]string{"otpauth:"}, re(`\botpauth://[^\s"'<>]*?[?&]secret=([A-Za-z2-7]{8,})`), nil},
@@ -131,6 +157,15 @@ func formPasswords(text string) (out [][2]int) {
 		}
 	}
 	return out
+}
+
+// isLikelyPassword is for a place where another word can stand as well: the
+// value has to look like a password.
+func isLikelyPassword(val string) bool { return looksLikePassword(val, false, inSentence) }
+
+// isOptionValue leaves out a variable, and the next option.
+func isOptionValue(val string) bool {
+	return isLiteralPassword(val) && val[0] != '-' && !variableRe.MatchString(val)
 }
 
 // isTemplateVar matches a variable of a template: "{password}", "%s".
