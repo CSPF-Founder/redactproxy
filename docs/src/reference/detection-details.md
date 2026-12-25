@@ -60,10 +60,11 @@ An unquoted password (`password=...`) may be missed or only partly found:
   with `/` for a path, unless it has a digit, a symbol and no second `/`;
 - one that contains `;`, `&`, `,`, `<`, `>`, a space, or a `)`, `]` or
   `}` without its opening bracket, is taken to end there;
-- one made only of letters (`changeme`) is taken for a name in code.
+- one made only of letters (`changeme`) is taken for a name in code, unless
+  they are clearly random.
 
-In quotes these are found (`password="Win;ter,2025"`), but not a leading
-`$` or `/`.
+In quotes these are found (`password="Win;ter,2025"`), but the first point
+stays the same.
 
 In a link (`https://bob:...@host`, any scheme) and in a database
 connection string, the password is replaced whatever it looks like. Its
