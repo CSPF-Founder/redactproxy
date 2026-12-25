@@ -108,3 +108,25 @@ func TestSwitch_OpenCodeByHand(t *testing.T) {
 		t.Errorf("never finishes: upstream %q", f.upstream())
 	}
 }
+
+func TestSwitch_ManualProviderClearsTheAnthropicKey(t *testing.T) {
+	f := newFolder(t)
+	out := f.wizard(upTo("1") + "3\ny\nhttps://llm.acmebank.com\n\n\n" + yes)
+	if !strings.Contains(f.file(claudeSettings), `"ANTHROPIC_API_KEY": ""`) {
+		t.Errorf("an inherited Anthropic key would go to the provider: %s\n%s", f.file(claudeSettings), out)
+	}
+	// Another provider's token does not go along.
+	f = newFolder(t)
+	f.wizard(upTo("1") + "2\nzai-secret-1\n" + yes)
+	f.wizard(upTo("1") + "3\ny\nhttps://llm.acmebank.com\n\n\n" + yes)
+	if s := f.file(claudeSettings); strings.Contains(s, "zai-secret-1") || !strings.Contains(s, `"ANTHROPIC_API_KEY": ""`) {
+		t.Errorf("settings: %s", s)
+	}
+	// The same provider again keeps its key.
+	f = newFolder(t)
+	f.wizard(upTo("1") + "3\ny\nhttps://llm.acmebank.com\nacme-secret-1\nn\n\n" + yes)
+	f.wizard(upTo("1") + "3\ny\nhttps://llm.acmebank.com\n\n\n" + yes)
+	if s := f.file(claudeSettings); !strings.Contains(s, "acme-secret-1") {
+		t.Errorf("the key is gone: %s", s)
+	}
+}

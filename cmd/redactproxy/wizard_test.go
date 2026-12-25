@@ -540,8 +540,9 @@ func TestOfferProviderSettings_Manual_BlankTokenPreservesExistingAuth(t *testing
 	if _, ok := env["ANTHROPIC_AUTH_TOKEN"]; ok {
 		t.Fatalf("expected no ANTHROPIC_AUTH_TOKEN in envSet when no token was typed, got %+v", env)
 	}
-	if _, ok := env["ANTHROPIC_API_KEY"]; ok {
-		t.Fatalf("expected no ANTHROPIC_API_KEY in envSet when no token was typed, got %+v", env)
+	// The folder has none of its own, so an inherited one is shut out.
+	if v, ok := env["ANTHROPIC_API_KEY"]; !ok || v != "" {
+		t.Fatalf("expected ANTHROPIC_API_KEY blanked, got %+v", env)
 	}
 	for _, k := range remove {
 		if k == "ANTHROPIC_AUTH_TOKEN" || k == "ANTHROPIC_API_KEY" {

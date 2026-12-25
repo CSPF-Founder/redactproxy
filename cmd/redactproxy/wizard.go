@@ -687,7 +687,7 @@ func offerProviderSettingsFor(r *bufio.Reader, currentUpstream string, client cl
 		if !client.claudeCode() {
 			return offerUpstreamURLOnly(r, currentUpstream), nil, nil, nil
 		}
-		upstream, envSet, envRemove = offerManualProviderSettings(r)
+		upstream, envSet, envRemove = offerManualProviderSettings(r, currentUpstream)
 		return upstream, envSet, envRemove, nil
 	default:
 		return "", nil, providerEnvKeys, nil
@@ -827,10 +827,10 @@ func removeStrings(all []string, exclude ...string) []string {
 // or they'd rather just see the shape of what's needed), fall back to a
 // placeholder skeleton to fill in by hand later (see
 // offerManualSkeletonSettings).
-func offerManualProviderSettings(r *bufio.Reader) (upstream string, envSet map[string]string, envRemove []string) {
+func offerManualProviderSettings(r *bufio.Reader, currentUpstream string) (upstream string, envSet map[string]string, envRemove []string) {
 	fmt.Println("Manual / another provider.")
 	if promptYesNo(r, "Enter its base URL, API key, and model names now?", true) {
-		return offerManualInteractiveSettings(r)
+		return offerManualInteractiveSettings(r, currentUpstream)
 	}
 	return offerManualSkeletonSettings()
 }
@@ -842,7 +842,7 @@ func offerManualProviderSettings(r *bufio.Reader) (upstream string, envSet map[s
 // validates the URL and asks rather than assumes which auth header
 // applies (see offerProviderSettings' doc comment for why guessing that
 // would be worse than asking).
-func offerManualInteractiveSettings(r *bufio.Reader) (upstream string, envSet map[string]string, envRemove []string) {
+func offerManualInteractiveSettings(r *bufio.Reader, currentUpstream string) (upstream string, envSet map[string]string, envRemove []string) {
 	fmt.Println("Enter the provider's Anthropic-Messages-API-compatible base URL:")
 	var providerURL string
 	for {
@@ -873,14 +873,11 @@ func offerManualInteractiveSettings(r *bufio.Reader) (upstream string, envSet ma
 
 	// See offerProviderSettings' doc comment for why the auth-header
 	// choice is asked rather than assumed, and why the unused one is
-	// blanked rather than left alone, but only when a NEW token was
-	// actually typed. Same constraint as offerZAISettings: with no new
-	// credential given, there's no way to know here which of
-	// ANTHROPIC_AUTH_TOKEN/ANTHROPIC_API_KEY the operator's already-
-	// working config actually uses (that was itself a choice made on
-	// an earlier run), so touching either risks deleting the real one:
-	// "no token typed" means "don't touch auth at all this run," not
-	// "guess, or default to blanking."
+	// blanked rather than left alone. With no token typed, this folder's
+	// own are kept if they are this provider's, from an earlier run. Those
+	// of another provider must not go to this one, and neither must an
+	// ANTHROPIC_API_KEY set outside this folder, so it is always blanked
+	// unless it holds the provider's key.
 	env := map[string]string{}
 	preserveAuthKeys := false
 	if token != "" {
@@ -891,9 +888,15 @@ func offerManualInteractiveSettings(r *bufio.Reader) (upstream string, envSet ma
 			env["ANTHROPIC_API_KEY"] = token
 			env["ANTHROPIC_AUTH_TOKEN"] = ""
 		}
-	} else {
-		fmt.Println("(no token entered, leaving this folder's existing auth settings untouched)")
+	} else if strings.TrimRight(providerURL, "/") == strings.TrimRight(currentUpstream, "/") {
+		fmt.Println("(no token entered, keeping this folder's existing one)")
 		preserveAuthKeys = true
+		if existingClaudeEnv("ANTHROPIC_API_KEY") == "" {
+			env["ANTHROPIC_API_KEY"] = ""
+		}
+	} else {
+		fmt.Println("(no token entered: set ANTHROPIC_AUTH_TOKEN in .claude/settings.local.json before you start)")
+		env["ANTHROPIC_API_KEY"] = ""
 	}
 
 	fmt.Println("Model name this provider expects, used for the main session model")
@@ -1598,6 +1601,20 @@ func claudeSettingsFit(cwd, upstream string) bool {
 		return token != ""
 	}
 	return false
+}
+
+// existingClaudeEnv returns an environment value of this folder's Claude
+// Code settings, or "".
+func existingClaudeEnv(name string) string {
+	data, err := os.ReadFile(filepath.Join(".claude", "settings.local.json"))
+	var s struct {
+		Env map[string]any `json:"env"`
+	}
+	if err != nil || json.Unmarshal(data, &s) != nil {
+		return ""
+	}
+	v, _ := s.Env[name].(string)
+	return v
 }
 
 // claudeSettingsThroughProxy reports whether cwd's Claude Code settings
