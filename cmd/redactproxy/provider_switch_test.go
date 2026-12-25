@@ -130,3 +130,29 @@ func TestSwitch_ManualProviderClearsTheAnthropicKey(t *testing.T) {
 		t.Errorf("the key is gone: %s", s)
 	}
 }
+
+func TestSwitch_AsksBeforeRemovingTheAnthropicKey(t *testing.T) {
+	f := newFolder(t)
+	f.wizard(upTo("2") + "1\n" + "y\nsk-ant-secret1\n" + yes)
+	before := f.file("opencode.json")
+	if !strings.Contains(before, "sk-ant-secret1") {
+		t.Fatalf("no key to lose: %s", before)
+	}
+	out := f.wizard(upTo("2") + "2\n1\n1\nkey-1\nn\n" + yes)
+	if f.file("opencode.json") != before || f.upstream() != "" {
+		t.Errorf("changed after No: %s\n%s", f.file("opencode.json"), out)
+	}
+	if strings.Contains(out, "sk-ant-secret1") {
+		t.Error("the key is printed")
+	}
+	f.wizard(upTo("2") + "2\n1\n1\nkey-1\ny\n" + yes)
+	if s := f.file("opencode.json"); strings.Contains(s, "sk-ant-secret1") || f.upstream() != zaiUpstreamURL {
+		t.Errorf("not switched after Yes: %s", s)
+	}
+	entries, _ := os.ReadDir(f.dir)
+	for _, e := range entries {
+		if data, _ := os.ReadFile(filepath.Join(f.dir, e.Name())); strings.Contains(string(data), "sk-ant-secret1") {
+			t.Errorf("%s holds a copy of the key", e.Name())
+		}
+	}
+}

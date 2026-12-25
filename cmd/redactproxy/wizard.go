@@ -1542,6 +1542,15 @@ func checkProviderSwitch(r *bufio.Reader, cwd, listen, current, upstream string,
 		fmt.Println("engagement for one of them. No agent was changed.")
 		return true
 	}
+	if client.openCode() && upstream == zaiUpstreamURL && openCodeHoldsAnthropicKey(cwd, listen) {
+		fmt.Println()
+		fmt.Println("opencode.json holds an Anthropic API key. Switching OpenCode to z.ai removes it, and")
+		fmt.Println("no copy is kept.")
+		if !promptYesNo(r, "Remove it and switch?", false) {
+			fmt.Println("NOT switched. No agent was changed.")
+			return true
+		}
+	}
 	return false
 }
 

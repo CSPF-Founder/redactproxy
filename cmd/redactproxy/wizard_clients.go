@@ -676,6 +676,25 @@ func openCodeFits(r *bufio.Reader, cwd, listen, upstream string) bool {
 	return true
 }
 
+// openCodeHoldsAnthropicKey reports whether cwd's opencode.json has an
+// Anthropic key that writeOpenCodeConfig would remove with its provider.
+func openCodeHoldsAnthropicKey(cwd, listen string) bool {
+	data, err := os.ReadFile(filepath.Join(cwd, "opencode.json"))
+	var cfg struct {
+		Provider map[string]struct {
+			Options struct {
+				BaseURL string `json:"baseURL"`
+				APIKey  string `json:"apiKey"`
+			} `json:"options"`
+		} `json:"provider"`
+	}
+	if err != nil || json.Unmarshal(data, &cfg) != nil || fileExists(filepath.Join(cwd, "opencode.jsonc")) {
+		return false
+	}
+	o := cfg.Provider[openCodeAnthropicProvider].Options
+	return o.APIKey != "" && pointsAt(o.BaseURL, listen)
+}
+
 // openCodeThroughProxy reports whether cwd's OpenCode config has any
 // provider pointing at this proxy at listen.
 func openCodeThroughProxy(cwd, listen string) bool {
