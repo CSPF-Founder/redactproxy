@@ -63,6 +63,7 @@ func TestAadhaar_KeepsItsSpelling(t *testing.T) {
 	runLeakCases(t, []leakCase{
 		{"labelled", "UID: 917618646444", []string{"917618646444"}, nil},
 		{"in JSON", `{"aadhaar_no":"917618646444"}`, []string{"917618646444"}, nil},
+		{"in a diff", "+2345 6789 0124\n+2345-6789-0124", []string{"2345", "6789", "0124"}, []string{"+"}},
 		{"in a table", "| name | aadhaar | 917618646444 |", []string{"917618646444"}, nil},
 	})
 }
@@ -70,7 +71,7 @@ func TestAadhaar_KeepsItsSpelling(t *testing.T) {
 func TestUSPhone_KeepsItsSpelling(t *testing.T) {
 	checkSpellings(t, "US", "415-732-2671", "(415) 732-2671", "415.732.2671", "+1 415-732-2671", "+1.4157322671", "+14157322671", "415 732 2671", "+1 (415) 732-2671", "(415)732-2671")
 	runLeakCases(t, []leakCase{
-		{"joined to a word", "Tel(415) 732-2671", []string{"732", "2671"}, []string{"Tel("}},
+		{"joined to a word", "Tel(415) 732-2671", []string{"732-2", "2671"}, []string{"Tel("}},
 		{"as an argument", "dial(415-732-5420)", []string{"732", "5420"}, []string{"dial("}},
 	})
 	runLeakCases(t, same("for p in 139 445 3389", "135\n139\n445\n5985", "200 512 1024", "443 445 3389", "ports 139 443 445 3389 5985", "415-732\n2671", "123-456-7890", "+1000 200 3000", "256 512 1024 2048"))

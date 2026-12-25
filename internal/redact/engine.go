@@ -541,7 +541,7 @@ func (e *Engine) applyDetectionsOpen(text string, dets []Detection) (result stri
 func (e *Engine) asFirstSeen(d Detection, text string) Detection {
 	real, typ := d.Lookups[0].Real, d.Lookups[0].Type
 	if !strings.Contains(real, "@") {
-		return d
+		return e.numberAsFirstSeen(d, text[d.Start:d.End])
 	}
 	token, ok := e.store.LookupToken(real)
 	if !ok {

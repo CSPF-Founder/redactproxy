@@ -1944,6 +1944,9 @@ func (intlPhoneDetector) Detect(text string) ([]Detection, error) {
 		if writtenDateRe.MatchString(val) || plusIPv4Re.MatchString(val) {
 			continue
 		}
+		if (loc[0] == 0 || strings.IndexByte(" \t\n", text[loc[0]-1]) >= 0) && isSpacedAadhaar(val[1:]) {
+			continue // a diff's "+" in front of another number
+		}
 		real, typ := "+"+cc+subscriber, tokenstore.IntlPhoneType(len(subscriber))
 		if typ == tokenstore.EntityIntlPhone {
 			real = val // too short for a placeholder of its length

@@ -30,6 +30,49 @@ func fillDigits(like, digits string) string {
 
 func isDigitByte(c byte) bool { return c >= '0' && c <= '9' }
 
+// isNumberType reports whether values of t are written in many ways, and so
+// are their placeholders.
+func isNumberType(t tokenstore.EntityType) bool {
+	switch t.Base() {
+	case tokenstore.EntityPhone, tokenstore.EntityIntlPhone, tokenstore.EntityAadhaar, tokenstore.EntityCard, tokenstore.EntityIBAN, tokenstore.EntitySSN, tokenstore.EntityMAC:
+		return true
+	}
+	return false
+}
+
+// numberTokenRe matches the placeholders of those types.
+var numberTokenRe = regexp.MustCompile(`^(?:GB)?[0-9a-f][0-9a-f:. -]*$`)
+
+// numberAsFirstSeen is asFirstSeen for a number that is a password too, or
+// a password that is a number too.
+func (e *Engine) numberAsFirstSeen(d Detection, written string) Detection {
+	lk := d.Lookups[0]
+	if len(d.Lookups) != 1 || isHostType(lk.Type) {
+		return d
+	}
+	if !isNumberType(lk.Type) {
+		token, ok := e.store.LookupToken(lk.Real)
+		if !ok || d.Format != nil || lk.Real != written || !numberTokenRe.MatchString(token) || strings.ContainsAny(token, "GB:") {
+			return d
+		}
+		d.Format = func(tokens []string) string {
+			if cc, _, ok := parseIntlPhone(written); ok && strings.HasPrefix(tokens[0], tokenstore.TokenIntlPhonePrefix) {
+				return "+" + cc + "-" + tokens[0]
+			}
+			return fillDigits(written, stripNonDigits(tokens[0]))
+		}
+		return d
+	}
+	for _, key := range []string{lk.was, lk.Real} {
+		if token, ok := e.store.LookupToken(key); ok && !numberTokenRe.MatchString(token) {
+			// The placeholder stands for the value as it was written there.
+			// Another spelling has one of its own.
+			return Detection{Start: d.Start, End: d.End, Lookups: []lookup{{Real: written, Type: tokenstore.EntityPassword}}}
+		}
+	}
+	return d
+}
+
 // --- US and Canada -------------------------------------------------------
 
 // canonicalUS is how a US number is stored, a form nobody writes.
@@ -188,6 +231,15 @@ func (e *Engine) detokenizeIntlPhones(text string, dbg *debuglog.Logger) string 
 
 // aadhaarCueRe is a word that says what a number is.
 var aadhaarCueRe = regexp.MustCompile(`(?i)aadha|uidai|\buid\b|आधार`)
+
+// isSpacedAadhaar reports whether val is an Aadhaar number in three groups.
+func isSpacedAadhaar(val string) bool {
+	if len(val) < 14 || isDigitByte(val[4]) {
+		return false
+	}
+	dets, err := (aadhaarDetector{}).Detect(val)
+	return err == nil && len(dets) == 1 && dets[0].Start == 0 && dets[0].End == len(val)
+}
 
 // aadhaarPlaceholderRe is an Aadhaar placeholder in any spelling.
 var aadhaarPlaceholderRe = regexp.MustCompile(strings.TrimSpace(tokenstore.TokenAadhaarPrefix) + `[ \x{00A0}-]?\d{4}[ \x{00A0}-]?\d{4}`)
