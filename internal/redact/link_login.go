@@ -25,6 +25,9 @@ import (
 // maxLinkLogin is how far a login is read.
 const maxLinkLogin = 2048
 
+// maxAts is how many "@" are tried as the one before the host.
+const maxAts = 20
+
 type linkLogin struct {
 	user, pass, host [2]int // host without its port
 }
@@ -78,6 +81,9 @@ func kindOfLink(text string, i int) linkKind {
 // portNumbers are the usual ports of a dataLink.
 var portNumbers = wordSet(`21 389 636 990 1433 3268 3269 3306 3307 5432 5433 5671 5672 6379 6380 6432 26379 27017 27018 27019`)
 
+// webPorts are the usual ones of web servers.
+var webPorts = wordSet(`80 81 443 591 3000 3001 3002 3003 3030 4000 4200 4443 5000 5001 5173 5601 6443 7000 7001 7080 7443 8000 8001 8008 8010 8080 8081 8082 8083 8086 8088 8090 8123 8161 8181 8200 8443 8500 8834 8888 9000 9001 9080 9090 9200 9443 9999 10000 10443 15672`)
+
 // isPort reports whether digits, behind user and with rest behind them, are
 // the port of a host and not the start of a password.
 func isPort(kind linkKind, user, digits, rest string) bool {
@@ -90,6 +96,13 @@ func isPort(kind linkKind, user, digits, rest string) bool {
 	path, _, _ := strings.Cut(rest[1:], "@")
 	switch rest[0] {
 	case '/', '?', '\\':
+		if kind == webLink && rest[0] == '/' && path != "" && !webPorts[digits] && !strings.ContainsAny(path, "/?=") {
+			// "https://bob:2024/Winter@portal.acmebank.com"
+			host := rest[1+len(path):]
+			if end := linkHostEnd(host, 1); end > 0 && strings.Contains(host[:end], ".") {
+				return false
+			}
+		}
 		return kind == webLink || portNumbers[digits] || strings.Contains(path, "=")
 	case '#':
 		return strings.HasPrefix(path, "/")
@@ -129,12 +142,14 @@ func looseLogin(kind linkKind, run string, colon int) int {
 	if isHostName(user) || kind == webLink && strings.HasPrefix(user, "git@") {
 		return -1
 	}
-	first := -1
-	for i := colon + 1; i+1 < len(run); i++ {
+	before, _, slash := strings.Cut(run[colon+1:], "/")
+	port := slash && variableRe.MatchString(before)
+	first, tries := -1, 0
+	for i := colon + 1; i+1 < len(run) && tries < maxAts; i++ {
 		if run[i] != '@' {
 			continue
 		}
-		if path, _, ok := strings.Cut(run[colon+1:i], "/"); ok && variableRe.MatchString(path) {
+		if tries++; port && i > colon+1+len(before) {
 			return -1 // "http://app:$PORT/@x"
 		}
 		if templateHostRe.MatchString(run[i+1:]) {
@@ -160,6 +175,9 @@ func looseHostEnd(run string, i int) int {
 func parseLinkLogin(text string, start int, kind linkKind) (l linkLogin, ok bool) {
 	end := start
 	for end < len(text) && end-start < maxLinkLogin && strings.IndexByte(" \t\r\n\"'", text[end]) < 0 {
+		if text[end] == ':' && strings.HasPrefix(text[end:], "://") {
+			break // the next link
+		}
 		end++
 	}
 	run := text[start:end]
@@ -190,11 +208,12 @@ func parseLinkLogin(text string, start int, kind linkKind) (l linkLogin, ok bool
 	if digits := run[colon+1 : digitsAfter(run, colon+1)]; digits != "" && isPort(kind, user, digits, run[colon+1+len(digits):]) {
 		return l, false
 	}
-	best := -1
-	for i := colon + 1; i < len(run); i++ {
+	best, tries := -1, 0
+	for i := colon + 1; i < len(run) && tries < maxAts; i++ {
 		if run[i] != '@' {
 			continue
 		}
+		tries++
 		e := linkHostEnd(run, i+1)
 		if e < 0 {
 			continue // an "@" of the password's own

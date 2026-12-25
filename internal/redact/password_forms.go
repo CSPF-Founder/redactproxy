@@ -27,82 +27,83 @@ type passwordForm struct {
 	needles []string // one of these is in the text, or find is not run
 	find    submatches
 	accept  func(val string) bool // nil: isLiteralPassword
+	note    bool                  // stands in a sentence, whose "." is not part of it
 }
 
 var passwordForms = []passwordForm{
 	// WordPress and other PHP: define('DB_PASSWORD', 'x'), keys and salts.
-	{[]string{"define"}, re(`\bdefine\(\s*['"][A-Z0-9_]*(?:PASSWORD|PASSWD|PASS|SECRET|_KEY|_SALT)['"]\s*,\s*(?:'([^'\n]{4,200})'|"([^"\n]{4,200})")`), isConfigSecret},
+	{[]string{"define"}, re(`\bdefine\(\s*['"][A-Z0-9_]*(?:PASSWORD|PASSWD|PASS|SECRET|_KEY|_SALT)['"]\s*,\s*(?:'([^'\n]{4,200})'|"([^"\n]{4,200})")`), isConfigSecret, false},
 	// .netrc.
-	{[]string{"login"}, re(`\b(?:machine\s+\S+|default)\s+login\s+\S+\s+(?:account\s+\S+\s+)?password[ \t]+(\S+)`), nil},
+	{[]string{"login"}, re(`\b(?:machine\s+\S+|default)\s+login\s+\S+\s+(?:account\s+\S+\s+)?password[ \t]+(\S+)`), nil, false},
 	// Windows: xfreerdp /p:x, cmdkey /pass:x; rdesktop -p x.
-	{[]string{"/p"}, re(`(?i)\b(?:[xw]freerdp3?|rdesktop|cmdkey|runas|mstsc)(?:\.exe)?\b[^\n]{0,400}?\s/p(?:ass(?:word)?)?:` + formValue), nil},
-	{[]string{"rdesktop"}, re(`\brdesktop\b[^\n|;&]{0,300}?\s-p[ \t]+` + formValue), nil},
+	{[]string{"/p"}, re(`(?i)\b(?:[xw]freerdp3?|rdesktop|cmdkey|runas|mstsc)(?:\.exe)?\b[^\n]{0,400}?\s/p(?:ass(?:word)?)?:` + formValue), nil, false},
+	{[]string{"rdesktop"}, re(`\brdesktop\b[^\n|;&]{0,300}?\s-p[ \t]+` + formValue), nil, false},
 	// Samba: -U user%x.
-	{[]string{"-U", "--user"}, re(`\b(?:smbclient|rpcclient|samba-tool|net|smbget|smbcacls|smbtree|wbinfo|ldbsearch)\b[^\n|;&]{0,400}?\s(?:-U|--user(?:name)?)[ \t=]*['"]?[^\s%'"]+%([^\s'"]+)`), nil},
+	{[]string{"-U", "--user"}, re(`\b(?:smbclient|rpcclient|samba-tool|net|smbget|smbcacls|smbtree|wbinfo|ldbsearch)\b[^\n|;&]{0,400}?\s(?:-U|--user(?:name)?)[ \t=]*['"]?[^\s%'"]+%([^\s'"]+)`), nil, false},
 	// net use \\h\s x /user:u, and /user:u x.
-	{[]string{"/user:", "/USER:", "/User:"}, re(`(?i)\bnet(?:\.exe)?\s+use\s+(?:(?:[a-z]:|\*)\s+)?\\{2,8}[^\s]+\s+(?:'([^'\n]+)'|"([^"\n]+)"|([^\s/'"*][^\s'"]*))\s+/user:`), nil},
-	{[]string{"/user:", "/USER:", "/User:"}, re(`(?i)\bnet(?:\.exe)?\s+use\b[^\n|&]{0,300}?\s/user:\S+[ \t]+(?:'([^'\n]+)'|"([^"\n]+)"|([^\s/'"*][^\s'"&|]*))`), nil},
+	{[]string{"/user:", "/USER:", "/User:"}, re(`(?i)\bnet(?:\.exe)?\s+use\s+(?:(?:[a-z]:|\*)\s+)?\\{2,8}[^\s]+\s+(?:'([^'\n]+)'|"([^"\n]+)"|([^\s/'"*][^\s'"]*))\s+/user:`), nil, false},
+	{[]string{"/user:", "/USER:", "/User:"}, re(`(?i)\bnet(?:\.exe)?\s+use\b[^\n|&]{0,300}?\s/user:\S+[ \t]+(?:'([^'\n]+)'|"([^"\n]+)"|([^\s/'"*][^\s'"&|]*))`), nil, false},
 	// PowerShell.
-	{[]string{"ecureString", "ecurestring"}, re(`(?i)\bConvertTo-SecureString\s+(?:-(?:String|AsPlainText|Force)\s+)*(?:'([^'\n]{4,200})'|"([^"$\n]{4,200})")`), nil},
+	{[]string{"ecureString", "ecurestring"}, re(`(?i)\bConvertTo-SecureString\s+(?:-(?:String|AsPlainText|Force)\s+)*(?:'([^'\n]{4,200})'|"([^"$\n]{4,200})")`), nil, false},
 	// Windows autologon, as reg query and secretsdump print it.
-	{[]string{"DefaultPassword"}, re(`(?i)\bDefaultPassword[ \t]+REG_SZ[ \t]+(\S[^\r\n]*)`), nil},
-	{[]string{"DefaultPassword"}, re(`\[\*\] DefaultPassword[ \t]*\r?\n(?:\(Unknown User\)|[^\s:]{1,100}):([^\r\n]+)`), nil},
+	{[]string{"DefaultPassword"}, re(`(?i)\bDefaultPassword[ \t]+REG_SZ[ \t]+(\S[^\r\n]*)`), nil, false},
+	{[]string{"DefaultPassword"}, re(`\[\*\] DefaultPassword[ \t]*\r?\n(?:\(Unknown User\)|[^\s:]{1,100}):([^\r\n]+)`), nil, false},
 	// netsh wlan show profile key=clear.
-	{[]string{"Key Content"}, re(`\bKey Content[ \t]*:[ \t]*(\S[^\r\n]*)`), nil},
+	{[]string{"Key Content"}, re(`\bKey Content[ \t]*:[ \t]*(\S[^\r\n]*)`), nil, false},
 	// curl -u user:x, quoted as a whole or not, also on an indented next line.
-	{[]string{"curl"}, curlLogin, nil},
+	{[]string{"curl"}, curlLogin, nil, false},
 	// mysql -px, with nothing between.
-	{[]string{"mysql", "mariadb"}, re(`\b(?:mysql(?:dump|admin|import|show)?|mariadb(?:-dump)?)\b[^\n|;&]{0,400}?\s-p` + formValue), nil},
+	{[]string{"mysql", "mariadb"}, re(`\b(?:mysql(?:dump|admin|import|show)?|mariadb(?:-dump)?)\b[^\n|;&]{0,400}?\s-p` + formValue), nil, false},
 	// .pgpass: host:port:database:user:x, on PostgreSQL's ports.
-	{[]string{":54", ":64", "*:"}, re(`(?m)(?:^|[\s="'>|` + "`" + `])(?:[\w.-]+|\*):(?:54\d\d|6432|\*):[^\s:]+:[^\s:]+:((?:\\.|[^\s\\"'<>|` + "`" + `]){1,200})`), isPgpass},
-	{[]string{"jdbc:oracle"}, re(`\bjdbc:oracle:(?:thin|oci8?):[^/\s'"@]+/([^@\s'"]+)@`), nil},
+	{[]string{":54", ":64", "*:"}, re(`(?m)(?:^|[\s="'>|` + "`" + `])(?:[\w.-]+|\*):(?:54\d\d|6432|\*):[^\s:]+:[^\s:]+:((?:\\.|[^\s\\"'<>|` + "`" + `]){1,200})`), isPgpass, false},
+	{[]string{"jdbc:oracle"}, re(`\bjdbc:oracle:(?:thin|oci8?):[^/\s'"@]+/([^@\s'"]+)@`), nil, false},
 	// Oracle's tools: user/x@host.
-	{[]string{"sqlplus", "sqlldr", "expdp", "impdp", "rman", "sqlcl"}, re(`\b(?:sqlplus(?:64)?|sqlldr|expdp|impdp|rman|sqlcl)(?:\.exe)?\b[^\n|;&]{0,200}?[\s='"][\w.$#]{1,64}/(?:"([^"\n]{1,200})"|([^\s@'"/][^\s@'"]{0,199}))@`), nil},
+	{[]string{"sqlplus", "sqlldr", "expdp", "impdp", "rman", "sqlcl"}, re(`\b(?:sqlplus(?:64)?|sqlldr|expdp|impdp|rman|sqlcl)(?:\.exe)?\b[^\n|;&]{0,200}?[\s='"][\w.$#]{1,64}/(?:"([^"\n]{1,200})"|([^\s@'"/][^\s'"]{0,199}))@`), nil, false},
 	// ipsec.secrets.
-	{[]string{"PSK"}, re(`:[ \t]*PSK[ \t]+(?:"([^"\n]+)"|'([^'\n]+)'|(0[xs][0-9A-Za-z+/=]{8,}))`), nil},
+	{[]string{"PSK"}, re(`:[ \t]*PSK[ \t]+(?:"([^"\n]+)"|'([^'\n]+)'|(0[xs][0-9A-Za-z+/=]{8,}))`), nil, false},
 	// Cisco's reversible type 7.
-	{[]string{" 7 "}, re(`(?i)\b(?:password|secret|key|key-string)[ \t]+7[ \t]+([0-9A-F]{6,})\b`), isHexSecret},
+	{[]string{" 7 "}, re(`(?i)\b(?:password|secret|key|key-string)[ \t]+7[ \t]+([0-9A-F]{6,})\b`), isHexSecret, false},
 	// SNMP community names.
-	{[]string{"snmp"}, re(`\bsnmp(?:walk|get|getnext|bulkwalk|bulkget|set|table|status|-check)\b[^\n|;&]{0,300}?\s-c[ \t]*` + formValue), isCommunity},
+	{[]string{"snmp"}, re(`\bsnmp(?:walk|get|getnext|bulkwalk|bulkget|set|table|status|-check)\b[^\n|;&]{0,300}?\s-c[ \t]*` + formValue), isCommunity, false},
 	// secretsdump, for an account with reversible encryption.
-	{[]string{":CLEARTEXT:"}, re(`:CLEARTEXT:([^\r\n]{1,200})`), nil},
+	{[]string{":CLEARTEXT:"}, re(`:CLEARTEXT:([^\r\n]{1,200})`), nil, false},
 	// LAPS, old and new.
-	{[]string{"dmPwd", "dmpwd", "DMPWD"}, re(`(?i)\bms-mcs-admpwd["']?[ \t]*[:=][ \t]*(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s"'][^\r\n]*))`), nil},
-	{[]string{"LAPS-", "laps-"}, re(`(?i)\bmslaps-password\b[^\r\n]{0,300}?\\?"p\\?"[ \t]*:[ \t]*\\?"([^"\\\r\n]+)`), nil},
+	{[]string{"dmPwd", "dmpwd", "DMPWD"}, re(`(?i)\bms-mcs-admpwd["']?[ \t]*[:=][ \t]*(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s"'][^\r\n]*))`), nil, false},
+	{[]string{"LAPS-", "laps-"}, re(`(?i)\bmslaps-password\b[^\r\n]{0,300}?\\?"p\\?"[ \t]*:[ \t]*\\?"([^"\\\r\n]+)`), nil, false},
 	// kerbrute, hydra -V, nmap's brute scripts, Metasploit.
-	{[]string{"VALID LOGIN"}, re(`\bVALID LOGIN[^:\r\n]{0,20}:[ \t]+[^\s:]+:(\S+)`), nil},
-	{[]string{`- pass "`}, re(`"[ \t]+- pass "([^"\r\n]+)"`), nil},
-	{[]string{"Valid credentials"}, re(`(?:^|[\s|])[^\s:]+:(\S+)[ \t]+(?:=>|-)[ \t]+Valid credentials`), nil},
-	{[]string{"Success: '"}, re(`\bSuccess: '[^':\r\n]*:([^'\r\n]+)'`), nil},
-	{[]string{"SMBPass", "SMBPASS", "smbpass"}, re(`(?i)\bsmbpass(?:[ \t]+=>)?[ \t]+` + formValue), nil},
-	{[]string{"set ", "setg "}, re(`(?m)(?:^|[>;][ \t]*)setg?[ \t]+(?:PASSWORD|HttpPassword|DB_?PASS(?:WORD)?|BIND_?PASS(?:WORD)?)[ \t]+` + formValue), isLikelyPassword},
+	{[]string{"VALID LOGIN"}, re(`\bVALID LOGIN[^:\r\n]{0,20}:[ \t]+[^\s:]+:(\S+)`), nil, false},
+	{[]string{`- pass "`}, re(`"[ \t]+- pass "([^"\r\n]+)"`), nil, false},
+	{[]string{"Valid credentials"}, re(`(?:^|[\s|])[^\s:]+:(\S+)[ \t]+(?:=>|-)[ \t]+Valid credentials`), nil, false},
+	{[]string{"Success: '"}, re(`\bSuccess: '[^':\r\n]*:([^'\r\n]+)'`), nil, false},
+	{[]string{"SMBPass", "SMBPASS", "smbpass"}, re(`(?i)\bsmbpass(?:[ \t]+=>)?[ \t]+` + formValue), nil, false},
+	{[]string{"set ", "setg "}, re(`(?m)(?:^|[>;][ \t]*)setg?[ \t]+(?:PASSWORD|HttpPassword|DB_?PASS(?:WORD)?|BIND_?PASS(?:WORD)?)[ \t]+` + formValue), isLikelyPassword, true},
 	// pypykatz, mimikatz.
-	{[]string{"assword"}, re(`(?m)^[ \t]+password[ \t]+(\S+)[ \t]*\r?$`), isLikelyPassword},
-	{[]string{"Credential"}, re(`(?m)^[ \t]*Credential[ \t]*:[ \t]*(\S+)[ \t]*\r?$`), isLikelyPassword},
+	{[]string{"assword"}, re(`(?m)^[ \t]+password[ \t]+(\S+)[ \t]*\r?$`), isLikelyPassword, true},
+	{[]string{"Credential"}, re(`(?m)^[ \t]*Credential[ \t]*:[ \t]*(\S+)[ \t]*\r?$`), isLikelyPassword, true},
 	// Commands that set one.
-	{[]string{" user ", " USER ", " User "}, re(`(?i)\bnet1?(?:\.exe)?[ \t]+user[ \t]+(?:"[^"\r\n]+"|[^\s/"]\S*)[ \t]+(?:"([^"\r\n]+)"|([^\s/"*][^\s"]*))[ \t]+/(?:add|domain|active|y\b|expires|comment)`), nil},
-	{[]string{" user "}, re(`(?im)\bnet1?(?:\.exe)?[ \t]+user[ \t]+[^\s/"]\S*[ \t]+([^\s/"*]\S*)[ \t]*\r?$`), isLikelyPassword},
-	{[]string{"-newpass", "-new-pass", "-computer-pass", "-machine-pass"}, re(`(?:^|\s)--?(?:new-?pass(?:word)?|computer-pass|machine-pass)(?:[ \t]+|=)` + formValue), isOptionValue},
-	{[]string{"bloodyAD"}, re(`\bbloodyAD(?:\.py)?\b[^\r\n|;]{0,150}?[ \t]set password[ \t]+(?:'[^'\r\n]*'|"[^"\r\n]*"|\S+)[ \t]+` + formValue), nil},
-	{[]string{"net rpc"}, re(`\bnet rpc (?:user )?password[ \t]+(?:'[^'\r\n]*'|"[^"\r\n]*"|[^\s-]\S*)[ \t]+` + formValue), isOptionValue},
-	{[]string{"sexec", "SEXEC", "sExec"}, re(`(?i)\bpsexec(?:64)?(?:\.exe)?[ \t][^\r\n|]{0,150}?[ \t]-p[ \t]+` + formValue), isOptionValue},
-	{[]string{"/rp", "/RP"}, re(`(?i)\bschtasks(?:\.exe)?\b[^\r\n|]{0,200}?[ \t]/rp[ \t]+` + formValue), nil},
+	{[]string{" user ", " USER ", " User "}, re(`(?i)\bnet1?(?:\.exe)?[ \t]+user[ \t]+(?:"[^"\r\n]+"|[^\s/"]\S*)[ \t]+(?:"([^"\r\n]+)"|([^\s/"*][^\s"]*))[ \t]+/(?:add|domain|active|y\b|expires|comment)`), nil, false},
+	{[]string{" user "}, re(`(?im)\bnet1?(?:\.exe)?[ \t]+user[ \t]+[^\s/"]\S*[ \t]+([^\s/"*]\S*)[ \t]*\r?$`), isLikelyPassword, true},
+	{[]string{"-newpass", "-new-pass", "-computer-pass", "-machine-pass"}, re(`(?:^|\s)--?(?:new-?pass(?:word)?|computer-pass|machine-pass)(?:[ \t]+|=)` + formValue), isOptionValue, false},
+	{[]string{"bloodyAD"}, re(`\bbloodyAD(?:\.py)?\b[^\r\n|;]{0,150}?[ \t]set password[ \t]+(?:'[^'\r\n]*'|"[^"\r\n]*"|\S+)[ \t]+` + formValue), nil, false},
+	{[]string{"net rpc"}, re(`\bnet rpc (?:user )?password[ \t]+(?:'[^'\r\n]*'|"[^"\r\n]*"|[^\s-]\S*)[ \t]+` + formValue), isOptionValue, false},
+	{[]string{"sexec", "SEXEC", "sExec"}, re(`(?i)\bpsexec(?:64)?(?:\.exe)?[ \t][^\r\n|]{0,150}?[ \t]-p[ \t]+` + formValue), isOptionValue, false},
+	{[]string{"/rp", "/RP"}, re(`(?i)\bschtasks(?:\.exe)?\b[^\r\n|]{0,200}?[ \t]/rp[ \t]+` + formValue), nil, false},
 	// What people write in descriptions and notes.
-	{[]string{"ass", "PASS", "pw", "PW"}, re(`(?im)(?:^|[,;(/"'])[ \t]*(?:pass|pw)[ \t]*:[ \t]*(\S+)`), isLikelyPassword},
-	{[]string{"ass", "PASS", "pw", "PW"}, re(`(?i)\b(?:default|temp|temporary|initial|new|old|current|domain|admin|local)[ \t]+(?:pass|password|pw|pwd)[ \t:=]+(\S+)`), isLikelyPassword},
+	{[]string{"ass", "PASS", "pw", "PW"}, re(`(?im)(?:^|[,;(/"'])[ \t]*(?:pass|pw)[ \t]*:[ \t]*(\S+)`), isLikelyPassword, true},
+	{[]string{"ass", "PASS", "pw", "PW"}, re(`(?i)\b(?:default|temp|temporary|initial|new|old|current|domain|admin|local)[ \t]+(?:pass|password|pw|pwd)[ \t:=]+(\S+)`), isLikelyPassword, true},
 	// Redis, sshpass.
-	{[]string{"SSHPASS"}, re(`\bSSHPASS=` + formValue), isOptionValue},
-	{[]string{"REDIS", "redis"}, re(`(?i)\bredis_?auth["']?[ \t]*[:=][ \t]*` + formValue), isOptionValue},
-	{[]string{"redis-cli"}, re(`\bredis-cli\b[^\r\n|;]{0,100}?[ \t](?:-a|--pass)[ \t]+` + formValue), isOptionValue},
-	{[]string{"requirepass", "masterauth"}, re(`(?m)(?:^[ \t]*|--)(?:requirepass|masterauth)[ \t]+` + formValue), isOptionValue},
-	{[]string{`"pass"`, "'pass'"}, re(`["']pass["'][ \t]*(?:=>|:)[ \t]*(?:"([^"\r\n]{4,200})"|'([^'\r\n]{4,200})')`), isLikelyQuoted},
+	{[]string{"SSHPASS"}, re(`\bSSHPASS=` + formValue), isOptionValue, false},
+	{[]string{"REDIS", "redis"}, re(`(?i)\bredis_?auth["']?[ \t]*[:=][ \t]*` + formValue), isOptionValue, false},
+	{[]string{"redis-cli"}, re(`\bredis-cli\b[^\r\n|;]{0,100}?[ \t](?:-a|--pass)[ \t]+` + formValue), isOptionValue, false},
+	{[]string{"requirepass", "masterauth"}, re(`(?m)(?:^[ \t]*|--)(?:requirepass|masterauth)[ \t]+` + formValue), isOptionValue, false},
+	{[]string{`"pass"`, "'pass'"}, re(`["']pass["'][ \t]*(?:=>|:)[ \t]*(?:"([^"\r\n]{4,200})"|'([^'\r\n]{4,200})')`), isLikelyQuoted, false},
 	// secretsdump's LSA secrets.
-	{[]string{"plain_password_hex:", "dpapi_"}, re(`\b(?:plain_password_hex|dpapi_(?:machine|user)key):(?:0x)?([0-9a-fA-F]{32,})\b`), isHexSecret},
-	{[]string{"otpauth:"}, re(`\botpauth://[^\s"'<>]*?[?&]secret=([A-Za-z2-7]{8,})`), nil},
+	{[]string{"plain_password_hex:", "dpapi_"}, re(`\b(?:plain_password_hex|dpapi_(?:machine|user)key):(?:0x)?([0-9a-fA-F]{32,})\b`), isHexSecret, false},
+	{[]string{"otpauth:"}, re(`\botpauth://[^\s"'<>]*?[?&]secret=([A-Za-z2-7]{8,})`), nil, false},
 	// Jenkins' encrypted secrets, which its master key opens.
-	{[]string{"{AQAAABAAAA"}, re(`\{(AQAAABAAAA[A-Za-z0-9+/]{8,}={0,2})\}`), nil},
+	{[]string{"{AQAAABAAAA"}, re(`\{(AQAAABAAAA[A-Za-z0-9+/]{8,}={0,2})\}`), nil, false},
 	// Docker's config.json: base64 of user:x.
-	{[]string{`"auth"`}, re(`"auth"[ \t]*:[ \t]*"([A-Za-z0-9+/]{8,}={0,2})"`), isDockerAuth},
+	{[]string{`"auth"`}, re(`"auth"[ \t]*:[ \t]*"([A-Za-z0-9+/]{8,}={0,2})"`), isDockerAuth, false},
 }
 
 var (
@@ -154,6 +155,12 @@ func formPasswords(text string) (out [][2]int) {
 				}
 				for end > start && (text[end-1] == ' ' || text[end-1] == '\t') {
 					end--
+				}
+				if q := text[start-1]; q != '\'' && q != '"' {
+					// The sentence's own, in what people write.
+					for end > start+1 && (strings.IndexByte(",;", text[end-1]) >= 0 || f.note && strings.IndexByte(".:)*", text[end-1]) >= 0) {
+						end--
+					}
 				}
 				if start < end && accept(text[start:end]) {
 					out = append(out, [2]int{start, end})

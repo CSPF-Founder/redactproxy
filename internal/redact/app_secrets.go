@@ -21,12 +21,18 @@ var (
 // codeNumberedRe is a name in code: "encryptionKey1024".
 var codeNumberedRe = regexp.MustCompile(`^[a-z]{2,}(?:[A-Z][a-z]{2,})+\d{0,4}$`)
 
+// nextFieldRe is the next field of a query.
+var nextFieldRe = regexp.MustCompile(`&[A-Za-z_][\w.-]*=`)
+
 func appSecrets(text string) (out [][2]int) {
 	if containsAny(text, "ecret", "ECRET", "_key", "_KEY", "Key", "_token", "_TOKEN", "Token") {
 		for _, m := range appSecretRe.FindAllStringSubmatchIndex(text, -1) {
 			end := m[3]
-			for end > m[2] && strings.IndexByte(".!", text[end-1]) >= 0 && end < len(text) && text[end] == ' ' {
-				end-- // the end of a sentence
+			if loc := nextFieldRe.FindStringIndex(text[m[2]:end]); loc != nil {
+				end = m[2] + loc[0] // "client_secret=x&grant_type=y"
+			}
+			for end > m[2] && text[end-1] == '.' {
+				end-- // of the sentence
 			}
 			if isGenerated(text[m[2]:end]) {
 				out = append(out, [2]int{m[2], end})
