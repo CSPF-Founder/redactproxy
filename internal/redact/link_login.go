@@ -68,6 +68,9 @@ func kindOfLink(text string, i int) linkKind {
 	for start > 0 && i-start < 20 && (isAlnumByte(text[start-1]) || text[start-1] == '+') {
 		start--
 	}
+	for start < i && !isASCIILetter(text[start]) {
+		start++ // a scheme starts with a letter: "+mysql://" is a line of a diff
+	}
 	scheme, _, _ := strings.Cut(strings.ToLower(text[start:i]), "+")
 	switch scheme {
 	case "http", "https":
