@@ -166,28 +166,28 @@ On 16 sample pentest reports published by security companies, version
 - **all 50 domains and hosts**
 - **all 25 forms of the blocked client names**
 - **all 56 email addresses**
-- 57 of 58 MAC addresses
+- **all 58 MAC addresses**
 
-In total, **621 of 631 values (98.4%)**. All 16 reports came back
+In total, **622 of 631 values (98.6%)**. All 16 reports came back
 exactly, or with only letter case changed.
 
 | Type | Values | Hidden | Left |
 |---|---|---|---|
 | IP address | 404 | 404 | 0 |
 | domain or host | 50 | 50 | 0 |
-| MAC address | 58 | 57 | 1 |
+| MAC address | 58 | 58 | 0 |
 | email | 56 | 56 | 0 |
 | phone number | 26 | 24 | 2 |
 | password | 7 | 3 | 4 |
 | password hash | 4 | 2 | 2 |
 | API key or token | 1 | 0 | 1 |
 | client name | 25 | 25 | 0 |
-| **Total** | 631 | 621 | 10 |
+| **Total** | 631 | 622 | 9 |
 
 Names of people, accounts and short hosts need a block rule and are not
 counted in these numbers.
 
-The 10 values left were passwords without a label, and values that were
+The 9 values left were passwords without a label, and values that were
 partly blanked out or written in an unusual format.
 
 Five more public reports were chosen before they were tried, and nothing

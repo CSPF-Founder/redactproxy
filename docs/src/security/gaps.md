@@ -9,7 +9,7 @@ start, and which limits to know about. The fine print is in
 
 ## What is covered
 
-On 16 public sample pentest reports, version 1.0.1 hid 621 of 631 values,
+On 16 public sample pentest reports, version 1.0.1 hid 622 of 631 values,
 including all 404 IP addresses, all 50 domains and hosts and all 56 email
 addresses; see the
 [results](./threat-model.md#results).

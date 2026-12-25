@@ -26,7 +26,7 @@ machine you run it on.
 ## What it protects
 
 - **Proven on real reports:** on 16 public sample pentest reports,
-  version 1.0.1 hid 621 of 631 values, including all 404 IP addresses and
+  version 1.0.1 hid 622 of 631 values, including all 404 IP addresses and
   all 50 domains and hosts ([results](./security/threat-model.md#results))
 - Domains, hostnames, IP and MAC addresses, emails and phone numbers
 - API keys for 25+ vendors, tokens, private keys, passwords and hashes
