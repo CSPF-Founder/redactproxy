@@ -3,6 +3,7 @@ package proxyserver
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -47,8 +48,8 @@ type chatChoiceState struct {
 	text  map[string][]byte // per chatTextFields entry
 	whole map[string]*wholeText
 	tools map[int]*chatToolState
-	// details are the parts of reasoning_details, by index.
-	details map[int]*detailState
+	// details are the parts of reasoning_details, by index and field.
+	details map[detailKey]*detailState
 }
 
 // wholeText is a field's whole text, as the model wrote it and as the
@@ -70,11 +71,30 @@ func (cs *chatStream) restore(st *chatChoiceState, field string, text []byte) st
 	return out
 }
 
+// detailKey names a part: some providers give a summary and a text the same
+// index, or none at all (-1).
+type detailKey struct {
+	index int
+	field string // "text" or "summary"
+}
+
+func keyOfDetail(item map[string]any) detailKey {
+	k := detailKey{-1, "text"}
+	if v, ok := item["index"]; ok && v != nil {
+		k.index = jsonIndex(v)
+	}
+	if _, ok := item["text"].(string); !ok {
+		if _, ok := item["summary"].(string); ok {
+			k.field = "summary"
+		}
+	}
+	return k
+}
+
 // detailState is one part of reasoning_details: what is held back of its
 // text, and all of it, to save.
 type detailState struct {
-	head      map[string]any // its type, id and format
-	field     string         // "text" or "summary"
+	head      map[string]any // its type, id, format and index
 	held      []byte
 	whole     wholeText
 	signature bool
@@ -89,23 +109,20 @@ func (cs *chatStream) detailItems(st *chatChoiceState, items []any) (changed boo
 		if item == nil {
 			continue
 		}
-		i := jsonIndex(item["index"])
-		d := st.details[i]
+		key := keyOfDetail(item)
+		d := st.details[key]
 		if d == nil {
-			d = &detailState{field: "text"}
-			st.details[i] = d
+			d = &detailState{}
+			st.details[key] = d
 		}
-		head := map[string]any{"index": item["index"]}
-		for _, k := range []string{"type", "id", "format"} {
+		head := map[string]any{}
+		for _, k := range []string{"type", "id", "format", "index"} {
 			if v, ok := item[k]; ok {
 				head[k] = v
 			}
 		}
 		d.head = head
-		piece, hasText := item["text"].(string)
-		if s, ok := item["summary"].(string); ok && !hasText {
-			piece, hasText, d.field = s, true, "summary"
-		}
+		piece, hasText := item[key.field].(string)
 		signature, _ := item["signature"].(string)
 		if !hasText && (signature == "" || len(d.held) == 0 && d.whole.original.Len() == 0) {
 			continue
@@ -119,7 +136,7 @@ func (cs *chatStream) detailItems(st *chatChoiceState, items []any) (changed boo
 		d.held = append([]byte(nil), buf[n:]...)
 		if out != piece || !hasText {
 			changed = true
-			item[d.field] = out
+			item[key.field] = out
 		}
 		if signature != "" {
 			d.signature = true
@@ -167,22 +184,26 @@ func (cs *chatStream) restoreDetail(d *detailState, text []byte) string {
 	return out
 }
 
-// releaseDetails returns an item per part that still holds text, but for
-// those in except, which go on.
-func (cs *chatStream) releaseDetails(st *chatChoiceState, except []any) (out []any) {
-	going := map[int]bool{}
-	for _, it := range except {
+// releaseDetails returns an item per part that still holds text. With next,
+// the parts that follow, only those without an index of their own are done:
+// others can take turns.
+func (cs *chatStream) releaseDetails(st *chatChoiceState, next []any) (out []any) {
+	going := map[detailKey]bool{}
+	for _, it := range next {
 		if item, _ := it.(map[string]any); item != nil {
-			going[jsonIndex(item["index"])] = true
+			going[keyOfDetail(item)] = true
 		}
 	}
-	for _, i := range slices.Sorted(maps.Keys(st.details)) {
-		d := st.details[i]
-		if going[i] || len(d.held) == 0 {
+	byIndex := func(a, b detailKey) int {
+		return cmp.Or(cmp.Compare(a.index, b.index), cmp.Compare(a.field, b.field))
+	}
+	for _, key := range slices.SortedFunc(maps.Keys(st.details), byIndex) {
+		d := st.details[key]
+		if len(d.held) == 0 || going[key] || len(next) > 0 && key.index >= 0 {
 			continue
 		}
 		item := maps.Clone(d.head)
-		item[d.field] = cs.restoreDetail(d, d.held)
+		item[key.field] = cs.restoreDetail(d, d.held)
 		d.held = nil
 		out = append(out, item)
 	}
@@ -341,7 +362,7 @@ func (cs *chatStream) choiceDelta(choice map[string]any) (changed bool, pre map[
 		return false, nil
 	}
 	if st == nil {
-		st = &chatChoiceState{text: map[string][]byte{}, whole: map[string]*wholeText{}, tools: map[int]*chatToolState{}, details: map[int]*detailState{}}
+		st = &chatChoiceState{text: map[string][]byte{}, whole: map[string]*wholeText{}, tools: map[int]*chatToolState{}, details: map[detailKey]*detailState{}}
 		cs.choices[idx] = st
 	}
 	if delta == nil {

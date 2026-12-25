@@ -149,6 +149,8 @@ func originals(raw []byte, opts Options, chat bool) ([]byte, error) {
 			ed.leaves(b.Get("citations"), reply)
 		case "tool_use", "mcp_tool_use":
 			ed.leaves(b.Get("input"), reply)
+		case "advisor_tool_result":
+			ed.leaves(b.Get("content"), reply)
 		}
 		return ed.err == nil
 	}
@@ -276,6 +278,9 @@ func DetokenizeReply(raw []byte, tf func(string) string, save SaveReply) ([]byte
 			if !ok {
 				for _, f := range []string{"text", "thinking", "connector_text", "input", "citations"} {
 					EachChange(blocks[i].Get(f), b.Get(f), save.Text)
+				}
+				if b.Get("type").String() == "advisor_tool_result" {
+					EachChange(blocks[i].Get("content"), b.Get("content"), save.Text)
 				}
 				return true
 			}

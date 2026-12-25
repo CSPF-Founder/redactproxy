@@ -127,3 +127,48 @@ func TestChat_ReasoningDetails(t *testing.T) {
 		}
 	}
 }
+
+// Parts that take turns, share an index or have none.
+func TestChatStream_ReasoningDetailsMixed(t *testing.T) {
+	const real = "dc01.acmebank.com"
+	for name, items := range map[string]func(tok string) []string{
+		"in turns": func(tok string) []string {
+			return []string{`{"type":"reasoning.text","index":0,"text":"see ` + tok[:9] + `"}`, `{"type":"reasoning.text","index":1,"text":"and ` + tok[:12] + `"}`, `{"type":"reasoning.text","index":0,"text":"` + tok[9:] + ` ok"}`, `{"type":"reasoning.text","index":1,"text":"` + tok[12:] + ` too"}`}
+		},
+		"one index": func(tok string) []string {
+			return []string{`{"type":"reasoning.summary","index":0,"summary":"on ` + tok + `"}`, `{"type":"reasoning.text","index":0,"text":"at ` + tok + `"}`}
+		},
+		"no index": func(tok string) []string {
+			return []string{`{"type":"reasoning.summary","summary":"on ` + tok + `"}`, `{"type":"reasoning.text","text":"at ` + tok[:8] + `"}`, `{"type":"reasoning.text","text":"` + tok[8:] + `"}`}
+		},
+	} {
+		_, got := chatStreamCase(t, real, func(tok string) []string {
+			var frames []string
+			for _, it := range items(tok) {
+				frames = append(frames, chatFrame(`{"reasoning_details":[`+it+`]}`, ""))
+			}
+			return append(frames, chatFrame(`{"content":"ok"}`, ""), chatFrame(`{}`, "stop"), "data: [DONE]\n\n")
+		})
+		text := map[string]string{}
+		for _, f := range got {
+			if strings.Contains(f, `"index":null`) {
+				t.Errorf("%s: %s", name, f)
+			}
+			for _, it := range gjson.Get(f, "choices.0.delta.reasoning_details").Array() {
+				for _, k := range []string{"text", "summary"} {
+					text[k+it.Get("index").String()] += it.Get(k).String()
+				}
+			}
+		}
+		want := map[string]map[string]string{
+			"in turns":  {"text0": "see " + real + " ok", "text1": "and " + real + " too"},
+			"one index": {"summary0": "on " + real, "text0": "at " + real},
+			"no index":  {"summary": "on " + real, "text": "at " + real},
+		}[name]
+		for k, w := range want {
+			if text[k] != w {
+				t.Errorf("%s: %s is %q, want %q", name, k, text[k], w)
+			}
+		}
+	}
+}

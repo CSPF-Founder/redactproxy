@@ -45,3 +45,28 @@ func TestTokenizeChat_CustomToolDefinition(t *testing.T) {
 		t.Error("an unknown field was let through")
 	}
 }
+
+// Only the model signs its reasoning: elsewhere it is text like any other.
+func TestTokenizeChat_SignedDetailsOfAUser(t *testing.T) {
+	const body = `{"messages":[{"role":"user","content":"x","reasoning_details":[{"type":"reasoning.text","text":"on 10.77.3.9","signature":"x"}]}]}`
+	opts := Options{Thinking: func(_, text string) (string, error) { return text, nil }}
+	if out, err := TokenizeChatWith([]byte(body), newEngine(t).Tokenize, opts); err != nil || strings.Contains(string(out), "10.77.3") {
+		t.Errorf("sent as %s, %v", out, err)
+	}
+}
+
+// Advice goes back as the model wrote it.
+func TestAdvice_SentBackAsWritten(t *testing.T) {
+	const reply = `{"role":"assistant","content":[{"type":"advisor_tool_result","tool_use_id":"s","content":{"type":"advisor_result","text":"check DC01.TOK, now"}}]}`
+	saved := map[string]string{}
+	restore := func(s string) string { return strings.ReplaceAll(s, "DC01.TOK", "DC01.ACMEBANK.COM") }
+	out, err := DetokenizeReply([]byte(reply), restore, SaveReply{Text: func(restored, original string) { saved[restored] = original }})
+	if err != nil || !strings.Contains(string(out), "ACMEBANK") {
+		t.Fatalf("%s, %v", out, err)
+	}
+	opts := Options{Reply: func(s string) (string, bool) { was, ok := saved[s]; return was, ok }}
+	back, err := TokenizeWith([]byte(`{"messages":[`+string(out)+`]}`), func(s string) (string, error) { return s, nil }, opts)
+	if err != nil || !strings.Contains(string(back), "check DC01.TOK, now") {
+		t.Errorf("went back as %s, %v", back, err)
+	}
+}

@@ -519,7 +519,7 @@ func (c *chatPaths) message(msg gjson.Result, base string) string {
 			return fmt.Sprintf("has a %q that is not a string", f)
 		}
 	}
-	collectReasoningDetails(msg.Get("reasoning_details"), base+".reasoning_details", &c.text)
+	collectReasoningDetails(msg.Get("reasoning_details"), base+".reasoning_details", role.String() == "assistant", &c.text)
 	// Web citations a client sends back with the reply that had them.
 	if an := msg.Get("annotations"); an.Exists() {
 		collectAllStrings(an, base+".annotations", &c.text)
@@ -733,7 +733,7 @@ var sealedDetails = map[string]bool{"type": true, "id": true, "format": true, "i
 // collectReasoningDetails collects the readable text of reasoning_details, a
 // provider's list of what the model thought: "text" and "summary", and
 // anything unknown. Text with a signature is left to signedDetail.
-func collectReasoningDetails(details gjson.Result, base string, out *[]string) {
+func collectReasoningDetails(details gjson.Result, base string, ofModel bool, out *[]string) {
 	if !details.IsArray() {
 		collectAllStrings(details, base, out)
 		return
@@ -745,6 +745,7 @@ func collectReasoningDetails(details gjson.Result, base string, out *[]string) {
 			return true
 		}
 		_, _, signed := signedDetail(item)
+		signed = signed && ofModel // nobody else signs any
 		item.ForEach(func(k, v gjson.Result) bool {
 			name := k.String()
 			if sealedDetails[name] && !v.IsObject() && !v.IsArray() || signed && name == "text" {
@@ -817,7 +818,7 @@ func collectChatResponse(root gjson.Result) (c chatPaths) {
 			}
 		}
 		collectAllStrings(m.Get("annotations"), base+".annotations", &c.text)
-		collectReasoningDetails(m.Get("reasoning_details"), base+".reasoning_details", &c.text)
+		collectReasoningDetails(m.Get("reasoning_details"), base+".reasoning_details", true, &c.text)
 		c.arguments(m.Get("function_call.arguments"), base+".function_call.arguments")
 		m.Get("tool_calls").ForEach(func(j, tc gjson.Result) bool {
 			tb := fmt.Sprintf("%s.tool_calls.%d", base, j.Int())
