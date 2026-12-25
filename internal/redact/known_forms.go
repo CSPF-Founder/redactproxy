@@ -57,6 +57,48 @@ func underscoreAddresses(text string) (out []joinedAddress) {
 	}
 }
 
+// gluedAddresses returns the addresses with sep, "." or "-", that ipv4Re does
+// not see: joined to a word ("host10.1.2.3"), or with dashes anywhere
+// ("scan_10-1-2-3.xml").
+func gluedAddresses(text string, sep byte) (out []joinedAddress) {
+	for from := 0; ; {
+		i := strings.IndexByte(text[from:], sep)
+		if i < 0 {
+			return out
+		}
+		first := from + i
+		from = first + 1
+		if from == len(text) || !isDigitByte(text[from]) || first == 0 || !isDigitByte(text[first-1]) {
+			continue
+		}
+		start := digitsBefore(text[max(0, first-4):], min(4, first)) + max(0, first-4)
+		if sep == '.' && (start == 0 || !isASCIILetter(text[start-1])) {
+			continue
+		}
+		parts, end, ok := []string{text[start:first]}, first, true
+		for len(parts) < 4 && ok {
+			if ok = end+1 < len(text) && text[end] == sep; ok {
+				next := digitsAfter(text[:min(len(text), end+5)], end+1)
+				parts = append(parts, text[end+1:next])
+				end = next
+			}
+		}
+		if !ok || !isOctet(parts[0]) || !isOctet(parts[1]) || !isOctet(parts[2]) || !isOctet(parts[3]) {
+			continue
+		}
+		if end < len(text) && (isAlnumByte(text[end]) && !startsWithScheme(text[end:]) || text[end] == '-' && sep == '-' && end+1 < len(text) && isDigitByte(text[end+1])) || !endsJoined(text, end) {
+			continue
+		}
+		if start > 0 && (sep == '-' && text[start-1] == '-' && start > 1 && isDigitByte(text[start-2]) || joinedVersionWordRe.MatchString(text[max(0, start-12):start]) || gluedVersionWordRe.MatchString(text[max(0, start-12):start])) {
+			continue
+		}
+		out = append(out, joinedAddress{start, end, parts[0] + "." + parts[1] + "." + parts[2], parts[3]})
+		from = end
+	}
+}
+
+var gluedVersionWordRe = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:v|r|rc|ver|version|release|firmware|fw)$`)
+
 func digitsBefore(text string, i int) int {
 	for i > 0 && isDigitByte(text[i-1]) {
 		i--
@@ -144,6 +186,14 @@ func underscoreDetections(text string) (out []Detection) {
 			out = append(out, d)
 		}
 	}
+	for _, sep := range []string{".", "-"} {
+		for _, a := range gluedAddresses(text, sep[0]) {
+			if d, ok := ifNetworkKnown(a.start, a.end, a.network, a.host); ok {
+				d.Format = func(tokens []string) string { return strings.ReplaceAll(tokens[0], ".", sep) + sep + a.host }
+				out = append(out, d)
+			}
+		}
+	}
 	return out
 }
 
@@ -171,6 +221,14 @@ func (e *Engine) detokenizeKnownForms(text string, dbg *debuglog.Logger) string 
 		text = e.restoreNetworks(text, inTextAndView(text, underscoreAddresses), dbg, func(network, host string) string {
 			return strings.ReplaceAll(network, ".", "_") + "_" + host
 		})
+	}
+	for _, sep := range []string{".", "-"} {
+		if strings.Contains(text, "198"+sep) || strings.Contains(text, "240"+sep) {
+			glued := func(text string) []joinedAddress { return gluedAddresses(text, sep[0]) }
+			text = e.restoreNetworks(text, inTextAndView(text, glued), dbg, func(network, host string) string {
+				return strings.ReplaceAll(network, ".", sep) + sep + host
+			})
+		}
 	}
 	if !strings.Contains(text, "198.") && !strings.Contains(text, "240.") {
 		return text
