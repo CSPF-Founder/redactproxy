@@ -268,6 +268,14 @@ Three usual causes:
    or `rules.json reload failed; keeping previous rules active`, then run
    `redactproxy rules validate`.
 
+## `the token store is damaged`
+
+`tokens.db` was cut off or overwritten, by a full disk or a broken copy.
+The proxy does not start, and leaves the file as it is. Put a copy from a
+backup in its place. Without one, the placeholders made so far cannot be
+turned back into values: move the file away yourself, and start a new
+conversation.
+
 ## `rules.json is invalid` on startup
 
 The proxy refuses to start on a broken ruleset rather than running with

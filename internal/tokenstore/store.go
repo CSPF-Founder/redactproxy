@@ -246,9 +246,9 @@ type Store struct {
 // Open opens (creating if necessary) the token store at path and loads its
 // full contents into memory.
 func Open(path string) (*Store, error) {
-	db, err := bolt.Open(path, 0o600, &bolt.Options{Timeout: 5 * time.Second})
+	db, err := openFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("open bbolt db: %w", err)
+		return nil, err
 	}
 
 	err = db.Update(func(tx *bolt.Tx) error {
