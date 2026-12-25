@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // raw sends a request as written and returns the whole answer.
@@ -60,5 +61,43 @@ func TestConnectionHeadersStayHere(t *testing.T) {
 	}
 	if strings.Contains(answer, "X-Hop") || strings.Contains(answer, "timeout=5") || !strings.Contains(answer, "Request-Id: r1") {
 		t.Errorf("the agent got %s", answer)
+	}
+}
+
+// What goes over a WebSocket cannot be read, so none is opened.
+func TestWebSocketRefused(t *testing.T) {
+	reached := false
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { reached = true }))
+	defer upstream.Close()
+	addr := strings.TrimPrefix(newTestServer(t, upstream).URL, "http://")
+	answer := raw(t, addr, "GET /v1/responses HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive, Upgrade\r\nUpgrade: WebSocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: x\r\n\r\n")
+	if reached || !strings.HasPrefix(answer, "400 ") || !strings.Contains(answer, "WebSocket") {
+		t.Errorf("reached %v, answer %s", reached, answer)
+	}
+}
+
+func TestSwitchingProtocolsIsAnError(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	go func() {
+		conn, err := l.Accept()
+		if err != nil {
+			return
+		}
+		_, _ = http.ReadRequest(bufio.NewReader(conn))
+		_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\nunread host web01.acmebank.com")
+		// The connection stays open, as an upgraded one does.
+	}()
+	front := newTestServer(t, &httptest.Server{URL: "http://" + l.Addr().String()})
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Post(front.URL+"/v1/messages", "application/json", strings.NewReader(`{"model":"m","messages":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if body, _ := io.ReadAll(resp.Body); resp.StatusCode != http.StatusBadGateway || strings.Contains(string(body), "acmebank") {
+		t.Errorf("%d %s", resp.StatusCode, body)
 	}
 }

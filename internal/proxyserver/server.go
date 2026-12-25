@@ -210,6 +210,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		s.logger.Warn("request blocked: WebSocket is not supported", "path", r.URL.Path)
+		writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: WebSocket connections are not supported, because what they carry cannot be redacted. Set your agent to use plain HTTP requests")
+		return
+	}
+
 	if !s.waitForSlot(r) {
 		if r.Context().Err() == nil {
 			s.logger.Warn("request refused: no free slot; --max-concurrent sets how many there are", "waited", slotWait, "path", r.URL.Path)
@@ -356,6 +362,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = resp.Body.Close() }() // read side; nothing to flush
+
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		s.logger.Error("the provider answered with a change of protocol, which this proxy cannot redact", "path", r.URL.Path)
+		writeAPIError(w, http.StatusBadGateway, "api_error", "the provider answered with a change of protocol, which the local proxy cannot redact")
+		return
+	}
 
 	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		// Release the concurrency slot now, before streaming, not at the
