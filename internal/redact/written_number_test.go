@@ -80,10 +80,6 @@ func TestUSPhone_KeepsItsSpelling(t *testing.T) {
 func TestPhones_StoredByAnOlderVersion(t *testing.T) {
 	e, store := newTestEngine(t)
 	us, _ := store.GetOrCreateToken("(415) 732-2671", "phone")
-	intl, _ := store.GetOrCreateToken("+919845012345", "intl_phone_old")
-	if intl == "" {
-		intl = "555-4953"
-	}
 	if got := e.Detokenize("call " + us); got != "call (415) 732-2671" {
 		t.Errorf("restored to %q", got)
 	}

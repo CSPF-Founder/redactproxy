@@ -28,6 +28,7 @@ var oldNotes = []struct {
 	{4678, "1b377fd1cd1b452f6f4fff38b8cb7c2e348051bcf56e8aba843fa51666db585d"}, // 0f0ba4a
 	{2520, "361375c838b8e34fb739ec36ecabd6476ebf76437233d994e16584911668e1ee"}, // 7fbe456
 	{2765, "3eb56d755693c1390a326825acbaebe60bac7d0062a41d53d8504341d2ead85e"}, // 5a47bfa
+	{3348, "86becd9f68f93e3dfe7e3f4ced334275a6f18aec3ac55fbaba1346906bf89f75"}, // 273ee2a
 }
 
 type noteState int

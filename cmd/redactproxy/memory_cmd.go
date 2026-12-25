@@ -85,7 +85,8 @@ Placeholder shapes:
 - IPv4: ` + "`" + tokenstore.TokenIPNetworkPrefix + "x.x`" + `, ` + "`" + tokenstore.TokenIPNetworkPrefix2 + "x.x`" + `, ` + "`" + tokenstore.TokenIPNetworkOverflowPrefix + "x.x.x`" + ` (real last octet kept), also inside file names: ` + "`nmap_" + tokenstore.TokenIPNetworkPrefix + "x.x.xml`" + `
 - IPv6: ` + "`" + tokenstore.TokenIPv6NetworkPrefix + "...`" + `
 - Emails: ` + "`" + tokenstore.TokenEmailLocalPrefix + "<hex>@<domain placeholder>`" + `
-- Phone numbers: ` + "`<area code>-" + tokenstore.TokenPhonePrefix + "xx`, `+<country>-" + tokenstore.TokenIntlPhonePrefix + "xxxx`" + `; MAC addresses: ` + "`" + tokenstore.TokenMACPrefix + "...`" + `
+- Phone numbers: ` + "`<area code>-" + tokenstore.TokenPhonePrefix + "xx`, `+<country> 555...`" + `, written like the real number; MAC addresses: ` + "`" + tokenstore.TokenMACPrefix + "...`" + `
+- Windows logins: ` + "`" + tokenstore.TokenWinDomainPrefix + `<hex>\` + tokenstore.TokenWinUserPrefix + "<hex>`" + `; card, account and ID numbers: ` + "`0000 ...`, `<country>00 ...`, `000-...`" + `
 - Credentials and secrets: ` + "`" + tokenstore.TokenAWSKeyPrefix + "...`, `" + tokenstore.TokenGitHubPrefix + "...`, `" + tokenstore.TokenAWSSecretKeyPrefix + "...`, `" + tokenstore.TokenBearerPrefix + "...`, `" + tokenstore.TokenCustomBlockPrefix + "...`, `" + tokenstore.TokenItsdangerousPrefix + "...`, `" + tokenstore.TokenPasswordHashPrefix + "...`, `" + tokenstore.TokenPasswordPrefix + "...`" + ` and similar
 `
 
