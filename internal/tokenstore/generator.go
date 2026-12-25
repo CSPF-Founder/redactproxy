@@ -305,8 +305,8 @@ func (et EntityType) intlPhoneDigits() (int, bool) {
 	return n, err == nil && n >= 7
 }
 
-// base is et as it is stored and shown.
-func (et EntityType) base() EntityType {
+// Base is et as it is stored and shown.
+func (et EntityType) Base() EntityType {
 	if _, ok := et.intlPhoneDigits(); ok {
 		return EntityIntlPhone
 	}

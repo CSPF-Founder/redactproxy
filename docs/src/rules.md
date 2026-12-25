@@ -119,6 +119,11 @@ host under it: `mylab.internal` also leaves `box.mylab.internal` and
 so `db.mylab.internal` is still redacted. `--domain` is for block
 entries only.
 
+An address, `10.20.4.10`, allows that address only. A network,
+`10.20.4.0/24` or `10.20.4`, allows every address in it. A phone number
+is matched however it is written. None of them lets through a password in
+a link to that address.
+
 An allow entry does not undo a block entry it merely contains. With
 `XYZCorp` blocked, allowing `XYZCorp-lab` still leaves `XYZCorp`
 redacted inside it, because the block entry matches the substring. To

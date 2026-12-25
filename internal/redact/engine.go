@@ -82,6 +82,44 @@ type allowSet struct {
 	// hosts, and never let a password or a key through: "Winter2025x" in
 	// "password=Winter2025x.github.com" is no less a password for its end.
 	builtin map[*regexp.Regexp]bool
+	// nets holds the literal entries that are an address or a network,
+	// forms those of a number as the store has it (see StoredForms): both
+	// are matched however the text writes them.
+	nets  []netip.Prefix
+	forms map[string]bool
+}
+
+// covers reports whether an entry is for the address or number that d,
+// written as text, stands for.
+func (s *allowSet) covers(d Detection, written string) bool {
+	switch d.Lookups[0].Type.Base() {
+	case tokenstore.EntityIPNetwork, tokenstore.EntityIPv6Network:
+		addr, err := netip.ParseAddr(written)
+		if err != nil {
+			addr, err = netip.ParseAddr(strings.ReplaceAll(written, "-", "."))
+		}
+		if err != nil {
+			return false
+		}
+		for _, n := range s.nets {
+			if n.Contains(addr) {
+				return true
+			}
+		}
+		written = addr.String()
+	case tokenstore.EntityPhone, tokenstore.EntityIntlPhone, tokenstore.EntityAadhaar:
+		if s.forms[d.Lookups[0].Real] {
+			return true
+		}
+	default:
+		return false
+	}
+	for _, re := range s.patterns {
+		if !s.builtin[re] && re.MatchString(written) {
+			return true
+		}
+	}
+	return false
 }
 
 // isHostType reports whether t is, or is written with, a host or address.
@@ -106,6 +144,17 @@ func newAllowSet(patterns []*regexp.Regexp) *allowSet {
 				set.hosts = map[string]bool{}
 			}
 			set.hosts[strings.ToLower(v)] = true
+			if n, err := netip.ParsePrefix(v); err == nil {
+				set.nets = append(set.nets, n.Masked())
+			} else if a, err := netip.ParseAddr(v); err == nil {
+				set.nets = append(set.nets, netip.PrefixFrom(a, a.BitLen()))
+			}
+			for _, form := range StoredForms(v) {
+				if set.forms == nil {
+					set.forms = map[string]bool{}
+				}
+				set.forms[form] = true
+			}
 		}
 	}
 	return set
@@ -785,10 +834,11 @@ func (e *Engine) filterAllowed(dets []Detection, text string) []Detection {
 		// domain to replace, an allowed domain leaves the address. Only
 		// an entry for that very host covers both.
 		ip := d.hostIP
-		if ip != nil && matches(ip.network, tokenstore.EntityIPNetwork) {
+		if ip != nil && (matches(ip.network, tokenstore.EntityIPNetwork) ||
+			set.covers(simpleDetection(0, 0, ip.network, tokenstore.EntityIPNetwork), ip.written)) {
 			d, ip = ip.without, nil
 		}
-		allowed, whole := false, false
+		allowed, whole := set.covers(d, text[d.Start:d.End]), false
 		hasDomain := false
 		for _, lk := range d.Lookups {
 			if lk.Type == tokenstore.EntityDomain {
