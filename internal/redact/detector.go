@@ -1825,11 +1825,21 @@ func (ipv6Detector) Detect(text string) ([]Detection, error) {
 // digit, where the "+" is a sum.
 var phoneRe = regexp.MustCompile(`\b(?:\+1[-. \t]?)?\(?(?:\d{3}\)[-. \t]?|\d{3}[-. \t])\d{3}[-. \t]\d{4}\b|\+1\.\d{10}\b|\+1[2-9]\d{2}[2-9]\d{6}\b`)
 
+// phoneExtensionRe is one with an extension joined to it, "415-555-0100x12",
+// which is group 1 and stays.
+var phoneExtensionRe = regexp.MustCompile(`(?:\b(?:\+1[-. \t]?)?\(?(?:\d{3}\)[-. \t]?|\d{3}[-. \t])\d{3}[-. \t]\d{4}|\+1\.\d{10}|\+1[2-9]\d{2}[2-9]\d{6})((?i:x|ext)\d{0,6})\b`)
+
 type phoneDetector struct{}
 
 func (phoneDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
-	for _, loc := range phoneRe.FindAllStringIndex(text, -1) {
+	locs := phoneRe.FindAllStringIndex(text, -1)
+	if containsAny(text, "x", "X") {
+		for _, m := range phoneExtensionRe.FindAllStringSubmatchIndex(text, -1) {
+			locs = append(locs, []int{m[0], m[2]})
+		}
+	}
+	for _, loc := range locs {
 		// "\b" cannot sit before "(", so "(212) 734-2196" matches from
 		// the "2" and its ")" would be replaced while the "(" stayed.
 		// Take the "(" in too when the area code is closed by ")".
