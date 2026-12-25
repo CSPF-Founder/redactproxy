@@ -1613,7 +1613,7 @@ func isIPv6(s string) bool {
 // a port after it. val is returned whole if it is an address, unless it
 // begins as none does and one that does is inside.
 func trimIPv6(val string) (from, to int) {
-	if isIPv6(val) && (ipv6StartRe.MatchString(val) || strings.HasPrefix(val, "::")) {
+	if isIPv6(val) && (ipv6StartRe.MatchString(val) || strings.HasPrefix(val, "::") || strings.IndexByte(val, ':') > 3) {
 		return 0, len(val)
 	}
 	for from := 0; from < len(val); {

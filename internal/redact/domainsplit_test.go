@@ -526,7 +526,8 @@ func TestEngine_BlockedNameInSubdomainLabelRedactedAndRestored(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if l := strings.ToLower(out); strings.Contains(l, "zorblax") || strings.Contains(l, "secretproj") || strings.Contains(l, "dc01") {
+		// Not in the placeholders' own hex, which may hold "dc01".
+		if l := regexp.MustCompile(`[0-9a-f]{16,}`).ReplaceAllString(strings.ToLower(out), ""); strings.Contains(l, "zorblax") || strings.Contains(l, "secretproj") || strings.Contains(l, "dc01") {
 			t.Errorf("LEAK: blocked name survived in a subdomain label: %q", out)
 		}
 		if back := e.Detokenize(out); !strings.EqualFold(back, in) {

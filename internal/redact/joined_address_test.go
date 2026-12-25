@@ -29,5 +29,9 @@ func TestIPv6JoinedToOther(t *testing.T) {
 		{"both", "a.txt:3:2a03:2880:f12f:83:face:b00c:1:25de:8080 x", []string{"2a03"}, []string{"a.txt:3:fd00", ":8080 x"}},
 		{"unique local", "x:9:fd12:3456:789a:1::5", []string{"3456"}, nil},
 	})
+	e, _ := newTestEngine(t)
+	if out, _ := e.Tokenize("abcd:2345::5"); strings.Contains(out, "abcd") {
+		t.Errorf("a part of the address is left: %q", out)
+	}
 	runLeakCases(t, same("12:30:45:123456", "a:1:2:3:4", "file.go:12:5: x", "std::vec::Vec", "::1", "sha256:12:34:56", "1:2:3:4:5:6:7:8:9"))
 }
