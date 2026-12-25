@@ -368,6 +368,7 @@ func (s *Store) MintAndRegisterSpan(reals []string, types []EntityType, buildSpa
 		if s.labelOnly[real] == "" {
 			s.noteForm(real, types[i])
 		}
+		s.noteOwner(real, types[i])
 	}
 	s.mu.Unlock()
 

@@ -418,6 +418,12 @@ func (e *Engine) tokenizeKept(text string) (string, []string, error) {
 // bumps the generation), so checking these few values is all a hit needs.
 func (e *Engine) anyKnownNow(kept []string) bool {
 	for _, real := range kept {
+		if key, ok := strings.CutPrefix(real, needKey); ok {
+			if e.needMetNow(key) {
+				return true
+			}
+			continue
+		}
 		if name, ok := strings.CutPrefix(real, domainKey); ok {
 			if e.isKnownDomain(name) {
 				return true

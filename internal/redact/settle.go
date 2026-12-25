@@ -14,7 +14,13 @@ import (
 // match of the same text is about to be replaced by it. kept returns the
 // values left as they are: the result stays exact only while none of them
 // becomes known (see Engine.anyKnownNow).
-func (e *Engine) settle(dets []Detection, known map[string]bool) (out []Detection, kept []string) {
+func (e *Engine) settle(dets []Detection, known map[string]bool) ([]Detection, []string) {
+	dets, keptNames := e.settleNames(dets, known)
+	out, kept := e.settleValues(dets, known)
+	return out, append(kept, keptNames...)
+}
+
+func (e *Engine) settleValues(dets []Detection, known map[string]bool) (out []Detection, kept []string) {
 	certain := make([]Detection, 0, len(dets))
 	var open []Detection
 	logins := false

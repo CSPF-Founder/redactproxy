@@ -235,6 +235,11 @@ type Store struct {
 	// forms holds the values of a type yet to be proven; see provenTypes.
 	forms map[string]EntityType
 
+	// owners holds the stored domains and email addresses in the order they
+	// were seen; hostNames and mailNames find them by name. See names.go.
+	owners               []owner
+	hostNames, mailNames map[string][]string
+
 	// extendedIPv4 is whether new IPv4 network tokens may come from
 	// 240.x.y once 198.18.0.0/15 is full; see SetExtendedIPv4Pool.
 	extendedIPv4 atomic.Bool
@@ -342,15 +347,27 @@ func (s *Store) loadAll() error {
 			return err
 		}
 
+		type seenOwner struct {
+			owner
+			at time.Time
+		}
+		var owners []seenOwner
 		if err := tx.Bucket(bucketMeta).ForEach(func(k, v []byte) error {
 			var meta entityMeta
 			if json.Unmarshal(v, &meta) == nil {
 				s.noteLabelOnly(realOf(tx, k, string(b.Get(k))), meta.EntityType)
 				s.noteForm(realOf(tx, k, string(b.Get(k))), meta.EntityType)
+				if meta.EntityType == EntityDomain || meta.EntityType == EntityEmailLocal {
+					owners = append(owners, seenOwner{owner{realOf(tx, k, string(b.Get(k))), meta.EntityType}, meta.FirstSeen})
+				}
 			}
 			return nil
 		}); err != nil {
 			return err
+		}
+		slices.SortStableFunc(owners, func(a, b seenOwner) int { return a.at.Compare(b.at) })
+		for _, o := range owners {
+			s.noteOwner(o.real, o.typ)
 		}
 
 		spans := tx.Bucket(bucketSpans)
@@ -432,6 +449,7 @@ func (s *Store) GetOrCreateToken(real string, et EntityType) (string, error) {
 	s.token2real[token] = real
 	s.noteLabelOnly(real, et)
 	s.noteForm(real, et)
+	s.noteOwner(real, et)
 	return token, nil
 }
 
@@ -625,6 +643,7 @@ func (s *Store) Delete(real string) (bool, error) {
 	delete(s.real2token, real)
 	delete(s.token2real, token)
 	delete(s.forms, real)
+	s.forgetOwner(real)
 	if _, ok := s.labelOnly[real]; ok {
 		delete(s.labelOnly, real)
 		s.labelOnlyVer.Add(1)

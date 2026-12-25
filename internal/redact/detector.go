@@ -87,6 +87,8 @@ type Detection struct {
 	// over a longer one from the same start. In "alice:Pass2024@host.com"
 	// after an Impacket script the password is no email's local part.
 	exact bool
+	// need, if set, is a name that has to be known; see settleNames.
+	need *need
 	// written is the address the match stands for, where the text does not
 	// show it as one; for the allow list.
 	written string
@@ -307,7 +309,7 @@ func (emailDetector) Detect(text string) ([]Detection, error) {
 		regStart := len(cand.Clean) - len(registrableOrigCase)
 		origRegistrable := strings.ToLower(text[cand.ToOrig(regStart):cand.ToOrig(len(cand.Clean))])
 
-		out = append(out, withHostIP(Detection{
+		out = append(out, withTenant(withHostIP(Detection{
 			Start: start, End: end,
 			Lookups: []lookup{
 				// Keyed by the full address, not just the local part, so
@@ -319,7 +321,7 @@ func (emailDetector) Detect(text string) ([]Detection, error) {
 			Format: func(tokens []string) string {
 				return tokens[0] + "@" + domainRepl.format(tokens[1])
 			},
-		}, dparts.subdomainPrefix))
+		}, dparts.subdomainPrefix), dparts))
 	}
 	return out, nil
 }
@@ -494,12 +496,12 @@ func (d domainDetector) Detect(text string) ([]Detection, error) {
 				inPath = hostDottedIPRe.MatchString(parts.subdomainPrefix) && !companyTLDs[parts.suffix] &&
 					!d.forceAsDomain[registrable] && looksLikeBareFilename(text, matchStart, end, bare)
 			}
-			out = append(out, withHostIP(Detection{
+			out = append(out, withTenant(withHostIP(Detection{
 				Start: matchStart, End: end,
 				Lookups:           []lookup{{Real: registrable, Type: tokenstore.EntityDomain}},
 				Format:            func(tokens []string) string { return repl.format(tokens[0]) },
 				PreserveIfUnknown: inPath || !d.forceAsDomain[registrable] && looksLikeCodeMember(text, matchStart, end) || member,
-			}, parts.subdomainPrefix))
+			}, parts.subdomainPrefix), parts))
 			continue
 		}
 
