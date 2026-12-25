@@ -44,13 +44,12 @@ one organization, and that the login worked.
   are put back before a tool runs
 - **Stable:** in one engagement, the same value always gets the same
   placeholder
-- Once a password is recognised, it is hidden everywhere, also on its own
-  and in earlier messages, with one placeholder, so the model can still
-  spot password reuse.
-- Finds passwords where tools print them: netexec, Impacket, evil-winrm,
-  curl, mysql, xfreerdp, sshpass.
-- With Claude Code, it uses the sign-in you already have.
-- Add a rule while you work; it applies within seconds.
+- **Shows password reuse:** once a password is recognised, it is hidden
+  everywhere with one placeholder, also in earlier messages
+- **Knows pentest tools:** finds passwords where netexec, Impacket,
+  evil-winrm, curl, mysql, xfreerdp and sshpass print them
+- **Uses the sign-in you already have** with Claude Code
+- **Rules while you work:** a new rule applies within seconds
 - **Runs on your machine:** no telemetry, no sync, no cloud service
 - **Fails closed:** if redaction fails, the request is not sent
 
