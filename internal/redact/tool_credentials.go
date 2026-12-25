@@ -30,6 +30,7 @@ var unlabelledPasswords = []func(text string) [][2]int{
 	loginLineEndPasswords,
 	crackedPasswords,
 	impacketQuotedPasswords,
+	ldapToolPasswords,
 }
 
 // isLiteralPassword reports whether val, found by position, is a password
@@ -342,6 +343,87 @@ func quotedWord(text string, pos int) (start, end, next int, ok bool) {
 		return 0, 0, 0, false
 	}
 	return start, start + n, start + n + len(quote), true
+}
+
+// --- OpenLDAP's tools ---
+
+var ldapToolRe = regexp.MustCompile(`\bldap(?:search|add|modify|modrdn|delete|compare|exop|whoami|passwd)[ \t]`)
+
+// ldapToolPasswords finds the password after -w, and ldappasswd's new and
+// old one after -s and -a.
+func ldapToolPasswords(text string) (out [][2]int) {
+	if !strings.Contains(text, "ldap") {
+		return nil
+	}
+	last := 0
+	for _, m := range ldapToolRe.FindAllStringIndex(text, -1) {
+		if m[0] < last {
+			continue
+		}
+		flags := "w"
+		if strings.HasPrefix(text[m[0]:], "ldappasswd") {
+			flags = "wsa"
+		}
+		pos := m[1]
+		for pos-m[1] < 2000 {
+			start, end, next, ok := nextArgument(text, pos)
+			if !ok {
+				break
+			}
+			pos = next
+			word := text[start:end]
+			// "-w x", "-wx", and "-xw x" after options without a value.
+			i := strings.IndexAny(word, flags)
+			if len(word) < 2 || word[0] != '-' || i < 1 || strings.Trim(word[1:i], "xvnZLMcP") != "" {
+				continue
+			}
+			from, to := start+i+1, end
+			if from == to {
+				if from, to, next, ok = nextArgument(text, pos); !ok {
+					break
+				}
+				pos = next
+			}
+			if isOptionValue(text[from:to]) {
+				out = append(out, [2]int{from, to})
+			}
+		}
+		last = pos
+	}
+	return out
+}
+
+// nextArgument returns the next word of a command from pos on, without its
+// quotes. ok is false at the end of the command.
+func nextArgument(text string, pos int) (start, end, next int, ok bool) {
+	for pos < len(text) {
+		switch {
+		case text[pos] == ' ' || text[pos] == '\t':
+			pos++
+			continue
+		case strings.HasPrefix(text[pos:], "\\\n"):
+			pos += 2
+			continue
+		case strings.HasPrefix(text[pos:], "\\\r\n"):
+			pos += 3
+			continue
+		}
+		break
+	}
+	if pos == len(text) || strings.IndexByte("\r\n;|&<>", text[pos]) >= 0 {
+		return 0, 0, 0, false
+	}
+	if start, end, next, ok = quotedWord(text, pos); ok {
+		return start, end, next, true
+	}
+	n := strings.IndexAny(text[pos:], " \t\r\n;|&<>\"'")
+	if n < 0 {
+		n = len(text) - pos
+	}
+	if n == 0 {
+		return 0, 0, 0, false // a quote that closes the text around
+	}
+	return pos, valueEnd(text, pos, pos+n), pos + n, true
 }
 
 // --- sshpass ---
