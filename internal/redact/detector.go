@@ -649,7 +649,7 @@ func doubleSlashBefore(before string) int {
 	}
 	r, _ := utf8.DecodeLastRuneInString(rest)
 	switch {
-	case r == ':':
+	case r == ':', r == '@': // "scott/tiger@//db01.acme.com:1521/ORCL" has no scheme
 		return afterScheme
 	case unicode.IsSpace(r) || strings.ContainsRune("\"'`(<[{=,;", r):
 		return atWordStart

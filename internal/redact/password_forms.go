@@ -56,6 +56,8 @@ var passwordForms = []passwordForm{
 	// .pgpass: host:port:database:user:x, on PostgreSQL's ports.
 	{[]string{":54", ":64", "*:"}, re(`(?m)(?:^|[\s="'>|` + "`" + `])(?:[\w.-]+|\*):(?:54\d\d|6432|\*):[^\s:]+:[^\s:]+:((?:\\.|[^\s\\"'<>|` + "`" + `]){1,200})`), nil},
 	{[]string{"jdbc:oracle"}, re(`\bjdbc:oracle:(?:thin|oci8?):[^/\s'"@]+/([^@\s'"]+)@`), nil},
+	// Oracle's tools: user/x@host.
+	{[]string{"sqlplus", "sqlldr", "expdp", "impdp", "rman", "sqlcl"}, re(`\b(?:sqlplus(?:64)?|sqlldr|expdp|impdp|rman|sqlcl)(?:\.exe)?\b[^\n|;&]{0,200}?[\s='"][\w.$#]{1,64}/(?:"([^"\n]{1,200})"|([^\s@'"/][^\s@'"]{0,199}))@`), nil},
 	// ipsec.secrets.
 	{[]string{"PSK"}, re(`:[ \t]*PSK[ \t]+(?:"([^"\n]+)"|'([^'\n]+)'|(0[xs][0-9A-Za-z+/=]{8,}))`), nil},
 	// Cisco's reversible type 7.

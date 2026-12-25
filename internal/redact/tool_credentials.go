@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
@@ -24,6 +25,7 @@ var unlabelledPasswords = []func(text string) [][2]int{
 	elementPasswords,
 	attributePasswords,
 	formPasswords,
+	loginAtHostPasswords,
 }
 
 // isLiteralPassword reports whether val, found by position, is a password
@@ -344,6 +346,49 @@ func attributePasswords(text string) (out [][2]int) {
 		if isLiteralPassword(text[start:end]) && !controlTypeRe.MatchString(tag) {
 			out = append(out, [2]int{start, end})
 		}
+	}
+	return out
+}
+
+// --- user:password@host, user/password@host ---
+
+// loginAtHostRe is a login in front of a host, on its own. Written like an
+// email address, so the password has to look like one: capitals, small
+// letters and digits.
+var loginAtHostRe = regexp.MustCompile(`(?:^|[\s='"` + "`" + `(,;])([A-Za-z][\w.$-]{0,63})[:/]([^\s@'"` + "`" + `/:<>(){}\[\]|,;]{6,128})@`)
+
+// addressLabels are the words before an email address and a ":".
+var addressLabels = map[string]bool{
+	"mailto": true, "mail": true, "email": true, "e-mail": true, "to": true, "from": true, "cc": true, "bcc": true, "reply-to": true,
+	"smtp": true, "sip": true, "sips": true, "xmpp": true, "acct": true, "contact": true, "author": true, "owner": true, "sender": true,
+	"recipient": true, "user": true, "username": true, "login": true, "account": true, "upn": true, "userprincipalname": true,
+	"name": true, "id": true, "uid": true, "by": true, "npm": true,
+}
+
+func loginAtHostPasswords(text string) (out [][2]int) {
+	if !strings.Contains(text, "@") {
+		return nil
+	}
+	for _, m := range loginAtHostRe.FindAllStringSubmatchIndex(text, -1) {
+		if addressLabels[strings.ToLower(text[m[2]:m[3]])] {
+			continue
+		}
+		val := text[m[4]:m[5]]
+		if !strings.ContainsFunc(val, unicode.IsLower) || !strings.ContainsFunc(val, unicode.IsUpper) || !strings.ContainsFunc(val, unicode.IsDigit) ||
+			!isLiteralPassword(val) || strings.Contains(val, tokenstore.TokenEmailLocalPrefix) {
+			continue
+		}
+		rest := text[m[1]:min(len(text), m[1]+300)]
+		end := linkHostEnd(rest, 0)
+		if end < 0 {
+			continue
+		}
+		if host := strings.ToLower(rest[:end]); !isDottedQuad(host) {
+			if _, _, ok := domainReplacement(host); !ok {
+				continue // "uses: Azure/Login2x@v1", "registry/Tool2x@sha256"
+			}
+		}
+		out = append(out, [2]int{m[4], m[5]})
 	}
 	return out
 }
