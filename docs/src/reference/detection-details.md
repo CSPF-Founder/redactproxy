@@ -141,7 +141,9 @@ server in a Windows share (`\\FILESRV01\finance`).
 
 A Windows login is found in capitals (`ACMEBANK\jdoe`), with the domain's
 full name (`acmebank.com\jdoe`), and in any spelling where a tool or a
-label shows that it is one. After that both names are hidden on their own
+label shows that it is one. `ACMEBANK\nwilson` could also be a line break,
+so on its own it is found once `ACMEBANK` is known as a domain or is on
+your block list. After that both names are hidden on their own
 too, unless they are everyday words (`mark`) or under four letters. Names
 that are the same everywhere (`Administrator`, `NT AUTHORITY`) stay
 readable.
@@ -163,6 +165,11 @@ Two kinds of name stay readable until their network has been seen
 elsewhere, because the number is nearly always a version: Debian and RPM
 packages (`foo_1.2.3.4_amd64.deb`) and `version_1.2.3.4`. For version
 numbers in text, see [Version numbers](./categories.md#version-numbers).
+
+An address written with underscores (`scan_10_1_2_3.txt`) and a reverse
+DNS zone (`2.1.10.in-addr.arpa`) are replaced once the network is known,
+from an ordinary address anywhere in the engagement. In a longer row of
+numbers (`2024_10_1_2_3`) the first stays as it is.
 
 An address joined to a letter (`host10.1.2.3`) or written with dashes
 (`scan_10-1-2-3.xml`) is not recognized.

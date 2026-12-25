@@ -108,7 +108,7 @@ the same source. This page is that list, grouped.
 | `network.internal_host` | Internal hostnames with no dot (appdbnode02), when they contain a digit and stand as the host of a URL or before a port after "@". |
 | `network.ipv4` | IPv4 addresses. |
 | `network.ipv6` | IPv6 addresses. |
-| `network.mac` | MAC addresses, with colons or dashes. Cisco's form (0050.56a1.b2c3) only next to a word such as mac or arpa, or once the address is known. |
+| `network.mac` | MAC addresses, with colons or dashes, also without leading zeros as macOS prints them (0:50:56:b9:1c:7e). Cisco's form (0050.56a1.b2c3) only next to a word such as mac or arpa, or once the address is known. |
 
 ### `packages`
 
