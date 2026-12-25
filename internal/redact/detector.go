@@ -73,6 +73,10 @@ type Detection struct {
 	// otherwise it's left as literal text. See domainDetector.Detect
 	// for how the position is classified.
 	PreserveIfUnknown bool
+	// ofDomain, if set, is the value that has to be known in place of the
+	// first lookup's: the Windows domain, or block entry, in front of a
+	// user name that could be something else.
+	ofDomain string
 	// hostIP is set on a domain or email detection whose host carries an
 	// IPv4 address, for the allow list; see withHostIP and filterAllowed.
 	hostIP *hostIP

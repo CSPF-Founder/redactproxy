@@ -203,6 +203,16 @@ func (windowsLoginDetector) Detect(text string) ([]Detection, error) {
 			if user := text[m[6]:m[7]]; standsAsLogin(text, m) && !isFolderName(user) && !isWordPair(text[m[2]:m[3]], user) &&
 				(!isASCIIUpper(user[0]) || personNames[strings.ToLower(user)] || !codeNamespaceRe.MatchString(text[max(0, m[2]-16):m[2]])) {
 				login(m)
+			} else if user := breakOrUser(text, m); user != "" {
+				// "ACMEBANK\nwilson": a login if the domain is a known one.
+				dom := text[m[2]:m[3]]
+				for _, d := range []Detection{
+					simpleDetection(m[2], m[3], dom, tokenstore.EntityWinDomain),
+					simpleDetection(m[6], m[6]+len(user), user, tokenstore.EntityWinUser),
+				} {
+					d.PreserveIfUnknown, d.ofDomain = true, dom
+					out = append(out, d)
+				}
 			}
 		}
 		for _, m := range fqdnLoginRe.FindAllStringSubmatchIndex(text, -1) {
@@ -227,14 +237,39 @@ func (windowsLoginDetector) Detect(text string) ([]Detection, error) {
 // standsAsLogin reports whether the login at m ends like one, and is not a
 // path, a file or an escape.
 func standsAsLogin(text string, m []int) bool {
-	if end := m[7]; end < len(text) {
-		c := text[end]
-		if c == '\\' && !endsWritten(text[end:]) || strings.IndexByte(" \t\r\n\"'`)],;:<|&\\", c) < 0 {
-			return false
-		}
-	}
-	return !isWrittenBreak(text, m, byForm) && !fileEndRe.MatchString(strings.TrimRight(text[m[6]:m[7]], ".-"))
+	return endsAsLogin(text, m[7]) && !isWrittenBreak(text, m, byForm) && !fileEndRe.MatchString(strings.TrimRight(text[m[6]:m[7]], ".-"))
 }
+
+// endsAsLogin reports whether a login may end at i.
+func endsAsLogin(text string, i int) bool {
+	return i == len(text) || strings.IndexByte(" \t\r\n\"'`)],;:<|&\\", text[i]) >= 0 && (text[i] != '\\' || endsWritten(text[i:]))
+}
+
+// breakOrUser returns the user name of a login at m that is a written line
+// break or tab as easily: "ACMEBANK\nwilson". It returns "" if a line break
+// is the better guess: what follows is an everyday word, starts with no
+// small letter, or names a field or a file.
+func breakOrUser(text string, m []int) string {
+	user := strings.TrimRight(text[m[6]:m[7]], ".-")
+	if m[5]-m[4] != 1 || user == "" || strings.IndexByte("nrt", user[0]) < 0 || !endsAsLogin(text, m[7]) || fileEndRe.MatchString(user) || noWinDomain[strings.ToLower(text[m[2]:m[3]])] {
+		return ""
+	}
+	rest := user[1:]
+	word := rest[:len(rest)-len(strings.TrimLeft(rest, "abcdefghijklmnopqrstuvwxyz"))]
+	name := personNames[word] && !everydayNames[word]
+	if len(word) < 4 && !name || commonWords()[word] && !name || commonAccounts[word] || everydayNames[word] {
+		return ""
+	}
+	if after := strings.TrimLeft(text[m[7]:], " \t"); after != "" && (after[0] == '=' || after[0] == ':' && (len(after) == 1 || after[1] == ' ')) {
+		return "" // "\nhostname: x"
+	}
+	return user
+}
+
+// everydayNames are the personNames that are as well words of a sentence.
+var everydayNames = wordSet(`april art ash austin baker bill brown burns butler carter chance chase clay cook cooper crystal dale dan dawn dean don drew earl eve faith fisher florence ford foster frank gene glen grace grant gray green
+	guy hall harper hazel hill holly hope hunter iris jack jade jasmine jay jean joy june king lance lily long mark marshall mason matt max may mercedes miles miller page parker pat pearl penny perry peter porter price
+	ray reed rex rob robin rod roman rose ross ruby sally sam sandy sidney stone sue summer taylor todd violet virginia wade walker ward warren white will wood woods young`)
 
 // endsWritten reports whether rest, from a backslash on, is a written line
 // break or quote.
