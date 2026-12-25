@@ -29,6 +29,7 @@ var unlabelledPasswords = []func(text string) [][2]int{
 	prosePasswords,
 	loginLineEndPasswords,
 	crackedPasswords,
+	impacketQuotedPasswords,
 }
 
 // isLiteralPassword reports whether val, found by position, is a password
@@ -199,6 +200,13 @@ func impacketArgs(text string) (out [][2]int) {
 		end := start
 		for end < len(text) && end-start < 600 {
 			c := text[end]
+			if c == '\'' || c == '"' {
+				// A ";" in quotes ends no command.
+				if n := strings.IndexAny(text[end+1:min(len(text), start+600)], text[end:end+1]+"\n"); n >= 0 && text[end+1+n] == c {
+					end += n + 2
+					continue
+				}
+			}
 			if c == '|' || c == ';' || c == '\n' && text[end-1] != '\\' && !strings.HasSuffix(text[:end], "\\\r") {
 				break
 			}
@@ -290,6 +298,50 @@ func impacketTargetPasswords(text string) (out [][2]int) {
 		}
 	}
 	return out
+}
+
+// impacketQuotedRe is a target with quotes around the password alone,
+// "domain/user:'password'@host", up to the first of them. Group 1 is the
+// domain, group 2 the quote, which a JSON string escapes.
+var impacketQuotedRe = regexp.MustCompile(`(?:^|[\s'"])([^\s/@:'"\\]*/)?[^\s/@:'"\\-][^\s/@:'"\\]*(?:\\*['"])?:(\\*['"])`)
+
+func impacketQuotedPasswords(text string) (out [][2]int) {
+	for _, c := range impacketArgs(text) {
+		for _, m := range impacketQuotedRe.FindAllStringSubmatchIndex(text[c[0]:c[1]], -1) {
+			start, end, next, ok := quotedWord(text, c[0]+m[4])
+			if !ok || !isOptionValue(text[start:end]) {
+				continue
+			}
+			// "@host", or nothing more after a domain (GetUserSPNs, getTGT).
+			if next < len(text) && text[next] == '@' || m[2] >= 0 && (next == len(text) || strings.IndexByte(" \t\r\n\\\"'`;|&)", text[next]) >= 0) {
+				out = append(out, [2]int{start, end})
+			}
+		}
+	}
+	return out
+}
+
+// quotedWord returns what stands between the quotes that open at pos, and
+// where the text goes on. A quote may be escaped, as in a JSON string; its
+// other end then is too.
+func quotedWord(text string, pos int) (start, end, next int, ok bool) {
+	start = pos
+	for start < len(text) && text[start] == '\\' {
+		start++
+	}
+	if start == len(text) || text[start] != '\'' && text[start] != '"' {
+		return 0, 0, 0, false
+	}
+	start++
+	quote, line := text[pos:start], text[start:]
+	if n := strings.IndexByte(line, '\n'); n >= 0 {
+		line = line[:n]
+	}
+	n := strings.Index(line, quote)
+	if n < 0 {
+		return 0, 0, 0, false
+	}
+	return start, start + n, start + n + len(quote), true
 }
 
 // --- sshpass ---
