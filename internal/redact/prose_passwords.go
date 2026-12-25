@@ -19,7 +19,7 @@ var (
 	proseOfRe = regexp.MustCompile(`(?i)\b(?:password|passphrase)[ \t]+of[ \t]+` + proseValue)
 	// "logged in with X", "logged in with user:X".
 	proseWithRe = regexp.MustCompile(`(?i)\b(?:log(?:ged|s|ging)?[ -]?(?:in|on)|login|authenticate[ds]?|authenticating|signed in|sign in|credentials?)[ \t]+(?:with|using|as)[ \t]+(?:[\w.\\-]{1,64}:)?` + proseValue)
-	passParamRe = regexp.MustCompile(`(?i)(?:^|[\s"'?&;,{(])pass=([^\s"'&;,<>` + "`" + `]{6,200})`)
+	passParamRe = regexp.MustCompile(`(?i)(?:^|[\s"'?&;,{(]|(?:^|[\s"'])--)pass=([^\s"'&;,<>` + "`" + `]{6,200})`)
 )
 
 // strongRe is a symbol that stands in passwords and hardly ever in names.
