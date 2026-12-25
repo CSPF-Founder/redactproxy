@@ -312,7 +312,7 @@ func runProxy(args []string) error {
 	// working directory.
 	if debugLevel != debuglog.Off {
 		if cwd, cwdErr := os.Getwd(); cwdErr == nil {
-			if rel, relErr := filepath.Rel(cwd, engagementPath); relErr == nil && !strings.HasPrefix(rel, "..") {
+			if insideFolder(cwd, engagementPath) {
 				logger.Warn("debug.log will contain real client values, and --data-dir resolves inside the current working directory. If a coding agent runs from here, it may be able to read this file",
 					"debug_log", debugLogPath, "cwd", cwd)
 			}
@@ -1165,6 +1165,29 @@ func writePersistedUpstream(path, value string) error {
 		return nil
 	}
 	return os.WriteFile(path, []byte(value+"\n"), 0o600)
+}
+
+// insideFolder reports whether path, which may be relative or lead through
+// a link, is dir or in it.
+func insideFolder(dir, path string) bool {
+	real := func(p string) string {
+		p, err := filepath.Abs(p)
+		if err != nil {
+			return p
+		}
+		// The end of the path may not exist yet.
+		for rest, up := "", p; ; {
+			if q, err := filepath.EvalSymlinks(up); err == nil {
+				return filepath.Join(q, rest)
+			}
+			if filepath.Dir(up) == up {
+				return p
+			}
+			rest, up = filepath.Join(filepath.Base(up), rest), filepath.Dir(up)
+		}
+	}
+	rel, err := filepath.Rel(real(dir), real(path))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // pointsAt reports whether baseURL, from an agent's settings, is this proxy

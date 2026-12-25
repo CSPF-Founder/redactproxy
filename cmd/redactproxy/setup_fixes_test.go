@@ -131,3 +131,20 @@ func TestStartupChecks_Localhost(t *testing.T) {
 		}
 	}
 }
+
+func TestInsideFolder(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Skip(err)
+	}
+	for path, want := range map[string]bool{
+		"./data/engagements/e": true, "data": true, filepath.Join(dir, "x"): true, filepath.Join(link, "x"): true, ".": true,
+		"../other": false, t.TempDir(): false, "/": false, "..data": true,
+	} {
+		if got := insideFolder(dir, path); got != want {
+			t.Errorf("insideFolder(%q) = %v", path, got)
+		}
+	}
+}
