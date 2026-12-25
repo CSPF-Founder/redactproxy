@@ -118,7 +118,7 @@ func (s *allowSet) covers(d Detection, written string) bool {
 	case tokenstore.EntityIPNetwork, tokenstore.EntityIPv6Network:
 		addr, err := netip.ParseAddr(written)
 		if err != nil {
-			addr, err = netip.ParseAddr(strings.ReplaceAll(written, "-", "."))
+			addr, err = netip.ParseAddr(strings.NewReplacer("-", ".", "_", ".").Replace(written))
 		}
 		if err != nil {
 			return false
@@ -1349,6 +1349,7 @@ func (e *Engine) detokenizeText(text string) string {
 	text = e.detokenizeIPv4Forms(text, dbg)
 	text = e.detokenizeIPv4Tokens(text, dbg)
 	text = e.detokenizeDashedIPv4Tokens(text, dbg)
+	text = e.detokenizeKnownForms(text, dbg)
 	text = e.detokenizeIPv6Tokens(text, dbg)
 	text = e.detokenizeIntlPhones(text, dbg)
 	text = e.detokenizeIntlPhoneTokens(text, dbg)
@@ -1410,7 +1411,7 @@ var defangedTailRe = regexp.MustCompile(`(?:` + regexp.QuoteMeta(tokenstore.Toke
 var ownFormRes = []*regexp.Regexp{
 	escapedDotRunCore.re, ipNetworkWildcardCore.re, ipNetworkDashedTokenCore.re, ipv6TokenCandidateRe, macTokenCore.re, domainTokenCore.re,
 	emailLocalTokenCore.re, upperEmailLocalCore.re, upperDomainTokenCore.re, ldapTokenRe, usPlaceholderRe, intlPlaceholderRe, aadhaarPlaceholderRe,
-	ipv4FormTokenRe, cardPlaceholderRe, ibanPlaceholderRe, ukPlaceholderRe,
+	ipv4FormTokenRe, underscoreTokenRe, cardPlaceholderRe, ibanPlaceholderRe, ukPlaceholderRe,
 }
 
 // KeepWholeSpans moves a flush point n back to the start of any

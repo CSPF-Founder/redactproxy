@@ -1,0 +1,188 @@
+package redact
+
+import (
+	"net/netip"
+	"regexp"
+	"strings"
+
+	"github.com/CSPF-Founder/redactproxy/internal/debuglog"
+	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
+)
+
+// Some forms of an address say too little on their own: "10_1_2_3" is as
+// well a version or a row of numbers. They count once the network is known
+// (see Detection.PreserveIfUnknown). What finds them on the way out also
+// finds their placeholders on the way back, so both see the same ones.
+
+// joinedAddress is an address with underscores in a text.
+type joinedAddress struct {
+	start, end    int
+	network, host string // "10.1.2" and "3"
+}
+
+// underscoreAddresses returns the addresses written as "10_1_2_3" in text.
+// They may stand in a longer name ("scan_10_1_2_3.txt"), but not in a longer
+// row of numbers ("2024_10_1_2_3", "10_1_2_3_4_5") or after a word for a
+// version.
+func underscoreAddresses(text string) (out []joinedAddress) {
+	for from := 0; ; {
+		i := strings.IndexByte(text[from:], '_')
+		if i < 0 {
+			return out
+		}
+		first := from + i // the first "_" of an address
+		from = first + 1
+		start := digitsBefore(text, first)
+		if first == start || first-start > 3 || from == len(text) || !isDigitByte(text[from]) || !startsJoined(text, start) {
+			continue
+		}
+		var parts [4]string
+		parts[0] = text[start:first]
+		end, ok := first, true
+		for g := 1; g < 4 && ok; g++ {
+			if ok = end < len(text) && text[end] == '_'; ok {
+				next := digitsAfter(text, end+1)
+				parts[g] = text[end+1 : next]
+				end = next
+			}
+		}
+		for _, p := range parts {
+			ok = ok && isOctet(p)
+		}
+		if ok && endsJoined(text, end) {
+			out = append(out, joinedAddress{start, end, parts[0] + "." + parts[1] + "." + parts[2], parts[3]})
+			from = end
+		}
+	}
+}
+
+func digitsBefore(text string, i int) int {
+	for i > 0 && isDigitByte(text[i-1]) {
+		i--
+	}
+	return i
+}
+
+func digitsAfter(text string, i int) int {
+	for i < len(text) && isDigitByte(text[i]) {
+		i++
+	}
+	return i
+}
+
+// isOctet reports whether s is a number of an address, as it is usually
+// written: without leading zeros.
+func isOctet(s string) bool {
+	return len(s) == 1 && isDigitByte(s[0]) || (len(s) == 2 || len(s) == 3 && s <= "255") && s[0] != '0'
+}
+
+var joinedVersionWordRe = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:v|ver|version|release|firmware|fw)[_-]$`)
+
+// startsJoined reports whether an address with underscores may start at i.
+func startsJoined(text string, i int) bool {
+	if i == 0 {
+		return true
+	}
+	if isAlnumByte(text[i-1]) {
+		return afterEscape(text, i)
+	}
+	if text[i-1] != '_' && text[i-1] != '-' && text[i-1] != '.' {
+		return true
+	}
+	if joinedVersionWordRe.MatchString(text[max(0, i-12):i]) {
+		return false
+	}
+	n := digitsBefore(text, i-1)
+	if n == i-1 || text[i-1] == '-' {
+		return true
+	}
+	// A number before it. One that ends a longer value, or its placeholder,
+	// does not count: "00:50:56:a1:b2:33_10_1_2_3".
+	return n > 0 && (text[n-1] == ':' || isAlnumByte(text[n-1])) || afterPlaceholder(text, i-1)
+}
+
+// endsJoined reports whether an address with underscores may end at i. A
+// further number may be the size of its network, a port or a date.
+func endsJoined(text string, i int) bool {
+	if i == len(text) {
+		return true
+	}
+	if isAlnumByte(text[i]) {
+		return startsWithScheme(text[i:])
+	}
+	if text[i] == '.' {
+		return i+1 == len(text) || !isDigitByte(text[i+1])
+	}
+	if text[i] != '_' {
+		return true
+	}
+	end := digitsAfter(text, i+1)
+	n := end - i - 1
+	if n == 0 || n > 3 {
+		return true
+	}
+	if end < len(text) {
+		if isAlnumByte(text[end]) || text[end] == ':' || (text[end] == '.' || text[end] == '-') && end+1 < len(text) && isDigitByte(text[end+1]) {
+			return true // no number of its own: "10_1_2_3_00:50:56:..."
+		}
+		if text[end] == '_' && end+1 < len(text) && isDigitByte(text[end+1]) {
+			return false
+		}
+	}
+	size := text[i+1 : end]
+	return n == 3 || n == 2 && size >= "10" && size <= "32" || size == "8" || size == "9"
+}
+
+func underscoreDetections(text string) (out []Detection) {
+	for _, a := range underscoreAddresses(text) {
+		if d, ok := ifNetworkKnown(a.start, a.end, a.network, a.host); ok {
+			d.Format = func(tokens []string) string { return strings.ReplaceAll(tokens[0], ".", "_") + "_" + a.host }
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// ifNetworkKnown is a match that counts only once its network is known.
+func ifNetworkKnown(start, end int, network, host string) (Detection, bool) {
+	addr, err := netip.ParseAddr(network + "." + host)
+	if err != nil || tokenstore.IsIPv4PlaceholderAddr(addr) || isReservedIP(addr) {
+		return Detection{}, false
+	}
+	d := simpleDetection(start, end, network, tokenstore.EntityIPNetwork)
+	d.PreserveIfUnknown = true
+	return d, true
+}
+
+// underscoreTokenRe is such a placeholder with what decides whether it is
+// one, for KeepWholeSpans.
+var underscoreTokenRe = regexp.MustCompile(`[0-9A-Za-z]*_?(?:198_1[89]_\d{1,3}|240_\d{1,3}_\d{1,3})_\d{1,3}(?:_\d+)*`)
+
+func (e *Engine) detokenizeKnownForms(text string, dbg *debuglog.Logger) string {
+	if strings.Contains(text, "198_1") || strings.Contains(text, "240_") {
+		text = e.restoreNetworks(text, underscoreAddresses(text), dbg, func(network, host string) string {
+			return strings.ReplaceAll(network, ".", "_") + "_" + host
+		})
+	}
+	return text
+}
+
+// restoreNetworks replaces those of found whose network is a placeholder.
+func (e *Engine) restoreNetworks(text string, found []joinedAddress, dbg *debuglog.Logger, write func(network, host string) string) string {
+	var sb strings.Builder
+	last := 0
+	for _, a := range found {
+		if addr, err := netip.ParseAddr(a.network + ".0"); err != nil || !tokenstore.IsIPv4PlaceholderAddr(addr) {
+			continue
+		}
+		network, ok := e.store.LookupReal(a.network)
+		if !ok {
+			continue
+		}
+		real := write(network, a.host)
+		dbg.Replacement("detokenize", "ip_network", real, text[a.start:a.end])
+		sb.WriteString(text[last:a.start] + real)
+		last = a.end
+	}
+	return sb.String() + text[last:]
+}

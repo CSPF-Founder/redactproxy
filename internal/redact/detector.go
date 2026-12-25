@@ -1241,6 +1241,7 @@ func (d ipv4Detector) Detect(text string) ([]Detection, error) {
 		}
 	}
 	out = append(out, ipv4Forms(text)...)
+	out = append(out, underscoreDetections(text)...)
 	for _, m := range cloudHostIPRe.FindAllStringSubmatchIndex(text, -1) {
 		addr, err := netip.ParseAddr(strings.ReplaceAll(text[m[2]:m[3]], "-", "."))
 		if err != nil || !addr.Is4() || tokenstore.IsIPv4PlaceholderAddr(addr) || isReservedIP(addr) {
