@@ -213,7 +213,7 @@ func compareTexts() (texts []string) {
 			"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U", "glpat-" + "a1B2c3D4e5F6g7H8i9J0", "SG." + "a1B2c3D4e5F6g7H8i9J0k1.L2m3N4o5P6q7R8s9T0u1V2w3X4y5Z6a7B8c9D0e1F2g"},
 		{"aad3b435b51404eeaad3b435b51404ee:8846f7eaee8fb117ad06bdd830b7586c", "$6$abcdefgh$Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw12", "$2b$12$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ01234", "*2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19"},
 	}
-	neighbours := []string{"%", "see %.", "host %, up", "(%)", "<%>", "[%]", "%: open", "a=%&b=2", "x=%;", "%|x", "url https://%/x", "https://x.example.com/?q=%", "-> %\n", "\t%\t", "scan_%.txt", "/loot/%/out", "%_x", "x-%", "%x", "**%**", "`%`", "% % %", "ID % 4", "Fax 1 %", "no. 7 %", "%\\n", "ssh root@%", "// %", "#%", "'%'@'%'"}
+	neighbours := []string{"%", "see %.", "host %, up", "(%)", "<%>", "[%]", "%: open", "a=%&b=2", "x=%;", "%|x", "url https://%/x", "https://x.example.com/?q=%", "-> %\n", "\t%\t", "scan_%.txt", "/loot/%/out", "%_x", "x-%", "%x", "**%**", "`%`", "% % %", "ID % 4", "Fax 1 %", "no. 7 %", "%\\n", "ssh root@%", "// %", "#%", "'%'@'%'", "+%", "-%", ">%", "|%", "x\n+%\n", "\n- %"}
 	wraps := []string{"%", `"%"`, "'%'", `\"%\"`, `{"k":"%"}`, `"k\":\"%\"`, `\n%\n`, "%20%", `\u003c%\u003e`, "&quot;%&quot;", "&lt;%&gt;", "\x1b[31m%\x1b[0m", `\\n%`, "%0A%", `C:\\x\\%`, "> %", "| % |", `\t%`}
 	put := func(form, value string) string { return strings.ReplaceAll(form, "%", value) }
 	escaped := func(form, value string) string { // "%" is also part of some forms
@@ -233,6 +233,7 @@ func compareTexts() (texts []string) {
 			texts = append(texts, put(pick(neighbours), v+" "+pick(kind)), v+","+pick(kind)+","+pick(values[rnd.Intn(len(values))]))
 		}
 	}
+	signs := []string{"+", "-", ">", "|", "+\t", "- ", "> ", "| ", "++"} // of a diff, a quote, a table
 	links := []string{"postgres", "postgresql", "mysql", "mongodb", "mongodb+srv", "redis", "rediss", "amqp", "amqps", "ldap", "ldaps", "ftp", "sqlserver", "http", "https", "jdbc:postgresql", "jdbc:mysql"}
 	odd := []string{"${DB_HOST}", "$DB_HOST", "{host}", "<host>", "%s", "%(host)s", "$(hostname)", "db01:5432:foo", "10.20.4.11:o/r"}
 	labels := []string{"password=%", "password: %", `"password": "%"`, "DB_PASSWORD=%", "PGPASSWORD='%'", "passwd: '%'", "dbPass = \"%\"", "pwd=%;", "Server=10.20.4.11;Uid=sa;Pwd=%;", "Server=db01;User Id=sa;Password=%;Encrypt=no", "[+] ACMEBANK\\jdoe:% (Pwn3d!)", "[-] acmebank.com\\jdoe:% STATUS",
@@ -246,7 +247,7 @@ func compareTexts() (texts []string) {
 					host = pick(odd)
 				}
 				link := scheme + "://" + u + ":" + p + "@" + host + pick([]string{"", "/", "/erp", ":5432/erp", "/x?a=b"})
-				texts = append(texts, link, escaped(pick(wraps), link), escaped(pick(wraps), "url "+link+" now"))
+				texts = append(texts, link, escaped(pick(wraps), link), escaped(pick(wraps), "url "+link+" now"), "x\n"+pick(signs)+link+"\ny")
 			}
 		}
 	}
@@ -254,6 +255,14 @@ func compareTexts() (texts []string) {
 		for _, p := range passwords {
 			line := strings.Replace(l, "%", p, 1)
 			texts = append(texts, line, escaped(pick(wraps), line), line+"\n"+strings.Replace(pick(labels), "%", pick(passwords), 1), "note: "+line+" and again "+p)
+		}
+	}
+	for _, command := range toolCommands {
+		for _, p := range passwords {
+			for _, quote := range []string{"", "'", `"`} {
+				line := withPassword(command, quote+p+quote)
+				texts = append(texts, line, pick(signs)+line+"\n")
+			}
 		}
 	}
 	// An argument of one kind beside others in one text, as in real output.
@@ -274,4 +283,21 @@ func compareTexts() (texts []string) {
 		texts = append(texts, b.String())
 	}
 	return texts
+}
+
+// toolCommands are command lines with a password at "%".
+var toolCommands = []string{
+	"impacket-secretsdump acmebank.com/bob:%@10.20.4.11", "psexec.py ACMEBANK/bob:%@10.20.4.11 whoami", "GetUserSPNs.py acmebank.com/bob:% -dc-ip 10.20.4.11 -request", "wmiexec.py bob:%@10.20.4.11", "getTGT.py acmebank.com/bob:%",
+	"changepasswd.py acmebank/bob@10.20.4.11 -newpass %", "addcomputer.py -computer-name x -computer-pass % acmebank/bob", "evil-winrm -i 10.20.4.11 -u bob -p %", "nxc smb 10.20.4.11 -u bob -p % --shares", "netexec ldap 10.20.4.11 -u bob -p %", "crackmapexec smb 10.20.4.0/24 -u bob -p %",
+	"smbmap -H 10.20.4.11 -u bob -p %", "certipy find -u bob@acmebank.com -p % -dc-ip 10.20.4.11", "certipy-ad req -u bob@acmebank.com -p %", "bloodhound-python -u bob -p % -d acmebank.com", "ldapdomaindump -u 'ACMEBANK\\bob' -p % 10.20.4.11",
+	"hydra -l bob -p % ssh://10.20.4.11", "medusa -h 10.20.4.11 -u bob -p % -M smbnt", "bloodyAD -u bob -p % --host 10.20.4.11 get object x", "bloodyAD --host 10.20.4.11 set password bob %", "sshpass -p % ssh bob@10.20.4.11", "sshpass -p% ssh bob@10.20.4.11",
+	"curl -u bob:% https://portal.acmebank.com/", "curl --user bob:% https://portal.acmebank.com/", "mysql -h 10.20.4.11 -u root -p% erp", "mysqldump -u root -p% erp", "xfreerdp /v:10.20.4.11 /u:bob /p:%", "xfreerdp3 /u:bob /p:% /v:10.20.4.11", "rdesktop -u bob -p % 10.20.4.11",
+	"cmdkey /add:fs01 /user:bob /pass:%", `net use \\10.20.4.11\x % /user:bob`, `net use \\10.20.4.11\x /user:bob %`, "net user bob % /add", "net rpc password bob % -U admin", "smbclient //10.20.4.11/x -U bob%%", "rpcclient -U bob%% 10.20.4.11",
+	"redis-cli -h 10.20.4.11 -a % ping", "redis-server --requirepass %", `psexec \\ws02 -u bob -p % cmd`, "schtasks /create /tn x /ru bob /rp % /tr y", "sqlplus scott/%@db01.acmebank.com", "ldapsearch -x -H ldap://10.20.4.11 -D cn=bob -w % -b dc=x", "ldapwhoami -x -w % -D cn=bob", "ldappasswd -x -w % -s % cn=bob",
+	"SSHPASS=% sshpass -e ssh x", "PGPASSWORD=% psql -h 10.20.4.11", "mysql --password=% -u root", "nxc smb 10.20.4.11 -u bob --password %", "ConvertTo-SecureString % -AsPlainText -Force", "tool --user bob --pass=%", "set SMBPass %",
+}
+
+// withPassword puts one into a command. "%%" is a "%" of the command's own.
+func withPassword(command, pass string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(command, "%%", "\x00%"), "%", pass), "\x00", "%")
 }
