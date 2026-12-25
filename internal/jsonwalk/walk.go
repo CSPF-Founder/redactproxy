@@ -29,9 +29,9 @@ import (
 // skipBlockTypes are content block types this walker deliberately never
 // touches.
 //
-//   - thinking / redacted_thinking: the thinking text and its signature
-//     together are a cryptographic proof the API validates on replay;
-//     any edit invalidates it and the next request 400s.
+//   - redacted_thinking is encrypted by the API. (A signed "thinking"
+//     block is not here, but its text cannot be edited either; see
+//     originals in replies.go.)
 //   - server_tool_use and the *_tool_result types below it are
 //     server-executed: web search/fetch, code execution, and tool
 //     search all run on Anthropic's own infrastructure and never touch
@@ -51,7 +51,6 @@ import (
 // collectBlockArrayPaths); treating them as "skip" here would mean
 // their entire content reaches the model completely unredacted.
 var skipBlockTypes = map[string]bool{
-	"thinking":                               true,
 	"redacted_thinking":                      true,
 	"server_tool_use":                        true,
 	"web_search_tool_result":                 true,
@@ -1041,6 +1040,12 @@ func collectBlockPaths(block gjson.Result, blockBase string, paths *[]string, in
 	}
 
 	switch typ {
+	case "thinking", "connector_text":
+		if _, _, _, signed := SignedText(block); signed {
+			note(collectOtherFields(block, blockBase, paths, thinkingFields[typ])) // for its text see originals
+			break
+		}
+		note(collectOtherFields(block, blockBase, paths))
 	case "text":
 		note(collectOddStrings(block.Get("text"), blockBase+".text", paths))
 		note(collectOtherFields(block, blockBase, paths, "text", "citations"))

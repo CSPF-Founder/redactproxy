@@ -45,7 +45,34 @@ var chatTextFields = []string{"content", "reasoning_content", "reasoning", "refu
 // chatChoiceState is what one choice is holding back.
 type chatChoiceState struct {
 	text  map[string][]byte // per chatTextFields entry
+	whole map[string]*wholeText
 	tools map[int]*chatToolState
+}
+
+// wholeText is a field's whole text, as the model wrote it and as the
+// agent got it, to save (see saveReply).
+type wholeText struct{ original, restored strings.Builder }
+
+// restore returns text, held back until now, with its tokens restored.
+func (cs *chatStream) restore(st *chatChoiceState, field string, text []byte) string {
+	out := cs.s.engine.Detokenize(string(text))
+	t := st.whole[field]
+	if t == nil {
+		t = &wholeText{}
+		st.whole[field] = t
+	}
+	if int64(t.original.Len()+len(text)) <= cs.s.maxBodyBytes {
+		_, _ = t.original.Write(text)
+		_, _ = t.restored.WriteString(out)
+	}
+	return out
+}
+
+// save saves the texts of a choice that has ended.
+func (cs *chatStream) save(st *chatChoiceState) {
+	for _, t := range st.whole {
+		cs.s.saveReply(t.restored.String(), t.original.String())
+	}
 }
 
 type chatToolState struct {
@@ -185,7 +212,7 @@ func (cs *chatStream) choiceDelta(choice map[string]any) (changed bool, pre map[
 		return false, nil
 	}
 	if st == nil {
-		st = &chatChoiceState{text: map[string][]byte{}, tools: map[int]*chatToolState{}}
+		st = &chatChoiceState{text: map[string][]byte{}, whole: map[string]*wholeText{}, tools: map[int]*chatToolState{}}
 		cs.choices[idx] = st
 	}
 	if delta == nil {
@@ -209,7 +236,7 @@ func (cs *chatStream) choiceDelta(choice map[string]any) (changed bool, pre map[
 			if pre == nil {
 				pre = map[string]any{}
 			}
-			pre[f] = cs.s.engine.Detokenize(string(st.text[f]))
+			pre[f] = cs.restore(st, f, st.text[f])
 			st.text[f] = nil
 		}
 	}
@@ -224,7 +251,7 @@ func (cs *chatStream) choiceDelta(choice map[string]any) (changed bool, pre map[
 		if !finishing {
 			n = cs.flushLen(buf)
 		}
-		out := cs.s.engine.Detokenize(string(buf[:n]))
+		out := cs.restore(st, f, buf[:n])
 		st.text[f] = append([]byte(nil), buf[n:]...)
 		if isText && out == piece {
 			continue
@@ -271,6 +298,7 @@ func (cs *chatStream) choiceDelta(choice map[string]any) (changed bool, pre map[
 			existing, _ := delta["tool_calls"].([]any)
 			delta["tool_calls"] = append(existing, released...)
 		}
+		cs.save(st)
 		delete(cs.choices, idx)
 	}
 	if changed {
@@ -383,9 +411,12 @@ func (cs *chatStream) releaseCall(ti int, ts *chatToolState) any {
 	case ts.overflowed || ts.args.Len() == 0:
 		return nil
 	case ts.custom:
-		return map[string]any{"index": ti, "custom": map[string]any{"input": cs.s.engine.Detokenize(ts.args.String())}}
+		input := cs.s.engine.Detokenize(ts.args.String())
+		cs.s.saveReply(input, ts.args.String())
+		return map[string]any{"index": ti, "custom": map[string]any{"input": input}}
 	}
 	args := jsonwalk.DetokenizeJSONText(ts.args.String(), cs.s.engine.Detokenize)
+	jsonwalk.SaveArguments(args, ts.args.String(), cs.s.saveReply)
 	return map[string]any{"index": ti, "function": map[string]any{"arguments": args}}
 }
 
@@ -401,12 +432,13 @@ func (cs *chatStream) flushAll() {
 		delta := map[string]any{}
 		for _, f := range chatTextFields {
 			if len(st.text[f]) > 0 {
-				delta[f] = cs.s.engine.Detokenize(string(st.text[f]))
+				delta[f] = cs.restore(st, f, st.text[f])
 			}
 		}
 		if released := cs.releaseArguments(st); len(released) > 0 {
 			delta["tool_calls"] = released
 		}
+		cs.save(st)
 		delete(cs.choices, idx)
 		if len(delta) == 0 {
 			continue

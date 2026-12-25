@@ -237,7 +237,7 @@ func Open(path string) (*Store, error) {
 	}
 
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, b := range [][]byte{bucketRealToToken, bucketTokenToReal, bucketMeta, bucketCounters, bucketSpans} {
+		for _, b := range [][]byte{bucketRealToToken, bucketTokenToReal, bucketMeta, bucketCounters, bucketSpans, bucketReplies} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return fmt.Errorf("create bucket %s: %w", b, err)
 			}

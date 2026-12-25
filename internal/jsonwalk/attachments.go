@@ -43,6 +43,13 @@ type Options struct {
 	// let through. The provider downloads the media from the link, so it
 	// cannot be redacted: a link holding client data blocks the request.
 	LinkHoldsData func(link string) (bool, error)
+	// Reply, if set, returns what the model wrote for a text of one of its
+	// replies, if that is known. It is asked only about the assistant's
+	// messages, and the answer is scanned like any other text.
+	Reply func(text string) (original string, ok bool)
+	// Thinking, if set, returns the text to send for a block signed by the
+	// provider. Without it such a block goes as it is.
+	Thinking func(signature, text string) (string, error)
 }
 
 // ErrMediaLink is returned, wrapped, when Options.LinkHoldsData stops a
@@ -87,6 +94,13 @@ func TokenizeWith(raw []byte, tf func(string) (string, error), opts Options) ([]
 			return nil, err
 		}
 	}
+	if err := checkBody(raw); err != nil {
+		return nil, err
+	}
+	raw, err := originals(raw, opts, false)
+	if err != nil {
+		return nil, err
+	}
 	return tokenize(raw, tf, opts.Field)
 }
 
@@ -106,6 +120,13 @@ func TokenizeChatWith(raw []byte, tf func(string) (string, error), opts Options)
 		if err := checkLinks(raw, chatLink, opts.LinkHoldsData); err != nil {
 			return nil, err
 		}
+	}
+	if err := checkBody(raw); err != nil {
+		return nil, err
+	}
+	raw, err := originals(raw, opts, true)
+	if err != nil {
+		return nil, err
 	}
 	return tokenizeChat(raw, tf, opts.Field)
 }

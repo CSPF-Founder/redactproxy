@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -28,6 +30,7 @@ import (
 	"github.com/CSPF-Founder/redactproxy/internal/jsonwalk"
 	"github.com/CSPF-Founder/redactproxy/internal/redact"
 	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
+	"github.com/tidwall/gjson"
 )
 
 const (
@@ -65,14 +68,15 @@ const (
 // Server is the reverse proxy. Safe for concurrent use: one Server
 // serves all requests via its ServeHTTP method.
 type Server struct {
-	upstream     *url.URL
-	client       *http.Client
-	engine       *redact.Engine
-	maxBodyBytes int64
-	sem          chan struct{}
-	logger       *slog.Logger
-	debug        *debuglog.Logger
-	allowedHosts map[string]bool
+	upstream       *url.URL
+	client         *http.Client
+	engine         *redact.Engine
+	maxBodyBytes   int64
+	sem            chan struct{}
+	logger         *slog.Logger
+	debug          *debuglog.Logger
+	warnedThinking sync.Map // the conversations warnThinkingLeftOut has warned about
+	allowedHosts   map[string]bool
 	// blockAttachments and blockImages mirror the engagement's settings
 	// (see SetBlockAttachments and SetBlockImages); atomic because
 	// rules.json reloads change them while requests are in flight.
@@ -286,8 +290,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		var tokenized []byte
 		var err error
+		var emptied bool
 		for n := 1; ; n++ {
 			pass := s.engine.NewPass()
+			emptied = false
 			tokenized, err = tokenize(reqBody, pass.Tokenize, jsonwalk.Options{
 				Field:            pass.TokenizeField,
 				BlockAttachments: s.blockAttachments.Load(),
@@ -295,6 +301,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				BlockVideo:       s.blockVideo.Load(),
 				BlockAudio:       s.blockAudio.Load(),
 				LinkHoldsData:    s.linkHoldsData,
+				Reply:            s.engine.Reply,
+				Thinking: func(signature, text string) (string, error) {
+					out, left, err := pass.Thinking(signature, text)
+					emptied = emptied || left
+					return out, err
+				},
 			})
 			if err != nil || n == redact.MaxPasses || !pass.Stale() {
 				break
@@ -332,6 +344,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			status, kind, msg := blockedRequestReason(err)
 			writeAPIError(w, status, kind, msg)
 			return
+		}
+		if emptied && err == nil {
+			s.warnThinkingLeftOut(reqBody)
 		}
 		// After the walk, so that a value learned from the messages counts.
 		if !chat && !s.checkSystem(w, r, reqBody) {
@@ -618,19 +633,24 @@ func (s *Server) proxyBuffered(w http.ResponseWriter, resp *http.Response, path 
 	switch {
 	case len(body) == 0:
 	case isJSON && isChatCompletions(path):
-		outBody = jsonwalk.DetokenizeChatResponse(body, s.engine.Detokenize)
+		outBody = jsonwalk.DetokenizeChatReply(body, s.engine.Detokenize, s.replySaver())
 	case isJSON:
-		outBody = jsonwalk.Detokenize(body, s.engine.Detokenize)
+		outBody, err = jsonwalk.DetokenizeReply(body, s.engine.Detokenize, s.replySaver())
 	case looksLikeJSONLines(ct):
 		// A batch's results: one JSON document per line, each wrapping
 		// an ordinary response message (see jsonwalk.collectPaths).
 		lines := bytes.Split(body, []byte("\n"))
 		for i, line := range lines {
-			if len(bytes.TrimSpace(line)) > 0 {
-				lines[i] = jsonwalk.Detokenize(line, s.engine.Detokenize)
+			if len(bytes.TrimSpace(line)) > 0 && err == nil {
+				lines[i], err = jsonwalk.DetokenizeReply(line, s.engine.Detokenize, s.replySaver())
 			}
 		}
 		outBody = bytes.Join(lines, []byte("\n"))
+	}
+	if err != nil {
+		s.logger.Error("could not save the model's reasoning; the agent gets an error, since it could not send the reply back", "err", err, "path", path)
+		writeAPIError(w, http.StatusBadGateway, "api_error", "the local proxy could not save the model's reasoning; see its console")
+		return
 	}
 	s.debug.FullBody("response", path, outBody, body) // (real, tokenized) -- detokenize direction, so real is the OUTPUT here
 
@@ -638,6 +658,24 @@ func (s *Server) proxyBuffered(w http.ResponseWriter, resp *http.Response, path 
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(outBody)))
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(outBody)
+}
+
+// replySaver saves what the model wrote; see redact's replies.go.
+func (s *Server) replySaver() jsonwalk.SaveReply {
+	return jsonwalk.SaveReply{Text: s.saveReply, Thinking: s.engine.SaveThinking}
+}
+
+// warnThinkingLeftOut says, once per conversation, that some of the
+// model's reasoning was left out of a request.
+func (s *Server) warnThinkingLeftOut(body []byte) {
+	id := gjson.GetBytes(body, "metadata.user_id").String() // Claude Code's names the session
+	if id == "" {
+		id = gjson.GetBytes(body, "messages.0").Raw
+	}
+	key := sha256.Sum256([]byte(id))
+	if _, warned := s.warnedThinking.LoadOrStore(key, true); !warned {
+		s.logger.Warn("some of the model's earlier reasoning was sent back without its text: it holds a value that must be hidden, and signed text cannot be changed. The conversation goes on as usual")
+	}
 }
 
 // isChatCompletions reports whether path is an OpenAI Chat Completions
