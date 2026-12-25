@@ -65,7 +65,7 @@ var passwordForms = []passwordForm{
 	// SNMP community names.
 	{[]string{"snmp"}, re(`\bsnmp(?:walk|get|getnext|bulkwalk|bulkget|set|table|status|-check)\b[^\n|;&]{0,300}?\s-c[ \t]*` + formValue), isCommunity},
 	// secretsdump, for an account with reversible encryption.
-	{[]string{":CLEARTEXT:"}, re(`:CLEARTEXT:([^\r\n]+)`), nil},
+	{[]string{":CLEARTEXT:"}, re(`:CLEARTEXT:([^\r\n]{1,200})`), nil},
 	// LAPS, old and new.
 	{[]string{"dmPwd", "dmpwd", "DMPWD"}, re(`(?i)\bms-mcs-admpwd["']?[ \t]*[:=][ \t]*(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s"'][^\r\n]*))`), nil},
 	{[]string{"LAPS-", "laps-"}, re(`(?i)\bmslaps-password\b[^\r\n]{0,300}?\\?"p\\?"[ \t]*:[ \t]*\\?"([^"\\\r\n]+)`), nil},
@@ -83,17 +83,17 @@ var passwordForms = []passwordForm{
 	{[]string{" user ", " USER ", " User "}, re(`(?i)\bnet1?(?:\.exe)?[ \t]+user[ \t]+(?:"[^"\r\n]+"|[^\s/"]\S*)[ \t]+(?:"([^"\r\n]+)"|([^\s/"*][^\s"]*))[ \t]+/(?:add|domain|active|y\b|expires|comment)`), nil},
 	{[]string{" user "}, re(`(?im)\bnet1?(?:\.exe)?[ \t]+user[ \t]+[^\s/"]\S*[ \t]+([^\s/"*]\S*)[ \t]*\r?$`), isLikelyPassword},
 	{[]string{"-newpass", "-new-pass", "-computer-pass", "-machine-pass"}, re(`(?:^|\s)--?(?:new-?pass(?:word)?|computer-pass|machine-pass)(?:[ \t]+|=)` + formValue), isOptionValue},
-	{[]string{"bloodyAD"}, re(`\bbloodyAD(?:\.py)?\b[^\r\n|;]{0,300}?[ \t]set password[ \t]+(?:'[^'\r\n]*'|"[^"\r\n]*"|\S+)[ \t]+` + formValue), nil},
+	{[]string{"bloodyAD"}, re(`\bbloodyAD(?:\.py)?\b[^\r\n|;]{0,150}?[ \t]set password[ \t]+(?:'[^'\r\n]*'|"[^"\r\n]*"|\S+)[ \t]+` + formValue), nil},
 	{[]string{"net rpc"}, re(`\bnet rpc (?:user )?password[ \t]+(?:'[^'\r\n]*'|"[^"\r\n]*"|[^\s-]\S*)[ \t]+` + formValue), isOptionValue},
-	{[]string{"sexec", "SEXEC", "sExec"}, re(`(?i)\bpsexec(?:64)?(?:\.exe)?[ \t][^\r\n|]{0,300}?[ \t]-p[ \t]+` + formValue), isOptionValue},
-	{[]string{"/rp", "/RP"}, re(`(?i)\bschtasks(?:\.exe)?\b[^\r\n|]{0,500}?[ \t]/rp[ \t]+` + formValue), nil},
+	{[]string{"sexec", "SEXEC", "sExec"}, re(`(?i)\bpsexec(?:64)?(?:\.exe)?[ \t][^\r\n|]{0,150}?[ \t]-p[ \t]+` + formValue), isOptionValue},
+	{[]string{"/rp", "/RP"}, re(`(?i)\bschtasks(?:\.exe)?\b[^\r\n|]{0,200}?[ \t]/rp[ \t]+` + formValue), nil},
 	// What people write in descriptions and notes.
 	{[]string{"ass", "PASS", "pw", "PW"}, re(`(?im)(?:^|[,;(/"'])[ \t]*(?:pass|pw)[ \t]*:[ \t]*(\S+)`), isLikelyPassword},
 	{[]string{"ass", "PASS", "pw", "PW"}, re(`(?i)\b(?:default|temp|temporary|initial|new|old|current|domain|admin|local)[ \t]+(?:pass|password|pw|pwd)[ \t:=]+(\S+)`), isLikelyPassword},
 	// Redis, sshpass.
 	{[]string{"SSHPASS"}, re(`\bSSHPASS=` + formValue), isOptionValue},
 	{[]string{"REDIS", "redis"}, re(`(?i)\bredis_?auth["']?[ \t]*[:=][ \t]*` + formValue), isOptionValue},
-	{[]string{"redis-cli"}, re(`\bredis-cli\b[^\r\n|;]{0,300}?[ \t](?:-a|--pass)[ \t]+` + formValue), isOptionValue},
+	{[]string{"redis-cli"}, re(`\bredis-cli\b[^\r\n|;]{0,100}?[ \t](?:-a|--pass)[ \t]+` + formValue), isOptionValue},
 	{[]string{"requirepass", "masterauth"}, re(`(?m)(?:^[ \t]*|--)(?:requirepass|masterauth)[ \t]+` + formValue), isOptionValue},
 	{[]string{`"pass"`, "'pass'"}, re(`["']pass["'][ \t]*(?:=>|:)[ \t]*(?:"([^"\r\n]{4,200})"|'([^'\r\n]{4,200})')`), isLikelyQuoted},
 	// secretsdump's LSA secrets.

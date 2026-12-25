@@ -59,7 +59,7 @@ func TestTokenize_RepeatedStartsStayFast(t *testing.T) {
 		texts = append(texts, strings.Repeat(s, scaled(400000/len(s))))
 	}
 	// Rows of numbers, joined in any way.
-	for _, s := range []string{"1_", "10_1_2_3_", "img_2024_10_01_000001.png\n", "1.", "1:", "1-", "1/", `1\`, "0:50:56:", "2.1.10.in-addr.arpa.", `A\n`, `ACMEBANK\n`} {
+	for _, s := range []string{"1_", "10_1_2_3_", "img_2024_10_01_000001.png\n", "1.", "1:", "1-", "1/", `1\`, "0:50:56:", "2.1.10.in-addr.arpa.", `A\n`, `ACMEBANK\n`, `ACMEBANK\jdoe `, ":CLEARTEXT:", "redis-cli -a ", "psexec -p ", "schtasks /rp ", "postgres://a:1/b@", "NT: ", "JWT_SECRET=", "DC = a, "} {
 		texts = append(texts, strings.Repeat(s, scaled((128<<10)/len(s))))
 	}
 	// One long run between two "@", with a place to cut at every other byte.

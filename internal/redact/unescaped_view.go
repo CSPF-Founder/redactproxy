@@ -98,18 +98,34 @@ func unescapedView(text string) (view string, at []int, ok bool) {
 	return b.String(), append(at, len(text)), true
 }
 
-// viewDetections runs the detectors on text's unescaped view and returns
-// the matches in text's own offsets.
-func (e *Engine) viewDetections(text string) ([]Detection, error) {
-	view, at, ok := unescapedView(text)
-	if !ok {
-		return nil, nil
+// scanned is what the detectors find in a text and in its unescaped view.
+// It depends on nothing but the text, unlike the known values.
+type scanned struct {
+	dets     []Detection
+	view     string
+	at       []int // see unescapedView
+	hasView  bool
+	viewDets []Detection
+}
+
+func (e *Engine) scan(text string) (s scanned, err error) {
+	if s.dets, err = e.collectDetections(text); err != nil {
+		return s, err
 	}
-	dets, err := e.collectDetections(view)
-	if err != nil {
-		return nil, err
+	if s.view, s.at, s.hasView = unescapedView(text); s.hasView {
+		s.viewDets, err = e.collectDetections(s.view)
 	}
-	dets = append(dets, e.knownValueDetections(view)...)
+	return s, err
+}
+
+// viewDetections returns the matches in text's unescaped view in text's own
+// offsets.
+func (e *Engine) viewDetections(text string, found scanned) []Detection {
+	if !found.hasView {
+		return nil
+	}
+	view, at := found.view, found.at
+	dets := append(slices.Clone(found.viewDets), e.knownValueDetections(view)...)
 	out := dets[:0]
 	for _, d := range dets {
 		start, end := at[d.Start], at[d.End]
@@ -135,7 +151,7 @@ func (e *Engine) viewDetections(text string) ([]Detection, error) {
 		d.Start, d.End = start, end
 		out = append(out, d)
 	}
-	return out, nil
+	return out
 }
 
 // allDetections is what the main pass works on: every match in text and
@@ -144,17 +160,19 @@ func (e *Engine) viewDetections(text string) ([]Detection, error) {
 // (see resolveOverlaps): the view knows that "https:\/\/host" is a URL,
 // the text as written may take the host for a path segment.
 func (e *Engine) allDetections(text string) ([]Detection, error) {
-	dets, err := e.collectDetections(text)
+	found, err := e.scan(text)
 	if err != nil {
 		return nil, err
 	}
-	dets = append(dets, e.knownValueDetections(text)...)
-	viewDets, err := e.viewDetections(text)
-	if err != nil {
-		return nil, err
-	}
+	return e.withKnown(text, found), nil
+}
+
+// withKnown is allDetections for a text that was scanned already.
+func (e *Engine) withKnown(text string, found scanned) []Detection {
+	dets := append(slices.Clone(found.dets), e.knownValueDetections(text)...)
+	viewDets := e.viewDetections(text, found)
 	if len(viewDets) == 0 {
-		return e.filterAllowed(dets, text), nil
+		return e.filterAllowed(dets, text)
 	}
 	dets = dropHidingAddress(dets, viewDets)
 	kept := e.filterAllowed(slices.Clone(dets), text)
@@ -173,7 +191,7 @@ func (e *Engine) allDetections(text string) ([]Detection, error) {
 			out = append(out, d)
 		}
 	}
-	return out, nil
+	return out
 }
 
 // dropHidingAddress drops a host match that took the last letter of an

@@ -172,17 +172,22 @@ func (c boundaryCore) candidates(text string, idx int, out []tokenSpan) []tokenS
 			continue
 		}
 		from := start
-		if c.word && start > 0 && !afterEscape(text, start) {
-			if b := text[start-1]; b == '_' || isAlnumByte(b) {
+		if c.word && start > 0 {
+			if b := text[start-1]; (b == '_' || isAlnumByte(b)) && !afterEscape(text, start) {
 				continue
 			}
 		}
-		if c.boundary && start > 0 && !afterEscape(text, start) {
-			r, size := utf8.DecodeLastRuneInString(text[:start])
-			if r < utf8.RuneSelf && isAlnumByte(byte(r)) {
-				continue
+		if c.boundary && start > 0 {
+			// An escape or a placeholder ends in one of these, so nothing
+			// else needs the longer look at what is before.
+			b := text[start-1]
+			if maybe := isAlnumByte(b) || b == '-' || b == '$'; !maybe || !afterEscape(text, start) {
+				if isAlnumByte(b) {
+					continue
+				}
+				_, size := utf8.DecodeLastRuneInString(text[:start])
+				from = start - size
 			}
-			from = start - size
 		}
 		out = append(out, tokenSpan{from, start, end, idx})
 	}
@@ -261,6 +266,12 @@ func afterPlaceholder(text string, i int) bool {
 	// machine account's "$".
 	if i == 0 || !isAlnumByte(text[i-1]) && text[i-1] != '-' && text[i-1] != '$' {
 		return false
+	}
+	// Before the last character all have hex digits, dashes or colons.
+	for j := i - 2; j >= max(0, i-4); j-- {
+		if !isHexDigit(text[j]) && text[j] != '-' && text[j] != ':' {
+			return false
+		}
 	}
 	return placeholderEndRe.MatchString(text[max(0, i-maxPlaceholderLen):i])
 }

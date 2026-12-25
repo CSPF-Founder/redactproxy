@@ -345,7 +345,11 @@ func (e *Engine) tokenizeKept(text string) (string, []string, error) {
 		return "", nil, err
 	}
 
-	result, kept, open, err := e.mainPass(text)
+	found, err := e.scan(text)
+	if err != nil {
+		return "", nil, err
+	}
+	result, kept, open, err := e.mainPass(text, found)
 	if err != nil {
 		return "", nil, err
 	}
@@ -358,7 +362,7 @@ func (e *Engine) tokenizeKept(text string) (string, []string, error) {
 	// writes its replacements to the debug log twice; it is rare, and only
 	// the first pass logs the new values.
 	if e.store.LabelOnlyVersion() != labelVer {
-		if result, kept, open, err = e.mainPass(text); err != nil {
+		if result, kept, open, err = e.mainPass(text, found); err != nil {
 			return "", nil, err
 		}
 	}
@@ -671,14 +675,11 @@ func (e *Engine) blockListSafetyPass(text string, open []tokenstore.Span) (strin
 	return e.applyDetections(text, dets)
 }
 
-// mainPass runs every detector and the known-value search over text and
+// mainPass adds the known-value search to what the detectors found, and
 // substitutes the result; see settle for kept and applyDetectionsOpen for
-// open.
-func (e *Engine) mainPass(text string) (string, []string, []tokenstore.Span, error) {
-	dets, err := e.allDetections(text)
-	if err != nil {
-		return "", nil, nil, err
-	}
+// open. found is what the detectors found, which is the same in every pass.
+func (e *Engine) mainPass(text string, found scanned) (string, []string, []tokenstore.Span, error) {
+	dets := e.withKnown(text, found)
 	dets, kept := e.settle(e.filterAlreadyTokenized(dets, text), nil)
 	dets, keptEncoded, err := e.addBase64(dets, text)
 	if err != nil {
