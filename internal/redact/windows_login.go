@@ -127,6 +127,39 @@ const (
 	byResult                    // "[+] X:"
 )
 
+// winLoginLineRe is a login with its password on a line of its own, as
+// secretsdump prints that of a service: ACMEBANK\svc_sql:x.
+var winLoginLineRe = regexp.MustCompile(`(?m)^[ \t]*([A-Z][A-Z0-9-]{2,14}|(?:[A-Za-z0-9-]{1,63}\.)+[A-Za-z]{2,24})(\\{1,2})([A-Za-z][A-Za-z0-9._-]{1,63}):([^\s:]{6,128})[ \t]*\r?$`)
+
+// loginLines returns the matches of winLoginLineRe that are logins. The value
+// has to look like a password: "SRC\main.c:Line42" is no login.
+func loginLines(text string) (out [][]int) {
+	if !strings.Contains(text, `\`) {
+		return nil
+	}
+	for _, m := range winLoginLineRe.FindAllStringSubmatchIndex(text, -1) {
+		dom, user := strings.ToLower(text[m[2]:m[3]]), text[m[6]:m[7]]
+		if noWinDomain[dom] || commonWords()[dom] || fileEndRe.MatchString(user) || isFolderName(user) || isWrittenBreak(text, m, byCommand) ||
+			!looksLikePassword(text[m[8]:m[9]], false, inSentence) {
+			continue
+		}
+		if strings.Contains(dom, ".") {
+			if _, parts, ok := domainReplacement(dom); !ok || filenameCollisionTLDs[parts.suffix] || isBuiltinHost(dom) {
+				continue
+			}
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func loginLineEndPasswords(text string) (out [][2]int) {
+	for _, m := range loginLines(text) {
+		out = append(out, [2]int{m[8], m[9]})
+	}
+	return out
+}
+
 type windowsLoginDetector struct{}
 
 func (windowsLoginDetector) Detect(text string) ([]Detection, error) {
@@ -162,6 +195,9 @@ func (windowsLoginDetector) Detect(text string) ([]Detection, error) {
 				}
 				login(m)
 			}
+		}
+		for _, m := range loginLines(text) {
+			login(m)
 		}
 		for _, m := range capsLoginRe.FindAllStringSubmatchIndex(text, -1) {
 			if user := text[m[6]:m[7]]; standsAsLogin(text, m) && !isFolderName(user) && !isWordPair(text[m[2]:m[3]], user) &&
