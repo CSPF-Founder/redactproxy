@@ -108,6 +108,43 @@ func splitCallingCode(digits string) (cc string, rest string, ok bool) {
 	return "", "", false
 }
 
+// nationalMax is the longest national number of the countries whose
+// numbers have a fixed or a short range of lengths. Digits past it are not
+// part of the number: "+91 98450 12345 2 times".
+var nationalMax = map[string]int{
+	"7": 10, "20": 10, "27": 9, "30": 10, "31": 9, "32": 9, "33": 9, "34": 9, "36": 9, "39": 11, "40": 9, "41": 9, "44": 10, "45": 8, "46": 9, "47": 8,
+	"48": 9, "49": 11, "51": 9, "52": 10, "54": 11, "55": 11, "56": 9, "57": 10, "60": 10, "61": 9, "62": 12, "63": 10, "64": 10, "65": 8, "66": 9,
+	"81": 10, "82": 10, "84": 10, "86": 11, "90": 10, "91": 10, "92": 10, "94": 9, "98": 10, "212": 9, "213": 9, "233": 9, "234": 10, "254": 10,
+	"351": 9, "352": 9, "353": 9, "358": 10, "359": 9, "370": 8, "371": 8, "372": 8, "380": 9, "381": 9, "385": 9, "420": 9, "421": 9,
+	"852": 8, "880": 10, "886": 9, "961": 8, "962": 9, "965": 8, "966": 9, "968": 8, "971": 9, "972": 9, "973": 8, "974": 8, "977": 10,
+}
+
+// intlPhoneEnd returns where the number that starts at start ends, given
+// where the candidate does. The candidate takes in whatever digits follow:
+// a count, a date, the start of an address.
+func intlPhoneEnd(text string, start, end int) int {
+	for {
+		val := text[start:end]
+		sep := strings.LastIndexAny(val, " \t().-")
+		if sep <= 0 {
+			return end // one run of digits, nothing to cut at
+		}
+		cc, national, ok := splitCallingCode(stripNonDigits(val))
+		most := nationalMax[cc]
+		if most > 0 && strings.Contains(val, "(0)") {
+			most++ // the trunk zero, which is not dialled from abroad
+		}
+		cut := ok && most > 0 && len(national) > most
+		if end < len(text) && isAlnumByte(text[end]) || end+1 < len(text) && text[end] == ':' && isAlnumByte(text[end+1]) {
+			cut = true // the last digits are the start of something else
+		}
+		if !cut {
+			return end
+		}
+		end = start + len(strings.TrimRight(val[:sep], " \t().-"))
+	}
+}
+
 // parseIntlPhone validates a "+"-prefixed candidate and, if it's a
 // plausible non-NANP international number, returns the real calling code
 // and the subscriber digits separately (never combined; the caller

@@ -1816,7 +1816,7 @@ func (phoneDetector) Detect(text string) ([]Detection, error) {
 // Snyk/Azure-key above, whose capture group insulates them from this),
 // that would silently drop "\n3" from the output, corrupting the list
 // numbering below.
-var intlPhoneCandidateRe = regexp.MustCompile(`\+[1-9](?:[ \t().-]?\d){6,14}`)
+var intlPhoneCandidateRe = regexp.MustCompile(`\+[1-9](?:[ \t]?\(0\)[ \t]?\d|[ \t().-]?\d){6,14}`)
 
 // ownIntlPhoneTokenRe matches this detector's OWN emitted output shape:
 // "+<real country code>-" followed by the minted subscriber token
@@ -1851,6 +1851,7 @@ type intlPhoneDetector struct{}
 func (intlPhoneDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
 	for _, loc := range intlPhoneCandidateRe.FindAllStringIndex(text, -1) {
+		loc[1] = intlPhoneEnd(text, loc[0], loc[1])
 		val := text[loc[0]:loc[1]]
 
 		if ownIntlPhoneTokenRe.MatchString(val) {
