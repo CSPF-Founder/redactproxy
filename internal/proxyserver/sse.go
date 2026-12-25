@@ -181,12 +181,16 @@ func (s *Server) proxySSE(w http.ResponseWriter, resp *http.Response, path strin
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(resp.StatusCode)
 	flusher.Flush()
+	out := newKeepAliveWriter(w, flusher)
+	defer out.stop()
+	w, flusher = out, out
 
 	reader := bufio.NewReader(resp.Body)
 	blocks := make(map[int]*blockState)
 
 	for {
-		event, data, ok, err := readSSEFrame(reader)
+		event, data, ok, err := readSSEFrame(reader, out.comment)
+		out.received()
 		if err != nil {
 			s.logSSEReadError(err)
 			s.flushOpenBlocks(w, flusher, blocks, path)
@@ -500,8 +504,9 @@ func (s *Server) abortBrokenStream(w io.Writer, flusher http.Flusher, err error,
 
 // readSSEFrame reads one SSE frame (a run of "event:"/"data:" lines
 // terminated by a blank line) from r. ok is false only on a clean EOF
-// with no partial frame pending.
-func readSSEFrame(r *bufio.Reader) (event, data string, ok bool, err error) {
+// with no partial frame pending. comment, if not nil, gets each comment
+// line: a provider sends them to keep the connection open.
+func readSSEFrame(r *bufio.Reader, comment func(line string)) (event, data string, ok bool, err error) {
 	var dataLines []string
 	sawAnyField := false
 
@@ -510,6 +515,10 @@ func readSSEFrame(r *bufio.Reader) (event, data string, ok bool, err error) {
 		if len(line) > 0 {
 			line = strings.TrimRight(line, "\r\n")
 			switch {
+			case strings.HasPrefix(line, ":"):
+				if comment != nil {
+					comment(line)
+				}
 			case strings.HasPrefix(line, "event:"):
 				event = strings.TrimPrefix(strings.TrimPrefix(line, "event:"), " ")
 				sawAnyField = true

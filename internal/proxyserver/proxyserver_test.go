@@ -2065,7 +2065,7 @@ func TestSSEFrame_MultiLineDataSurvivesPassThrough(t *testing.T) {
 	var wire bytes.Buffer
 	writeSSEFrame(&wire, wantEvent, wantData)
 
-	gotEvent, gotData, ok, err := readSSEFrame(bufio.NewReader(&wire))
+	gotEvent, gotData, ok, err := readSSEFrame(bufio.NewReader(&wire), nil)
 	if err != nil || !ok {
 		t.Fatalf("re-reading the emitted frame: ok=%v err=%v", ok, err)
 	}

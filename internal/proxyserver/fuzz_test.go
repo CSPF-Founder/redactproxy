@@ -54,7 +54,7 @@ func FuzzReadSSEFrame(f *testing.F) {
 			if i > maxIterations {
 				t.Fatalf("readSSEFrame did not terminate within %d iterations for a %d-byte input -- possible infinite loop:\n  data: %q", maxIterations, len(data), data)
 			}
-			_, _, ok, err := readSSEFrame(r)
+			_, _, ok, err := readSSEFrame(r, nil)
 			if err != nil {
 				return // a real I/O error from bytes.Reader is not expected, but not a bug in readSSEFrame itself if it happens
 			}
@@ -242,7 +242,7 @@ func reconstructTextDeltas(t *testing.T, body []byte) string {
 	r := bufio.NewReader(bytes.NewReader(body))
 	var out strings.Builder
 	for {
-		_, data, ok, err := readSSEFrame(r)
+		_, data, ok, err := readSSEFrame(r, nil)
 		if err != nil {
 			t.Fatalf("readSSEFrame: %v", err)
 		}
@@ -356,7 +356,7 @@ func reconstructMultiBlock(t *testing.T, body []byte) (text string, toolJSON str
 	r := bufio.NewReader(bytes.NewReader(body))
 	var textOut strings.Builder
 	for {
-		_, data, ok, err := readSSEFrame(r)
+		_, data, ok, err := readSSEFrame(r, nil)
 		if err != nil {
 			t.Fatalf("readSSEFrame: %v", err)
 		}

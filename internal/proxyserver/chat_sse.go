@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"os"
@@ -75,11 +76,18 @@ func (s *Server) proxyChatSSE(w http.ResponseWriter, resp *http.Response, path s
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(resp.StatusCode)
 	flusher.Flush()
+	// Every chunk from the provider gives one to the agent, an empty one
+	// while arguments are held, so no keep-alive (see keepAliveWriter) is
+	// needed here. The provider's own are passed on.
+	comment := func(line string) {
+		_, _ = io.WriteString(w, line+"\n\n")
+		flusher.Flush()
+	}
 
 	cs := &chatStream{s: s, w: w, flusher: flusher, path: path, choices: map[int]*chatChoiceState{}}
 	reader := bufio.NewReader(resp.Body)
 	for {
-		event, data, ok, err := readSSEFrame(reader)
+		event, data, ok, err := readSSEFrame(reader, comment)
 		if err != nil {
 			s.logSSEReadError(err)
 			cs.flushAll()
