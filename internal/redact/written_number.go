@@ -58,6 +58,10 @@ var listNumbers = map[string]bool{
 	"5900": true, "5985": true, "5986": true, "6379": true, "8000": true, "8080": true, "8443": true, "9200": true, "1433": true, "1521": true,
 }
 
+// dialledFirstRe is what is dialled before a number, or a single digit after
+// a word, such as an extension.
+var dialledFirstRe = regexp.MustCompile(`(?:^|[^\d \t][ \t]*)(?:(?:\+|00|011[ \t]*)?1|\d)$`)
+
 // isNumberList reports whether the number at text[start:end], written with
 // spaces alone, is rather a part of a list of numbers.
 func isNumberList(text string, start, end int) bool {
@@ -66,7 +70,10 @@ func isNumberList(text string, start, end int) bool {
 		return false
 	}
 	before := strings.TrimRight(text[:start], " \t")
-	if len(before) > 0 && len(before) < start && isDigitByte(before[len(before)-1]) && !strings.HasSuffix(before, "+1") {
+	if len(before) < start && dialledFirstRe.MatchString(before) {
+		return false
+	}
+	if len(before) > 0 && len(before) < start && isDigitByte(before[len(before)-1]) {
 		return true
 	}
 	if after := strings.TrimLeft(text[end:], " \t"); len(after) > 0 && len(after) < len(text)-end && isDigitByte(after[0]) {
