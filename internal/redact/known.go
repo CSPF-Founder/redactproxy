@@ -87,7 +87,10 @@ func (k *knownValues) current(store *tokenstore.Store) (*regexp.Regexp, map[stri
 	add := func(v string, t tokenstore.EntityType) {
 		eligible := knownValueEligible(v)
 		if t == tokenstore.EntityWinDomain || t == tokenstore.EntityWinUser {
+			// Windows takes any letter case. Each spelling that turns up has a
+			// placeholder of its own, so that it comes back as it was.
 			eligible = isRareName(v)
+			v = anyCase + strings.ToLower(v)
 		}
 		if _, ok := typ[v]; !ok && eligible {
 			typ[v] = t
@@ -100,11 +103,6 @@ func (k *knownValues) current(store *tokenstore.Store) (*regexp.Regexp, map[stri
 			// In a link a password is encoded. Each spelling has a
 			// placeholder of its own, so that it comes back as it was.
 			for _, other := range urlSpellings(v) {
-				add(other, t)
-			}
-		}
-		if t == tokenstore.EntityWinDomain || t == tokenstore.EntityWinUser {
-			for _, other := range letterCases(v) { // Windows takes any
 				add(other, t)
 			}
 		}
@@ -139,6 +137,10 @@ func (k *knownValues) current(store *tokenstore.Store) (*regexp.Regexp, map[stri
 	if len(alts) > 0 {
 		quoted := make([]string, len(alts))
 		for i, a := range alts {
+			if name, ok := strings.CutPrefix(a, anyCase); ok {
+				quoted[i] = "(?i:" + regexp.QuoteMeta(name) + ")"
+				continue
+			}
 			quoted[i] = regexp.QuoteMeta(a)
 		}
 		re = regexp.MustCompile(strings.Join(quoted, "|"))
@@ -168,12 +170,32 @@ func (e *Engine) knownAddedSinceIn(text string, since uint64) bool {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	i, _ := slices.BinarySearch(k.orderVer, since+1)
+	lower := ""
 	for ; i < len(k.order); i++ {
-		if strings.Contains(text, k.order[i]) {
+		if name, ok := strings.CutPrefix(k.order[i], anyCase); ok {
+			if lower == "" {
+				lower = strings.ToLower(text)
+			}
+			if strings.Contains(lower, name) {
+				return true
+			}
+		} else if strings.Contains(text, k.order[i]) {
 			return true
 		}
 	}
 	return false
+}
+
+// anyCase marks a known value that is looked for in any letter case; it is
+// followed by the value in small letters.
+const anyCase = "\x00"
+
+// typeOfKnown returns the type of val, which one of the known values matched.
+func typeOfKnown(typ map[string]tokenstore.EntityType, val string) tokenstore.EntityType {
+	if t, ok := typ[val]; ok {
+		return t
+	}
+	return typ[anyCase+strings.ToLower(val)]
 }
 
 // knownValueDetections returns a detection for every occurrence in text
@@ -200,13 +222,17 @@ func (e *Engine) knownValueDetections(text string) []Detection {
 				continue
 			}
 		}
-		if t := typ[val]; t == tokenstore.EntityWinDomain || t == tokenstore.EntityWinUser {
+		t := typeOfKnown(typ, val)
+		if t == "" {
+			continue // a letter that folds to one of another alphabet
+		}
+		if t == tokenstore.EntityWinDomain || t == tokenstore.EntityWinUser {
 			// "jdoe" is not in "jdoe_x" or "x-jdoe".
 			if start > 0 && strings.IndexByte("_-", text[start-1]) >= 0 || end < len(text) && strings.IndexByte("_-", text[end]) >= 0 {
 				continue
 			}
 		}
-		out = append(out, simpleDetection(start, end, val, typ[val]))
+		out = append(out, simpleDetection(start, end, val, t))
 	}
 	return out
 }
