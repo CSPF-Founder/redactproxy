@@ -51,3 +51,35 @@ func TestTokenize_SearchToolDomains(t *testing.T) {
 	checkWalk(t, "fetch", `{"tools":[{"type":"web_fetch_20260209","name":"web_fetch","allowed_domains":["@.com"]}],"messages":[]}`)
 	checkWalk(t, "in a batch", `{"requests":[{"custom_id":"a","params":{"tools":[{"type":"web_search_20250305","name":"web_search","allowed_domains":["@.com"]}],"messages":[]}}]}`)
 }
+
+// Text in places the API does not document, or that a client gets wrong.
+func TestTokenize_OddPlaces(t *testing.T) {
+	for name, body := range map[string]string{
+		"part without a type":        `{"messages":[{"role":"user","content":[{"text":"see @","note":{"a":["@"]}}]}]}`,
+		"plain strings as parts":     `{"messages":[{"role":"user","content":["see @",{"type":"text","text":"and @"},"@"]}]}`,
+		"content is one part":        `{"messages":[{"role":"user","content":{"type":"text","text":"see @"}}]}`,
+		"messages is a string":       `{"messages":"see @"}`,
+		"messages is one message":    `{"messages":{"role":"user","content":"see @"}}`,
+		"a message is a string":      `{"messages":["see @",{"role":"user","content":"@"}]}`,
+		"result is an object":        `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_@","content":{"stdout":"see @","n":1}}]}]}`,
+		"result is one text part":    `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":{"type":"text","text":"@"}}]}]}`,
+		"plain strings in a result":  `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":["@",{"text":"@"}]}]}]}`,
+		"unknown field on a message": `{"messages":[{"role":"user","content":"hi","name":"@","meta":{"by":"@"}}]}`,
+		"unknown field on a part":    `{"messages":[{"role":"user","content":[{"type":"text","text":"hi","title":"@"},{"type":"tool_result","tool_use_id":"t","content":"x","summary":"@"},{"type":"tool_use","id":"t","name":"n","input":{},"note":"@"}]}]}`,
+	} {
+		if name == "result is an object" {
+			body = strings.ReplaceAll(body, "toolu_@", "toolu_1")
+		}
+		checkWalk(t, name, body)
+	}
+	// What must arrive as it was, whatever it holds.
+	for _, body := range []string{
+		`{"messages":[{"role":"user","id":"msg_acmebank","content":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral","ttl":"acmebank"},"citations":[{"encrypted_index":"acmebank"}]}]}]}`,
+		`{"messages":[{"role":"user","content":[{"id":"acmebank","tool_use_id":"acmebank","signature":"acmebank","encrypted_content":"acmebank","cache_control":{"type":"acmebank"}}]}]}`,
+		`{"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"toolu_acmebank","name":"mcp__acmebank__x","input":{},"caller":{"type":"direct"}},{"type":"thinking","thinking":"acmebank","signature":"acmebank"}]}]}`,
+	} {
+		if out, err := Tokenize([]byte(body), hideClient); err != nil || string(out) != body {
+			t.Errorf("%s\n became %s, %v", body, out, err)
+		}
+	}
+}

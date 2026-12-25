@@ -61,10 +61,13 @@ func TestDetokenizeChatResponse_ErrorAndSideFields(t *testing.T) {
 	}
 }
 
-// A content block sent without its list is read by no walker.
-func TestTokenize_ContentObjectRefused(t *testing.T) {
-	msg := `{"messages":[{"role":"user","content":{"type":"text","text":"real-target.example"}}]}`
-	for _, body := range []string{msg, `{"requests":[{"custom_id":"1","params":` + msg + `}]}`} {
+// A file with no type around it cannot be told from text, nor scanned.
+func TestTokenize_FileDataInOddPlaceRefused(t *testing.T) {
+	for _, body := range []string{
+		`{"messages":[{"role":"user","content":[{"source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}]}`,
+		`{"messages":[{"role":"user","content":[{"type":"text","text":"x","more":{"media_type":"application/pdf","data":"JVBERi0="}}]}]}`,
+		`{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":{"media_type":"image/png","data":"iVBORw0KGgo="}}]}]}`,
+	} {
 		var shape *ShapeError
 		if out, err := Tokenize([]byte(body), scanMark); !errors.As(err, &shape) {
 			t.Errorf("got %s, %v; want a ShapeError", out, err)
