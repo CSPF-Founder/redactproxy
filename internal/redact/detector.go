@@ -503,6 +503,11 @@ func (d domainDetector) Detect(text string) ([]Detection, error) {
 			continue
 		}
 
+		if det, found := domainInFileName(text, cand); found {
+			out = append(out, det)
+			continue
+		}
+
 		// Fallback, checked only once the above has already failed to
 		// validate anything: an operator-declared domain (rules.json
 		// IsDomain) whose TLD isn't a recognized public suffix at all --
@@ -531,6 +536,38 @@ func (d domainDetector) Detect(text string) ([]Detection, error) {
 		}
 	}
 	return out, nil
+}
+
+// domainInFileName finds the domain a file is named after with a "-" behind
+// it: "acmebank.com-backup.sql". It counts only if the domain is known.
+func domainInFileName(text string, cand domainCandidate) (Detection, bool) {
+	for from := 0; ; {
+		i := strings.IndexByte(cand.Clean[from:], '-')
+		if i < 0 {
+			return Detection{}, false
+		}
+		host := cand.Clean[:from+i]
+		from += i + 1
+		dot := strings.LastIndexByte(host, '.')
+		if dot < 0 || !knownTLDs[strings.ToLower(host[dot+1:])] || isReservedDomain(strings.ToLower(lastNLabels(host, 3))) {
+			continue
+		}
+		repl, _, ok := domainReplacement(strings.ToLower(host))
+		if !ok {
+			continue
+		}
+		name := lastNLabels(host, strings.Count(repl.registrable, ".")+1)
+		if at := len(host) - len(name); at > 1 && isDigitByte(name[0]) && isDigitByte(host[at-2]) {
+			continue // a version: "go1.999testmod.linux-arm"
+		}
+		start, end := cand.ToOrig(0), cand.ToOrig(len(host))
+		return Detection{
+			Start: start, End: end,
+			Lookups:           []lookup{{Real: strings.ToLower(text[cand.ToOrig(len(host)-len(name)):end]), Type: tokenstore.EntityDomain}},
+			Format:            func(tokens []string) string { return repl.format(tokens[0]) },
+			PreserveIfUnknown: true,
+		}, true
+	}
 }
 
 func isDottedQuad(s string) bool {
