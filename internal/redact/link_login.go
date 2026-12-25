@@ -22,8 +22,6 @@ import (
 // Up to v1.0.0 the login and the host were replaced as one, for a list of
 // schemes; see tokenstore.TokenConnStringMarker.
 
-var linkSchemeRe = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.\-]*://`)
-
 // maxLinkLogin is how far a login is read.
 const maxLinkLogin = 2048
 
@@ -33,17 +31,23 @@ type linkLogin struct {
 
 // linkLogins returns the logins of the links in text.
 func linkLogins(text string) (out []linkLogin) {
-	next := 0
-	for _, m := range linkSchemeRe.FindAllStringIndex(text, -1) {
-		if m[1] < next {
-			continue // inside the login before
+	for next := 0; ; {
+		i := strings.Index(text[next:], "://")
+		if i < 0 {
+			return out
 		}
-		if l, ok := parseLinkLogin(text, m[1]); ok {
+		at := next + i
+		next = at + 3
+		// The scheme ends in a letter, a digit, or a sign in between
+		// ("mysql+pymysql", "svn+ssh").
+		if at == 0 || !isAlnumByte(text[at-1]) {
+			continue
+		}
+		if l, ok := parseLinkLogin(text, next); ok {
 			out = append(out, l)
-			next = l.host[1]
+			next = max(next, l.host[1])
 		}
 	}
-	return out
 }
 
 func parseLinkLogin(text string, start int) (l linkLogin, ok bool) {

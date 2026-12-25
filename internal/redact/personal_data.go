@@ -311,7 +311,14 @@ func (e *Engine) detokenizeSSNs(text string, dbg *debuglog.Logger) string {
 // ukPhoneRe is a number next to a word that says it is one.
 var ukPhoneRe = regexp.MustCompile(`(?i)\b(?:tel|telephone|phone|mobile|mob|cell|fax|call|ring|landline|whatsapp|sms)(?:[ \t]+(?:no\.?|number))?["']?\.?[ \t]*[:=]?[ \t]*["']?(\(?0[1-378]\d{1,4}\)?[ -]?\d{3,6}(?:[ -]?\d{3,4})?)(?:[^\dA-Za-z-]|$)`)
 
+// ukPhoneStartRe is how such a number begins, to look for it only where one
+// can be.
+var ukPhoneStartRe = regexp.MustCompile(`0[1-378]\d{1,4}\)?[ -]?\d{3}`)
+
 func ukPhones(text string) (out []Detection) {
+	if !ukPhoneStartRe.MatchString(text) {
+		return nil
+	}
 	for _, m := range ukPhoneRe.FindAllStringSubmatchIndex(text, -1) {
 		val := text[m[2]:m[3]]
 		d := stripNonDigits(val)

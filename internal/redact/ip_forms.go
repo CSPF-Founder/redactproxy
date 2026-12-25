@@ -29,7 +29,8 @@ func isPrivateStart(a, b int) bool {
 }
 
 func ipv4Forms(text string) (out []Detection) {
-	if strings.Contains(text, "/") {
+	private := containsAny(text, "10.", "172.", "192.168.")
+	if private && strings.Contains(text, "/") {
 		for _, m := range shortCIDRRe.FindAllStringSubmatchIndex(text, -1) {
 			network := text[m[2]:m[3]]
 			addr, err := netip.ParseAddr(network + ".0")
@@ -55,7 +56,7 @@ func ipv4Forms(text string) (out []Detection) {
 			})
 		}
 	}
-	if strings.Contains(text, "-") {
+	if private && strings.Contains(text, "-") {
 		for _, m := range ipv4RangeRe.FindAllStringSubmatchIndex(text, -1) {
 			if !strings.Contains(text[m[6]:m[9]], "-") {
 				continue // one network: its address is found, and the range of hosts stays

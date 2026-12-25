@@ -3,6 +3,7 @@ package redact
 import (
 	"regexp"
 	"slices"
+	"strings"
 )
 
 // CategoryAllowlist is the pseudo-detector category for this file's two
@@ -302,6 +303,16 @@ func compileAllowPatterns(domains []string) []*regexp.Regexp {
 		out = append(out, regexp.MustCompile(`(?i)^(.*\.)?`+regexp.QuoteMeta(d)+`$`))
 	}
 	return out
+}
+
+// builtinPatternDomain returns the domain of a pattern compileAllowPatterns
+// made, in lower case.
+func builtinPatternDomain(pattern string) (string, bool) {
+	d, ok := strings.CutPrefix(pattern, `(?i)^(.*\.)?`)
+	if !ok || !strings.HasSuffix(d, "$") {
+		return "", false
+	}
+	return strings.ToLower(strings.ReplaceAll(strings.TrimSuffix(d, "$"), `\`, "")), true
 }
 
 // builtinAllowlists pairs each CategoryAllowlist subcategory with its

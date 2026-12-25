@@ -82,11 +82,33 @@ type allowSet struct {
 	// hosts, and never let a password or a key through: "Winter2025x" in
 	// "password=Winter2025x.github.com" is no less a password for its end.
 	builtin map[*regexp.Regexp]bool
+	// domains are those of the built-in patterns, and own the other
+	// patterns: looking a name up is far quicker than trying hundreds of
+	// patterns on it.
+	domains map[string]bool
+	own     []*regexp.Regexp
 	// nets holds the literal entries that are an address or a network,
 	// forms those of a number as the store has it (see StoredForms): both
 	// are matched however the text writes them.
 	nets  []netip.Prefix
 	forms map[string]bool
+}
+
+// matches reports whether an entry is for v, a value of type t.
+func (s *allowSet) matches(v string, t tokenstore.EntityType) bool {
+	if isHostType(t) && len(s.domains) > 0 {
+		for name := strings.ToLower(v); ; {
+			if s.domains[name] {
+				return true
+			}
+			_, rest, ok := strings.Cut(name, ".")
+			if !ok {
+				break
+			}
+			name = rest
+		}
+	}
+	return slices.ContainsFunc(s.own, func(re *regexp.Regexp) bool { return re.MatchString(v) })
 }
 
 // covers reports whether an entry is for the address or number that d,
@@ -114,12 +136,7 @@ func (s *allowSet) covers(d Detection, written string) bool {
 	default:
 		return false
 	}
-	for _, re := range s.patterns {
-		if !s.builtin[re] && re.MatchString(written) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(s.own, func(re *regexp.Regexp) bool { return re.MatchString(written) })
 }
 
 // isHostType reports whether t is, or is written with, a host or address.
@@ -136,6 +153,14 @@ func newAllowSet(patterns []*regexp.Regexp) *allowSet {
 	for _, list := range builtinAllowlists {
 		for _, re := range list.patterns {
 			set.builtin[re] = true
+		}
+	}
+	set.domains = map[string]bool{}
+	for _, re := range patterns {
+		if d, ok := builtinPatternDomain(re.String()); ok && set.builtin[re] {
+			set.domains[d] = true
+		} else {
+			set.own = append(set.own, re)
 		}
 	}
 	for _, re := range patterns {
@@ -815,18 +840,10 @@ func (e *Engine) collectDetections(text string) ([]Detection, error) {
 // Only literal entries are compared with the host (see allowSet.hosts).
 func (e *Engine) filterAllowed(dets []Detection, text string) []Detection {
 	set := e.allowPatterns.Load()
-	patterns := set.patterns
-	if len(patterns) == 0 {
+	if len(set.patterns) == 0 {
 		return dets
 	}
-	matches := func(v string, t tokenstore.EntityType) bool {
-		for _, re := range patterns {
-			if (!set.builtin[re] || isHostType(t)) && re.MatchString(v) {
-				return true
-			}
-		}
-		return false
-	}
+	matches := set.matches
 	out := dets[:0]
 	for _, d := range dets {
 		// A host with an address in it carries two values, and allowing
