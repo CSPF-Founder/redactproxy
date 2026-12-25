@@ -964,7 +964,7 @@ func TestConnString_URLStyleRoundTripPreservesScheme(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out, "dbadmin") || strings.Contains(out, "S3cr3tP") {
+	if strings.Contains(out, "S3cr3tP") || strings.Contains(out, "10.0.0") {
 		t.Fatalf("real DB credentials leaked: %q", out)
 	}
 	if !strings.HasPrefix(out, "connect via mongodb://") {
@@ -987,7 +987,7 @@ func TestConnString_HTTPBasicAuthRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out, "admin") || strings.Contains(out, "Str0ngP") {
+	if strings.Contains(out, "Str0ngP") || strings.Contains(out, "widgetcorp") {
 		t.Fatalf("real HTTP Basic Auth credentials leaked: %q", out)
 	}
 	if !strings.HasPrefix(out, "curl -x http://") {

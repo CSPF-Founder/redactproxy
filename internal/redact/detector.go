@@ -3165,37 +3165,11 @@ var sendGridKeyDetector = wholeMatchDetector{sendGridKeyRe, tokenstore.EntitySen
 
 // --- connection strings with embedded credentials --------------------------
 //
-// Two distinct shapes, both genuinely common in pentest recon (config
-// dumps, .env files, appsettings.json, web.config):
-//
-//  1. URL-style: scheme://user:pass@host[:port]: mongodb(+srv),
-//     postgres(ql), mysql, redis(s), amqp(s), ldap(s), ftp, sqlserver,
-//     http(s), optionally jdbc: prefixed (jdbc:mysql://...). The real
-//     scheme is preserved outside the detection span (via a submatch,
-//     same technique as bearerDetector). Like "Bearer ", it's useful
-//     context ("this is a MongoDB connection") that isn't itself
-//     sensitive. http(s) is included alongside the DB/service schemes
-//     since credentials embedded in a plain http(s) URL (e.g.
-//     "curl -x http://user:pass@host:port", HTTP Basic Auth embedded in
-//     a URL) are at least as common a real leak shape. Note this means
-//     the host portion of a credential-
-//     bearing URL loses domain-structure preservation (the whole
-//     "user:pass@host[:port]" becomes one opaque block, same as it
-//     already did for the DB schemes), consistent with, not a new
-//     exception to, the existing behavior for this detector.
-//  2. ADO.NET/ODBC-style: semicolon-separated "Key=Value;..." pairs, e.g.
-//     "Server=10.0.0.5;Database=erp;User Id=sa;Password=...;", common in
-//     .NET/Windows environments. There's no fixed scheme prefix to anchor
-//     on here, only a "Password="/"Pwd=" keyword. A bare "password=" is
-//     only treated as a connection-string credential if a server/host-
-//     identifying key (Server=/Data Source=/Uid=/User Id=) also appears
-//     nearby in the same string, i.e. this only fires on the specific
-//     DB-connection-string shape. Any other labeled password is
-//     passwordDetector's (secrets.password); where both match the same
-//     value, this detector wins the tie (it is registered first; see
-//     resolveOverlaps), keeping the connection-string placeholder.
-var connStringURLRe = regexp.MustCompile(`\b((?:jdbc:)?(?:mongodb(?:\+srv)?|postgres(?:ql)?|mysql|rediss?|amqps?|ldaps?|ftp|sqlserver|https?)://)([^\s:@/'"]{1,64}:[^\s@'"]{1,128}@[^\s/'"]+)`)
-
+// ADO.NET/ODBC-style: semicolon-separated "Key=Value;..." pairs, e.g.
+// "Server=10.0.0.5;Database=erp;User Id=sa;Password=...;", common in
+// .NET/Windows environments. A value here is a password whatever it looks
+// like, a plain word included, because of the server or user key near it;
+// passwordDetector is stricter. (A login in a link is in link_login.go.)
 var adoPasswordRe = regexp.MustCompile(`(?i)\b(?:password|pwd)\s*=\s*([^;'"\s]{1,128})`)
 
 var adoContextRe = regexp.MustCompile(`(?i)(?:server|data source|uid|user id)\s*=`)
@@ -3209,21 +3183,12 @@ const adoContextWindow = 150
 type connStringDetector struct{}
 
 func (connStringDetector) Detect(text string) ([]Detection, error) {
-	var out []Detection
-
-	for _, m := range connStringURLRe.FindAllStringSubmatchIndex(text, -1) {
-		credStart, credEnd := m[4], valueEnd(text, m[4], m[5]) // group 2: "user:pass@host[:port]"
-		val := text[credStart:credEnd]
-		if strings.Contains(val, tokenstore.TokenConnStringMarker) {
-			continue // already a token
-		}
-		out = append(out, simpleDetection(credStart, credEnd, val, tokenstore.EntityConnString))
-	}
+	out := linkLoginDetections(text)
 
 	for _, m := range adoPasswordRe.FindAllStringSubmatchIndex(text, -1) {
 		valStart, valEnd := m[2], valueEnd(text, m[2], m[3])
 		val := text[valStart:valEnd]
-		if strings.Contains(val, tokenstore.TokenConnStringMarker) {
+		if strings.Contains(val, tokenstore.TokenConnStringMarker) || strings.HasPrefix(val, tokenstore.TokenPasswordPrefix) {
 			continue // already a token
 		}
 		winStart := max(valStart-adoContextWindow, 0)
@@ -3231,7 +3196,7 @@ func (connStringDetector) Detect(text string) ([]Detection, error) {
 		if !adoContextRe.MatchString(text[winStart:winEnd]) {
 			continue // no nearby Server=/Data Source=/Uid=, so not a connection string
 		}
-		out = append(out, simpleDetection(valStart, valEnd, val, tokenstore.EntityConnString))
+		out = append(out, simpleDetection(valStart, valEnd, val, tokenstore.EntityPassword))
 	}
 
 	return out, nil
