@@ -135,3 +135,8 @@ func checkLearnedLater(t *testing.T, cases [][3]string) {
 		}
 	}
 }
+
+// literalAnywhere compiles a value the way a block entry is.
+func literalAnywhere(value string) []*regexp.Regexp {
+	return []*regexp.Regexp{regexp.MustCompile("(?i)" + regexp.QuoteMeta(value))}
+}

@@ -444,6 +444,10 @@ func (e *Engine) applyDetectionsOpen(text string, dets []Detection) (result stri
 	var sb strings.Builder
 	last := 0
 	for _, d := range dets {
+		if d.Start < last {
+			continue // inside the one before, which was made longer
+		}
+		d = e.asFirstSeen(d, text)
 		dbg := e.debug.Load()
 		wantNewValueLog := dbg.Enabled(debuglog.NewValues) // nil-safe; see Logger.Enabled
 		newlyMinted := make([]bool, len(d.Lookups))
@@ -517,6 +521,44 @@ func (e *Engine) applyDetectionsOpen(text string, dets []Detection) (result stri
 	}
 	sb.WriteString(text[last:])
 	return sb.String(), open, nil
+}
+
+// asFirstSeen changes a match whose value is known as another kind: an email
+// address that was first a password or a block entry, or the other way
+// round. The value keeps its one placeholder, which has to be written the
+// way it stands for the value: that of an email address is only the name
+// in front of the "@", any other is the whole.
+func (e *Engine) asFirstSeen(d Detection, text string) Detection {
+	real, typ := d.Lookups[0].Real, d.Lookups[0].Type
+	if !strings.Contains(real, "@") {
+		return d
+	}
+	token, ok := e.store.LookupToken(real)
+	if !ok {
+		return d
+	}
+	isEmail := strings.HasPrefix(token, tokenstore.TokenEmailLocalPrefix)
+	switch {
+	case typ == tokenstore.EntityEmailLocal && !isEmail:
+		if end := d.Start + len(real); end <= len(text) && strings.EqualFold(text[d.Start:end], real) {
+			return Detection{Start: d.Start, End: end, Lookups: d.Lookups[:1]}
+		}
+		// The domain was cut off; see cutEmailLocalPass. A key of its own.
+		at := strings.LastIndexByte(real, '@')
+		d.Lookups = append([]lookup{{Real: real[:at] + "@ " + real[at+1:], Type: typ}}, d.Lookups[1:]...)
+	case typ != tokenstore.EntityEmailLocal && isEmail && d.Format == nil && len(d.Lookups) == 1:
+		dets, err := (emailDetector{}).Detect(text[d.Start:d.End])
+		if err != nil || len(dets) != 1 || dets[0].Start != 0 {
+			return d
+		}
+		email := dets[0]
+		if email.End != d.End-d.Start && !isConsumerMail[strings.ToLower(text[d.Start+email.End+1:d.End])] {
+			return d
+		}
+		email.Start, email.End = d.Start, d.Start+email.End
+		return email
+	}
+	return d
 }
 
 // appendKeptPrefixes adds to open, offset by at, the labels replacement

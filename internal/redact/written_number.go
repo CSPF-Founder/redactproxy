@@ -87,6 +87,9 @@ var usPlaceholderRe = regexp.MustCompile(`\(?\d{3}\)?[-. \t]?555[-. \t]?01\d{2}`
 
 var usCodeEndRe = regexp.MustCompile(`(?i)(?:\+|%2B)1\.?$`)
 
+// codeBeforeBracketRe is the code of the country right before a "(".
+var codeBeforeBracketRe = regexp.MustCompile(`(?i)(?:\+|%2B|^|[^\d])1$`)
+
 // usCodeBeforeRe is the "+1" in front of a number.
 var usCodeBeforeRe = regexp.MustCompile(`(?i)(?:\+|%2B)1[-. \t]*$`)
 
@@ -108,7 +111,7 @@ func (e *Engine) detokenizeUSPhones(text string, dbg *debuglog.Logger) string {
 			if !usCodeEndRe.MatchString(before) {
 				continue
 			}
-		} else if m[0] > 0 && isDigitByte(text[m[0]-1]) && !afterEscape(text, m[0]) {
+		} else if m[0] > 0 && isDigitByte(text[m[0]-1]) && !afterEscape(text, m[0]) && (written[0] != '(' || !codeBeforeBracketRe.MatchString(before)) {
 			continue
 		}
 		d := stripNonDigits(written)
