@@ -84,7 +84,11 @@ func (k *knownValues) current(store *tokenstore.Store) (*regexp.Regexp, map[stri
 	typ := make(map[string]tokenstore.EntityType, len(values))
 	var alts []string
 	add := func(v string, t tokenstore.EntityType) {
-		if _, ok := typ[v]; !ok && knownValueEligible(v) {
+		eligible := knownValueEligible(v)
+		if t == tokenstore.EntityWinDomain || t == tokenstore.EntityWinUser {
+			eligible = isRareName(v)
+		}
+		if _, ok := typ[v]; !ok && eligible {
 			typ[v] = t
 			alts = append(alts, v)
 		}
@@ -174,6 +178,12 @@ func (e *Engine) knownValueDetections(text string) []Detection {
 		}
 		if last, _ := utf8.DecodeLastRuneInString(val); isWordRune(last) {
 			if next, _ := utf8.DecodeRuneInString(text[end:]); end < len(text) && isWordRune(next) {
+				continue
+			}
+		}
+		if t := typ[val]; t == tokenstore.EntityWinDomain || t == tokenstore.EntityWinUser {
+			// "jdoe" is not in "jdoe_x" or "x-jdoe".
+			if start > 0 && strings.IndexByte("_-", text[start-1]) >= 0 || end < len(text) && strings.IndexByte("_-", text[end]) >= 0 {
 				continue
 			}
 		}

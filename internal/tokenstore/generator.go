@@ -118,6 +118,9 @@ const (
 	TokenCardPrefix = "0000-"
 	// TokenSSNPrefix begins every fake SSN: area 000 is never issued.
 	TokenSSNPrefix = "000-"
+	// The two parts of a Windows login.
+	TokenWinDomainPrefix = "addomain-"
+	TokenWinUserPrefix   = "account-"
 	// TokenIPv6HostPrefix is the first group of a fake last half of an IPv6
 	// address.
 	TokenIPv6HostPrefix = "c0de:"
@@ -258,9 +261,11 @@ var randomTokenShapes = map[EntityType]func() string{
 		}
 		return TokenMACPrefix + h[0:2] + ":" + h[2:4] + ":" + h[4:6]
 	},
-	EntityAadhaar: func() string { return TokenAadhaarPrefix + randomDigits(4) + " " + randomDigits(4) },
-	EntityCard:    func() string { return TokenCardPrefix + randomDigits(12) },
-	EntityIBAN:    func() string { return "GB" + TokenIBANCheck + randomDigits(18) },
+	EntityAadhaar:   func() string { return TokenAadhaarPrefix + randomDigits(4) + " " + randomDigits(4) },
+	EntityCard:      func() string { return TokenCardPrefix + randomDigits(12) },
+	EntityIBAN:      func() string { return "GB" + TokenIBANCheck + randomDigits(18) },
+	EntityWinDomain: func() string { return TokenWinDomainPrefix + randomHex(6) },
+	EntityWinUser:   func() string { return TokenWinUserPrefix + randomHex(6) },
 	EntityIPv6Host: func() string {
 		// No group is zero, so that it is written in one way only.
 		group := func() string { return "a" + randomHex(2)[:3] }

@@ -102,6 +102,10 @@ const (
 	EntityCard EntityType = "card"
 	EntityIBAN EntityType = "iban"
 	EntitySSN  EntityType = "ssn"
+	// EntityWinDomain and EntityWinUser tokens stand for the two parts of a
+	// Windows login, "ACMEBANK\jdoe".
+	EntityWinDomain EntityType = "windows_domain"
+	EntityWinUser   EntityType = "windows_user"
 	// EntityIPv6Host tokens stand for the last 64 bits of an IPv6 address,
 	// unless they are short or made from a MAC address, whose token they
 	// take then.
@@ -439,6 +443,8 @@ var labelOnlyTypes = map[EntityType]bool{
 	EntityBitbucket:         true,
 	EntityItsdangerousToken: true,
 	EntitySSN:               true,
+	EntityWinDomain:         true,
+	EntityWinUser:           true,
 	EntityConnString:        true, // by the URL or the "Server=" around it
 }
 

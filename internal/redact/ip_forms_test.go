@@ -41,10 +41,10 @@ func TestIPv6DevicePart(t *testing.T) {
 	e, _ := newTestEngine(t)
 	mac := hidden(t, e, "00:50:56:a1:b2:c3")
 	d := strings.Split(mac, ":")
-	eui := "ff:fe" + d[3] + ":" + d[4] + d[5]
+	eui := "ff:fe" + d[3] + ":" + strings.TrimLeft(d[4]+d[5], "0") // short form
 	for _, text := range []string{"2001:470:1f0b:16ec:250:56ff:fea1:b2c3", "2001:470:1f0b:99:250:56ff:fea1:b2c3", "fe80::250:56ff:fea1:b2c3", "fe80::250:56ff:fea1:b2c3%eth0", "[2001:470:1f0b:16ec:250:56ff:fea1:b2c3]:443"} {
 		out := hidden(t, e, text)
-		if strings.Contains(out, "a1:b2c3") || !strings.Contains(out, strings.TrimLeft(eui, "0")) {
+		if strings.Contains(out, "a1:b2c3") || !strings.Contains(out, eui) {
 			t.Errorf("%q was sent as %q, the device is %s", text, out, mac)
 		}
 	}

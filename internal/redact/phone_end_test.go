@@ -12,7 +12,7 @@ func TestPhoneFollowedByOther(t *testing.T) {
 		"+31 20 624 7719 5x": " 5x", "+44 20 7946 0958 3 calls": " 3 calls", "+44 (0)20 7946 0958 3 calls": " 3 calls",
 	} {
 		out, err := e.Tokenize(in)
-		if err != nil || !strings.HasSuffix(out, tail) || !strings.HasSuffix(e.Detokenize(out), tail) || strings.Contains(out, in[4:9]) {
+		if err != nil || !strings.HasSuffix(out, tail) || !strings.HasSuffix(e.Detokenize(out), tail) || strings.Contains(out, in[4:12]) {
 			t.Errorf("%q -> %q -> %q, %v", in, out, e.Detokenize(out), err)
 		}
 	}

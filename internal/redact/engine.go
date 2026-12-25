@@ -1126,6 +1126,8 @@ var tokenPatterns = []*regexp.Regexp{
 	// "myacme"), so this tool itself writes the token glued to letters
 	// ("mytok-blocked-<hex>"), and with a boundary it was never restored.
 	regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenCustomBlockPrefix) + `[0-9a-f]{32}`),
+	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenWinDomainPrefix) + `[0-9a-f]{12}`),
+	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenWinUserPrefix) + `[0-9a-f]{12}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenPasswordHashPrefix) + `[0-9a-f]{48}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenADMachineAccountPrefix) + `[0-9a-f]{12}\$`),
 	regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenGPPCPasswordPrefix) + `[0-9a-f]{48}`),
