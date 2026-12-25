@@ -1456,10 +1456,22 @@ func (e *Engine) SafeFlushPoint(buf []byte) int {
 			n = min(n, from+loc[0])
 		}
 	}
+	if tail := buf[max(0, len(buf)-maxSpacedName):]; bytes.Contains(tail, []byte("DC")) {
+		if loc := spacedNameTailRe.FindSubmatchIndex(tail); loc != nil {
+			n = min(n, len(buf)-len(tail)+loc[2])
+		}
+	}
 	return n
 }
 
 const maxDefangedLen = 200
+
+// spacedNameTailRe is a name as openssl prints it, "DC = com, DC = acmebank",
+// at the end of a text, whole or not. Which part stands for the domain shows
+// only with all of them, and text is cut at the spaces otherwise.
+var spacedNameTailRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9])(DC(?: (?:=(?: [A-Za-z0-9-]*(?:, ?DC = [A-Za-z0-9-]*)*(?:,(?: (?:D(?:C(?: (?:= ?)?)?)?)?)?)?)?)?)?)$`)
+
+const maxSpacedName = 300
 
 // zoneTailRe is a whole reverse zone with a "[" behind it.
 var zoneTailRe = regexp.MustCompile(`(?i)\.in-addr\.arpa\[$`)
@@ -1489,15 +1501,21 @@ func (e *Engine) KeepWholeSpans(buf []byte, n int) int {
 	if n <= 0 || n >= len(buf) {
 		return n
 	}
+	var spans [][2]int
 	for _, sp := range e.store.AlreadyTokenizedSpans(string(buf)) {
-		if sp.Start < n && n < sp.End {
-			n = sp.Start
-		}
+		spans = append(spans, [2]int{sp.Start, sp.End})
 	}
 	for _, re := range ownFormRes {
 		for _, loc := range re.FindAllIndex(buf, -1) {
-			if loc[0] < n && n < loc[1] {
-				n = loc[0]
+			spans = append(spans, [2]int{loc[0], loc[1]})
+		}
+	}
+	// Again after each move: it can lead into the one before.
+	for moved := true; moved; {
+		moved = false
+		for _, sp := range spans {
+			if sp[0] < n && n < sp[1] {
+				n, moved = sp[0], true
 			}
 		}
 	}
