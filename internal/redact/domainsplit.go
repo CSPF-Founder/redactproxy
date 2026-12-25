@@ -88,8 +88,9 @@ func splitDomain(fqdn string) (domainParts, bool) {
 	// Detect the repeat (orgLabel is an exact match for the suffix's own
 	// leading label) and walk one more label left, re-deriving the
 	// split against the extended suffix, repeated in case the
-	// duplication is more than one level deep.
-	for {
+	// duplication is more than one level deep; a long run of the same
+	// label is not a name with a slip in it.
+	for range 8 {
 		suffixHead := suffix
 		if dot := strings.IndexByte(suffix, '.'); dot != -1 {
 			suffixHead = suffix[:dot]

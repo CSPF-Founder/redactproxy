@@ -396,13 +396,17 @@ func (d domainDetector) Detect(text string) ([]Detection, error) {
 		var parts domainParts
 		var ok bool
 		for {
-			trial := strings.ToLower(candidate)
-			if !isReservedDomain(trial) {
-				if repl, parts, ok = domainReplacement(trial); ok {
-					break
+			idx := strings.LastIndexByte(candidate, '.')
+			// The end alone is looked at first: a long dotted run has as
+			// many ends as dots, and looking at all of it for each would
+			// take time in the square of its length.
+			if tld := strings.ToLower(candidate[idx+1:]); knownTLDs[tld] || tld == "arpa" {
+				if !isReservedDomain(strings.ToLower(lastNLabels(candidate, 3))) {
+					if repl, parts, ok = domainReplacement(strings.ToLower(candidate)); ok {
+						break
+					}
 				}
 			}
-			idx := strings.LastIndexByte(candidate, '.')
 			if idx == -1 {
 				break // nothing shorter left to try
 			}
