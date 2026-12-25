@@ -233,7 +233,7 @@ func afterWrittenRune(name string) int {
 // an email local part is very often a real person's name, and preserving
 // it would buy nothing.
 func (emailDetector) Detect(text string) ([]Detection, error) {
-	var out []Detection
+	out := mailNames(text)
 	for _, cand := range findEmailCandidates(text) {
 		// Validate against Clean (invisible/format characters stripped):
 		// the domain-part split below, and domainReplacement's own

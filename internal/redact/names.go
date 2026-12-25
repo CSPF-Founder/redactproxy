@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
@@ -15,6 +16,7 @@ type needKind byte
 
 const (
 	needDomain needKind = 'd' // a domain with this first label
+	needMail   needKind = 'm' // an email address of this name
 )
 
 // need is the name a match needs. A match that stays without it as well has
@@ -36,6 +38,9 @@ func (o owners) add(real string, typ tokenstore.EntityType) {
 		name, _, _ := strings.Cut(real, ".")
 		o.put(needDomain, name, real)
 	}
+	if at := strings.LastIndexByte(real, '@'); typ == tokenstore.EntityEmailLocal && at >= 0 {
+		o.put(needMail, real[:at], real)
+	}
 }
 
 func (o owners) put(kind needKind, name, real string) {
@@ -46,18 +51,30 @@ func (o owners) put(kind needKind, name, real string) {
 
 // ownerOf returns the known value name belongs to.
 func (e *Engine) ownerOf(kind needKind, name string, inText owners) (string, bool) {
-	var stored []string
-	if kind == needDomain {
-		stored = e.store.DomainsNamed(name)
+	stored, typ := e.store.DomainsNamed, tokenstore.EntityDomain
+	if kind == needMail {
+		stored, typ = e.store.AddressesOf, tokenstore.EntityEmailLocal
 	}
 	allowed := e.allowPatterns.Load()
-	for _, real := range stored {
-		if !allowed.matches(real, tokenstore.EntityDomain) {
+	for _, real := range stored(name) {
+		if !allowed.matches(real, typ) && (kind != needMail || !e.isAllowedHost(real[strings.LastIndexByte(real, '@')+1:])) {
 			return real, true
 		}
 	}
 	real, ok := inText[string(kind)+name]
 	return real, ok
+}
+
+// isAllowedHost reports whether the allow list has host or the domain it is
+// under, other than for being a mail provider.
+func (e *Engine) isAllowedHost(host string) bool {
+	host = strings.TrimSpace(host)
+	if isConsumerMail[host] {
+		return false
+	}
+	set := e.allowPatterns.Load()
+	repl, _, ok := domainReplacement(host)
+	return set.hosts[host] || set.matches(host, tokenstore.EntityDomain) || ok && set.matches(repl.registrable, tokenstore.EntityDomain)
 }
 
 // settleNames decides the matches with a need. kept is as for settle.
@@ -85,7 +102,9 @@ func (e *Engine) settleNames(dets []Detection, known map[string]bool) (out []Det
 		}
 	}
 	for real := range known {
-		if strings.Contains(real, ".") && !strings.Contains(real, "@") {
+		if strings.Contains(real, "@") {
+			inText.add(real, tokenstore.EntityEmailLocal)
+		} else if strings.Contains(real, ".") {
 			inText.add(real, tokenstore.EntityDomain)
 		}
 	}
@@ -122,7 +141,102 @@ func (e *Engine) needMetNow(key string) bool {
 
 // with returns d as it is once name is known, as a part of real.
 func (d Detection) with(name, real string) Detection {
+	if d.need.kind == needMail {
+		// The name of the address has the address's placeholder. In another
+		// letter case it has its own, so that it comes back as it was.
+		if d.Lookups[0].Real == name {
+			d.Lookups = []lookup{{Real: real, Type: tokenstore.EntityEmailLocal}}
+		}
+		return d
+	}
 	return d.withTenantHidden(name)
+}
+
+// --- the name of an email address on its own --------------------------------
+
+// sampleNames are names that stand for one in documentation.
+var sampleNames = map[string]bool{"foo.bar": true, "john.doe": true, "jane.doe": true, "first.last": true, "firstname.lastname": true, "your.name": true, "user.name": true, "some.one": true, "my.name": true}
+
+// mailNames finds what may be the name of an email address: two or three
+// parts of letters with dots between them, as "jane.roe" in
+// "/home/jane.roe/". Code is written the same way ("value.name"), so each
+// match needs the address to be known.
+func mailNames(text string) (out []Detection) {
+	for from := 0; ; {
+		i := strings.IndexByte(text[from:], '.')
+		if i < 0 {
+			return out
+		}
+		dot := from + i
+		start, end := dot, dot
+		for start > 0 && dot-start <= 64 && isASCIILetter(text[start-1]) {
+			start--
+		}
+		dots, last := 0, dot
+		for end < len(text) && end-dot <= 64 && (isASCIILetter(text[end]) || text[end] == '.') {
+			if text[end] == '.' {
+				dots, last = dots+1, end
+			}
+			end++
+		}
+		from = max(end, dot+1)
+		if last == end-1 { // the end of a sentence
+			end, dots = last, dots-1
+		}
+		if dots < 1 || dots > 2 || !standsAsName(text, start, end) {
+			continue
+		}
+		written := text[start:end]
+		name := strings.ToLower(written)
+		if sampleNames[name] || !isPersonsName(name) {
+			continue
+		}
+		d := simpleDetection(start, end, written, tokenstore.EntityEmailLocal)
+		d.need = &need{kind: needMail, names: []string{name}}
+		out = append(out, d)
+	}
+}
+
+// standsAsName reports whether text[start:end] is no part of a longer name,
+// and not called or set.
+func standsAsName(text string, start, end int) bool {
+	if start > 0 && (isAlnumByte(text[start-1]) || strings.IndexByte("._-$~", text[start-1]) >= 0) {
+		return false
+	}
+	if end == len(text) {
+		return true
+	}
+	if isAlnumByte(text[end]) || strings.IndexByte("_-", text[end]) >= 0 {
+		return false
+	}
+	if text[end] == '.' && end+1 < len(text) && (isAlnumByte(text[end+1]) || text[end+1] == '.') {
+		return false
+	}
+	if text[end] == '@' && mailHostRe.MatchString(text[end:min(len(text), end+256)]) {
+		return false // a whole address, which is replaced as one
+	}
+	rest := strings.TrimLeft(text[end:min(len(text), end+8)], " \t")
+	return rest == "" || rest[0] != '(' && rest[0] != '='
+}
+
+// mailHostRe is the rest of an address after its name.
+var mailHostRe = regexp.MustCompile(`^@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`)
+
+// isPersonsName reports whether the parts of name have two letters or more,
+// and are not all everyday words.
+func isPersonsName(name string) bool {
+	switch name[strings.LastIndexByte(name, '.'):] {
+	case ".com", ".net", ".org":
+		return false
+	}
+	rare := false
+	for part := range strings.SplitSeq(name, ".") {
+		if len(part) < 2 {
+			return false
+		}
+		rare = rare || !commonWords()[part] || personNames[part] && !everydayNames[part]
+	}
+	return rare
 }
 
 // --- the client's name at a provider ---------------------------------------

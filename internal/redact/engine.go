@@ -564,6 +564,7 @@ func (e *Engine) asFirstSeen(d Detection, text string) Detection {
 		d.Lookups = append([]lookup{{Real: real[:at] + "@ " + real[at+1:], Type: typ}}, d.Lookups[1:]...)
 	case typ != tokenstore.EntityEmailLocal && isEmail && d.Format == nil && len(d.Lookups) == 1:
 		dets, err := (emailDetector{}).Detect(text[d.Start:d.End])
+		dets = slices.DeleteFunc(dets, func(d Detection) bool { return d.need != nil && !d.need.orElse }) // a name alone
 		if err != nil || len(dets) != 1 || dets[0].Start != 0 {
 			return d
 		}
