@@ -243,7 +243,7 @@ Besides that:
 - **Signed thinking blocks**, which go back as the model wrote them; see
   [`thinking` blocks](../security/gaps.md#thinking-blocks).
 - **Parts created on the provider's side:** `server_tool_use`, web search
-  and code execution results, citations, and compaction. They hold
+  and code execution results, citations of a web search, and compaction. They hold
   placeholders only, unless the conversation was started without the
   proxy: then begin a new one.
 - **`mcp_servers`**, the API-side MCP connector: its URLs and

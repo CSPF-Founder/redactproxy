@@ -133,6 +133,31 @@ func (cs *chatStream) detailItems(st *chatChoiceState, items []any) (changed boo
 	return changed
 }
 
+// restoreAll restores every string in v, in place.
+func (cs *chatStream) restoreAll(v any) (changed bool) {
+	restore := func(val any, set func(string)) {
+		s, ok := val.(string)
+		if !ok {
+			changed = cs.restoreAll(val) || changed
+		} else if out := cs.s.engine.Detokenize(s); out != s {
+			cs.s.saveReply(out, s)
+			set(out)
+			changed = true
+		}
+	}
+	switch v := v.(type) {
+	case []any:
+		for i, val := range v {
+			restore(val, func(s string) { v[i] = s })
+		}
+	case map[string]any:
+		for k, val := range v {
+			restore(val, func(s string) { v[k] = s })
+		}
+	}
+	return changed
+}
+
 func (cs *chatStream) restoreDetail(d *detailState, text []byte) string {
 	out := cs.s.engine.Detokenize(string(text))
 	if int64(d.whole.original.Len()+len(text)) <= cs.s.maxBodyBytes {
@@ -342,6 +367,9 @@ func (cs *chatStream) choiceDelta(choice map[string]any) (changed bool, pre map[
 		}
 	}
 
+	if notes, ok := delta["annotations"].([]any); ok && cs.restoreAll(notes) {
+		changed = true // web citations; each comes whole
+	}
 	items, _ := delta["reasoning_details"].([]any)
 	if len(st.details) > 0 || len(items) > 0 {
 		// What a part still holds comes before the next part, and before

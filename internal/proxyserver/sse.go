@@ -409,6 +409,13 @@ func (s *Server) handleBlockDelta(w http.ResponseWriter, flusher http.Flusher, e
 			st.jsonBuf.Reset()
 		}
 
+	case "citations_delta":
+		// One whole citation; nothing in it can be split.
+		out := string(jsonwalk.DetokenizeCitation([]byte(data), s.engine.Detokenize, s.saveReply))
+		s.debug.FullSSEFrame(path, "client", event, out)
+		writeSSEFrame(w, event, out)
+		flusher.Flush()
+
 	default:
 		writeSSEFrame(w, event, data)
 		flusher.Flush()

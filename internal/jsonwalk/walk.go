@@ -1048,6 +1048,7 @@ func collectBlockPaths(block gjson.Result, blockBase string, paths *[]string, in
 		note(collectOtherFields(block, blockBase, paths))
 	case "text":
 		note(collectOddStrings(block.Get("text"), blockBase+".text", paths))
+		note(collectCitations(block.Get("citations"), blockBase+".citations", paths))
 		note(collectOtherFields(block, blockBase, paths, "text", "citations"))
 	case "document":
 		docPaths, p := documentPaths(block, blockBase)
@@ -1081,6 +1082,7 @@ func collectBlockPaths(block gjson.Result, blockBase string, paths *[]string, in
 					note(collectOddStrings(sub, subBase, paths))
 				case subType == "text":
 					note(collectOddStrings(sub.Get("text"), subBase+".text", paths))
+					note(collectCitations(sub.Get("citations"), subBase+".citations", paths))
 					note(collectOtherFields(sub, subBase, paths, "text", "citations"))
 				case skipBlockTypes[subType]:
 					// intentionally skipped, e.g. an image sub-block
@@ -1182,6 +1184,46 @@ func collectOddStrings(v gjson.Result, path string, out *[]string) (problem stri
 		})
 	}
 	return problem
+}
+
+// collectCitations collects the text of citations: quotes from documents
+// the request carried, which have placeholders in them. One of a web search
+// is left alone. The provider made it of public pages, and seals it.
+func collectCitations(citations gjson.Result, path string, out *[]string) (problem string) {
+	if !citations.IsArray() {
+		return collectOddStrings(citations, path, out)
+	}
+	citations.ForEach(func(i, c gjson.Result) bool {
+		problem = collectCitation(c, fmt.Sprintf("%s.%d", path, i.Int()), out)
+		return problem == ""
+	})
+	return problem
+}
+
+func collectCitation(c gjson.Result, path string, out *[]string) string {
+	if !c.IsObject() {
+		return collectOddStrings(c, path, out)
+	}
+	if t := c.Get("type"); t.Type == gjson.String && strings.HasPrefix(t.String(), "web_") {
+		return ""
+	}
+	return collectOtherFields(c, path, out, "file_id")
+}
+
+// DetokenizeCitation restores the citation of a citations_delta event.
+func DetokenizeCitation(event []byte, tf func(string) string, save func(restored, original string)) []byte {
+	const path = "delta.citation"
+	if !gjson.ValidBytes(event) {
+		return event
+	}
+	var paths []string
+	collectCitation(gjson.GetBytes(event, path), path, &paths)
+	out, err := apply(event, paths, nil, func(s string) (string, error) { return tf(s), nil })
+	if err != nil {
+		return event
+	}
+	EachChange(gjson.GetBytes(out, path), gjson.GetBytes(event, path), save)
+	return out
 }
 
 // collectOtherFields is collectOddStrings for the fields of obj other than

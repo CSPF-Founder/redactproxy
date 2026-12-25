@@ -146,6 +146,7 @@ func originals(raw []byte, opts Options, chat bool) ([]byte, error) {
 		switch typ := b.Get("type").String(); typ {
 		case "text", "thinking", "connector_text":
 			ed.text(b.Get(typ), reply)
+			ed.leaves(b.Get("citations"), reply)
 		case "tool_use", "mcp_tool_use":
 			ed.leaves(b.Get("input"), reply)
 		}
@@ -169,6 +170,7 @@ func originals(raw []byte, opts Options, chat bool) ([]byte, error) {
 		for _, f := range chatReplyFields[1:] {
 			ed.text(msg.Get(f), reply)
 		}
+		ed.leaves(msg.Get("annotations"), reply)
 		msg.Get("reasoning_details").ForEach(func(_, item gjson.Result) bool {
 			text, signature, signed := signedDetail(item)
 			switch {
@@ -272,7 +274,7 @@ func DetokenizeReply(raw []byte, tf func(string) string, save SaveReply) ([]byte
 			}
 			field, text, signature, ok := SignedText(b)
 			if !ok {
-				for _, f := range []string{"text", "thinking", "connector_text", "input"} {
+				for _, f := range []string{"text", "thinking", "connector_text", "input", "citations"} {
 					EachChange(blocks[i].Get(f), b.Get(f), save.Text)
 				}
 				return true
@@ -308,6 +310,7 @@ func DetokenizeChatReply(raw []byte, tf func(string) string, save SaveReply) []b
 		for _, f := range chatReplyFields {
 			EachChange(is.Get(f), was.Get(f), save.Text)
 		}
+		EachChange(is.Get("annotations"), was.Get("annotations"), save.Text)
 		details := is.Get("reasoning_details").Array()
 		for j, item := range was.Get("reasoning_details").Array() {
 			if j >= len(details) {
