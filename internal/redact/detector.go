@@ -2064,6 +2064,9 @@ func (itsdangerousDetector) Detect(text string) ([]Detection, error) {
 		}
 		out = append(out, simpleDetection(start, end, val, tokenstore.EntityItsdangerousToken))
 	}
+	for _, sp := range djangoSessions(text) {
+		out = append(out, simpleDetection(sp[0], sp[1], text[sp[0]:sp[1]], tokenstore.EntityItsdangerousToken))
+	}
 	return out, nil
 }
 
