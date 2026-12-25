@@ -78,10 +78,28 @@ type allowSet struct {
 	// a regex entry is matched against lookup values alone, so "^dev"
 	// cannot exempt dev.<client domain>.
 	hosts map[string]bool
+	// builtin holds the patterns of the built-in lists. Those are about
+	// hosts, and never let a password or a key through: "Winter2025x" in
+	// "password=Winter2025x.github.com" is no less a password for its end.
+	builtin map[*regexp.Regexp]bool
+}
+
+// isHostType reports whether t is, or is written with, a host or address.
+func isHostType(t tokenstore.EntityType) bool {
+	switch t {
+	case tokenstore.EntityDomain, tokenstore.EntityEmailLocal, tokenstore.EntityIPNetwork, tokenstore.EntityIPv6Network, tokenstore.EntityCustomBlock:
+		return true
+	}
+	return false
 }
 
 func newAllowSet(patterns []*regexp.Regexp) *allowSet {
-	set := &allowSet{patterns: append([]*regexp.Regexp(nil), patterns...)}
+	set := &allowSet{patterns: append([]*regexp.Regexp(nil), patterns...), builtin: map[*regexp.Regexp]bool{}}
+	for _, list := range builtinAllowlists {
+		for _, re := range list.patterns {
+			set.builtin[re] = true
+		}
+	}
 	for _, re := range patterns {
 		if v, ok := literalAllowValue(re.String()); ok {
 			if set.hosts == nil {
@@ -795,9 +813,9 @@ func (e *Engine) filterAllowed(dets []Detection, text string) []Detection {
 	if len(patterns) == 0 {
 		return dets
 	}
-	matches := func(v string) bool {
+	matches := func(v string, t tokenstore.EntityType) bool {
 		for _, re := range patterns {
-			if re.MatchString(v) {
+			if (!set.builtin[re] || isHostType(t)) && re.MatchString(v) {
 				return true
 			}
 		}
@@ -810,7 +828,7 @@ func (e *Engine) filterAllowed(dets []Detection, text string) []Detection {
 		// domain to replace, an allowed domain leaves the address. Only
 		// an entry for that very host covers both.
 		ip := d.hostIP
-		if ip != nil && matches(ip.network) {
+		if ip != nil && matches(ip.network, tokenstore.EntityIPNetwork) {
 			d, ip = ip.without, nil
 		}
 		allowed, whole := false, false
@@ -822,7 +840,7 @@ func (e *Engine) filterAllowed(dets []Detection, text string) []Detection {
 			if ip != nil && lk.Type == tokenstore.EntityIPNetwork {
 				continue // decided above
 			}
-			if matches(lk.Real) || lk.was != "" && matches(lk.was) {
+			if matches(lk.Real, lk.Type) || lk.was != "" && matches(lk.was, lk.Type) {
 				allowed = true
 				break
 			}
