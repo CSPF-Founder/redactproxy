@@ -51,7 +51,8 @@ proxy that only the agent's own settings can close:
   machine gets the real values back from the proxy, like every tool,
   and sends them to its search service.
 - **A supported API.** Requests to any other API are refused rather than
-  forwarded, so an agent on the OpenAI Responses API does not work.
+  forwarded. Agents that only use the OpenAI Responses API, such as
+  Codex CLI, are not supported.
 - **Chat Completions where you can.** On the Messages API the proxy
   leaves the top-level system prompt untouched. If the agent puts the
   working directory or project instructions there and they hold sensitive
