@@ -64,7 +64,9 @@ redactproxy rules show                       # and for subcommands
 Passing a different name overwrites the marker, and the folder's
 commands use the new engagement's token store from then on. Nothing
 asks first, so check the name before you pass it in a folder that
-already has one. The proxy writes the marker only once it is
+already has one. Commands that only show something (`rules show`,
+`rules validate`, `tokens show`) leave the marker as it is, and a name
+that does not exist is reported, not created. The proxy writes the marker only once it is
 listening, so a start that fails (a refused `--listen`, a port in use)
 leaves the folder on its old engagement. (The wizard asks only when you type an existing
 engagement's name at its prompt.) There is no default

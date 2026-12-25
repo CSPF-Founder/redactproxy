@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -61,9 +62,13 @@ Examples:
 }
 
 func tokensShow(args []string) error {
-	engagement, path, err := newEngagementFlags("redactproxy tokens show").parse(args, tokensDBPathFor)
+	engagement, path, err := newEngagementFlags("redactproxy tokens show").parseExisting(args, false, tokensDBPathFor)
 	if err != nil {
 		return err
+	}
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		fmt.Printf("tokens for engagement %q\n%s\n\n(no entries yet)\n", engagement, path)
+		return nil
 	}
 	store, err := tokenstore.Open(path)
 	if err != nil {
@@ -126,7 +131,7 @@ func printTokens(store *tokenstore.Store, engagement, path string) error {
 
 func tokensRemove(args []string) error {
 	ef := newEngagementFlags("redactproxy tokens remove")
-	_, path, err := ef.parse(args, tokensDBPathFor)
+	_, path, err := ef.parseExisting(args, true, tokensDBPathFor)
 	if err != nil {
 		return err
 	}

@@ -683,6 +683,46 @@ func (e *engagementFlags) parse(args []string, fileFor func(dataDir, engagement 
 	return engagement, path, nil
 }
 
+// parseExisting is parse for a command that needs an engagement to be there:
+// one that shows or removes something. A mistyped name is reported, not
+// created, and remember false leaves the folder's marker alone.
+func (e *engagementFlags) parseExisting(args []string, remember bool, fileFor func(dataDir, engagement string) (string, error)) (engagement, path string, err error) {
+	if err := e.fs.Parse(args); err != nil {
+		return "", "", err
+	}
+	engagement, err = resolveEngagementFor(*e.engagement, false)
+	if err != nil {
+		return "", "", err
+	}
+	if err := mustExist(*e.dataDir, engagement); err != nil {
+		return "", "", err
+	}
+	path, err = fileFor(*e.dataDir, engagement)
+	if err != nil {
+		return "", "", err
+	}
+	if remember && *e.engagement != "" {
+		_ = rememberEngagement(engagement)
+	}
+	return engagement, path, nil
+}
+
+// mustExist returns an error that names the engagements there are if name is
+// none of them.
+func mustExist(dataDir, name string) error {
+	known, err := listExistingEngagements(dataDir)
+	if err != nil {
+		return err
+	}
+	if slices.Contains(known, name) {
+		return nil
+	}
+	if len(known) == 0 {
+		return fmt.Errorf("no engagement %q, and there are no others yet; run `redactproxy wizard` to set one up", name)
+	}
+	return fmt.Errorf("no engagement %q; existing: %s", name, strings.Join(known, ", "))
+}
+
 // engagementMarkerFile is the per-working-directory marker that lets
 // redactproxy/wizard/rules "remember" which engagement this folder is
 // for, so --engagement doesn't need to be retyped on every invocation

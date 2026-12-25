@@ -172,12 +172,8 @@ func checkRules(explicit, dataDir string) (*rules.Compiled, error) {
 		}
 		name = marked
 	}
-	known, err := listExistingEngagements(dataDir)
-	if err != nil {
+	if err := mustExist(dataDir, name); err != nil {
 		return nil, err
-	}
-	if !slices.Contains(known, name) {
-		return nil, fmt.Errorf("no engagement %q; run `redactproxy wizard` to set one up", name)
 	}
 	path, err := rulesPathFor(dataDir, name)
 	if err != nil {

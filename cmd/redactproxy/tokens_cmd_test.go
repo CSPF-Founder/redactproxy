@@ -48,6 +48,9 @@ func TestTokensShow_EmptyStoreSucceeds(t *testing.T) {
 	t.Chdir(t.TempDir())
 
 	base := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(base, "engagements", "xyz-example-corp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := tokensShow([]string{"-engagement", "xyz-example-corp", "-data-dir", base}); err != nil {
 		t.Fatalf("expected `tokens show` against a fresh, empty store to succeed, got %v", err)
 	}

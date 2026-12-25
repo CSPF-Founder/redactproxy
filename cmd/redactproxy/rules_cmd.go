@@ -157,7 +157,7 @@ Examples:
 }
 
 func rulesShow(args []string) error {
-	engagement, path, err := newEngagementFlags("redactproxy rules show").parse(args, rulesPathFor)
+	engagement, path, err := newEngagementFlags("redactproxy rules show").parseExisting(args, false, rulesPathFor)
 	if err != nil {
 		return err
 	}
@@ -324,7 +324,7 @@ func printEntries(label string, entries, opposite []rules.Entry, canBeShadowedBy
 }
 
 func rulesValidate(args []string) error {
-	_, path, err := newEngagementFlags("redactproxy rules validate").parse(args, rulesPathFor)
+	_, path, err := newEngagementFlags("redactproxy rules validate").parseExisting(args, false, rulesPathFor)
 	if err != nil {
 		return err
 	}
@@ -640,7 +640,7 @@ func printDomainBlockAdvice(out io.Writer, value string) {
 
 func rulesRemove(args []string) error {
 	ef := newEngagementFlags("redactproxy rules remove")
-	_, path, err := ef.parse(args, rulesPathFor)
+	_, path, err := ef.parseExisting(args, true, rulesPathFor)
 	if err != nil {
 		return err
 	}
