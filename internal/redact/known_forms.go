@@ -158,9 +158,13 @@ func ifNetworkKnown(start, end int, network, host string) (Detection, bool) {
 	return d, true
 }
 
+// escapeBefore is an escape or color code in front of a placeholder, whose
+// last letter would look like part of it if cut off from the rest.
+const escapeBefore = `(?:(?:\x1b|\\+(?:u001[bB]|x1[bB]|033|e))\[[0-9;]*|[\\%]+)?`
+
 // underscoreTokenRe is such a placeholder with what decides whether it is
 // one, for KeepWholeSpans.
-var underscoreTokenRe = regexp.MustCompile(`[0-9A-Za-z]*_?(?:198_1[89]_\d{1,3}|240_\d{1,3}_\d{1,3})_\d{1,3}(?:_\d+)*`)
+var underscoreTokenRe = regexp.MustCompile(escapeBefore + `[0-9A-Za-z]*_?(?:198_1[89]_\d{1,3}|240_\d{1,3}_\d{1,3})_\d{1,3}(?:_\d+)*`)
 
 func (e *Engine) detokenizeKnownForms(text string, dbg *debuglog.Logger) string {
 	if strings.Contains(text, "198_1") || strings.Contains(text, "240_") {
@@ -257,4 +261,4 @@ func reverseZoneDetections(text string) (out []Detection) {
 
 // reverseZoneTokenRe is such a placeholder with the number that may stand
 // before it, for KeepWholeSpans.
-var reverseZoneTokenRe = regexp.MustCompile(`[0-9A-Za-z]*\.?(?:\d{1,3}\.1[89]\.198|\d{1,3}\.\d{1,3}\.240)(?i:\.in-addr\.arpa)`)
+var reverseZoneTokenRe = regexp.MustCompile(escapeBefore + `[0-9A-Za-z]*\.?(?:\d{1,3}\.1[89]\.198|\d{1,3}\.\d{1,3}\.240)(?i:\.in-addr\.arpa)`)

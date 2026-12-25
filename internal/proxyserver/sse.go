@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -129,6 +130,9 @@ var textBoundaryChars = []byte(" \t\n\r`\"',;()[]{}|")
 // TestTokenShapes_FitWithinMaxHeldTokenRunBytes.
 const maxHeldTokenRunBytes = 128
 
+// cutColorCodeRe is a color code, whole or cut off, at the end of a text.
+var cutColorCodeRe = regexp.MustCompile(`(?:\x1b|\\{1,4}(?:u001[bB]|x1[bB]|033|e))(?:\[[0-9;]*m?)?$`)
+
 // textFlushBoundary returns how far into buf is safe to flush based on
 // natural-language structure alone: the position right after the last
 // textBoundaryChars byte, or 0 if none has arrived yet (nothing safe to
@@ -165,8 +169,14 @@ func textFlushBoundary(buf []byte) int {
 		// Nor inside an escape ("\n", "%40"): its last character would
 		// start the next piece and look like part of the token after it.
 		from := max(0, safe-8)
-		if i := bytes.LastIndexAny(buf[from:safe], `\%`); i >= 0 && from+i > 0 {
-			safe = from + i
+		if i := bytes.LastIndexAny(buf[from:safe], `\%`); i >= 0 {
+			for safe = from + i; safe > 0 && buf[safe] == '\\' && buf[safe-1] == '\\'; {
+				safe--
+			}
+		}
+		// Nor inside a terminal color code.
+		if loc := cutColorCodeRe.FindIndex(buf[max(0, safe-16):safe]); loc != nil {
+			safe = max(0, safe-16) + loc[0]
 		}
 	}
 	return safe
@@ -188,6 +198,10 @@ func lastTextBoundary(buf []byte) int {
 		}
 		if buf[i] == '[' && i > 0 && bytes.IndexByte([]byte("\x1bbB3e"), buf[i-1]) >= 0 {
 			buf = buf[:i]
+			continue
+		}
+		if buf[i] == ';' && cutColorCodeRe.Match(buf[max(0, i-16):i+1]) {
+			buf = buf[:i] // likewise in "\x1b[0;31m"
 			continue
 		}
 		_, size := utf8.DecodeRune(buf[i:])

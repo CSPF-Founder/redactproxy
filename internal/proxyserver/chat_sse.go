@@ -291,6 +291,9 @@ func (cs *chatStream) chunk(event, data string) {
 		return
 	}
 	changed := false
+	if e, ok := evt["error"].(map[string]any); ok && cs.restoreAll(e) {
+		changed = true
+	}
 	var before []any
 	for _, c := range choices {
 		choice, _ := c.(map[string]any)

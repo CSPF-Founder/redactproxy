@@ -1452,7 +1452,7 @@ func (e *Engine) SafeFlushPoint(buf []byte) int {
 	n := e.store.SafeFlushPoint(buf)
 	from := max(0, len(buf)-maxDefangedLen)
 	if tail := buf[from:]; bytes.IndexByte(tail, '[') >= 0 {
-		if loc := defangedTailRe.FindIndex(tail); loc != nil {
+		if loc := defangedTailRe.FindIndex(tail); loc != nil && !zoneTailRe.Match(tail) {
 			n = min(n, from+loc[0])
 		}
 	}
@@ -1460,6 +1460,9 @@ func (e *Engine) SafeFlushPoint(buf []byte) int {
 }
 
 const maxDefangedLen = 200
+
+// zoneTailRe is a whole reverse zone with a "[" behind it.
+var zoneTailRe = regexp.MustCompile(`(?i)\.in-addr\.arpa\[$`)
 
 // defangedTailRe is a defanged placeholder at the end of a text, whole or
 // up to any point after its first bracket.

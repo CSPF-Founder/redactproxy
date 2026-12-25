@@ -1756,6 +1756,9 @@ func (ipv6Detector) Detect(text string) ([]Detection, error) {
 		if strings.Count(val, ":") < 2 {
 			continue
 		}
+		if strings.HasPrefix(val, "::") && loc[0] > 0 && isAlnumByte(text[loc[0]-1]) && !afterEscape(text, loc[0]) {
+			continue // "backup.acme.local::1234": a name, and what follows it
+		}
 		if countHexDigits(val) < minIPv6HexDigits {
 			continue // e.g. "::" or "d::": syntactically valid but far more likely a code/protocol separator than a real address
 		}
