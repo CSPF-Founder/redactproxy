@@ -681,6 +681,9 @@ func (c *chatPaths) arguments(v gjson.Result, path string) string {
 // the tool still validates the same calls. A definition of a kind this
 // walker does not know blocks the request.
 func (c *chatPaths) tool(tool gjson.Result, base string) string {
+	if tool.Get("type").String() == "custom" {
+		return c.customTool(tool, base)
+	}
 	if p := shapeProblem(tool, "type", "function", "cache_control"); p != "" {
 		return "has " + p
 	}
@@ -698,6 +701,27 @@ func (c *chatPaths) tool(tool gjson.Result, base string) string {
 		return "has a description that is not a string"
 	}
 	collectSchemaPaths(fn.Get("parameters"), base+".function.parameters", &c.text)
+	return ""
+}
+
+// customTool is tool for one that takes free text instead of arguments:
+// its description, and the grammar that text has to follow.
+func (c *chatPaths) customTool(tool gjson.Result, base string) string {
+	if p := shapeProblem(tool, "type", "custom", "cache_control"); p != "" {
+		return "has " + p
+	}
+	custom := tool.Get("custom")
+	if p := shapeProblem(custom, "name", "description", "format"); p != "" {
+		return "has a custom tool with " + p
+	}
+	if d := custom.Get("description"); d.Type == gjson.String {
+		c.text = append(c.text, base+".custom.description")
+	} else if d.Exists() && d.Type != gjson.Null {
+		return "has a description that is not a string"
+	}
+	if p := collectOddStrings(custom.Get("format"), base+".custom.format", &c.text); p != "" {
+		return "has " + p
+	}
 	return ""
 }
 

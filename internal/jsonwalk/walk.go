@@ -1058,6 +1058,17 @@ func collectBlockPaths(block gjson.Result, blockBase string, paths *[]string, in
 		} else {
 			*paths = append(*paths, docPaths...)
 		}
+	case "advisor_tool_result":
+		// Another model's advice: its text, or sealed. The API wants it
+		// back as it was; text it wrote has placeholders in it, no values.
+		note(collectOtherFields(block, blockBase, paths))
+	case "search_result":
+		srPaths, p := searchResultPaths(block, blockBase)
+		if p != "" {
+			note(fmt.Sprintf("search_result (%s)", p))
+		} else {
+			*paths = append(*paths, srPaths...)
+		}
 	case "tool_result", "mcp_tool_result":
 		tc := block.Get("content")
 		if tc.Type == gjson.String {
