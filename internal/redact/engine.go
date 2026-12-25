@@ -1354,6 +1354,15 @@ const maxDefangedLen = 200
 // up to any point after its first bracket.
 var defangedTailRe = regexp.MustCompile(`(?:` + regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}|TOK[0-9A-F]{16}|198|240)(?:(?:\.|\[\.\]|\[dot\])[A-Za-z0-9-]+){0,12}(?:\.|\[(?:\.\]?|d(?:o(?:t\]?)?)?)?)?$`)
 
+// ownFormRes match placeholders in any form a model may write them, not
+// only the registered ones: with escaped dots, where an email's local part
+// is then on its own, as a wildcard, with dashes, for another host of a
+// known network, or a number with other separators.
+var ownFormRes = []*regexp.Regexp{
+	escapedDotRunCore.re, ipNetworkWildcardCore.re, ipNetworkDashedTokenCore.re, ipv6TokenCandidateRe, macTokenCore.re, domainTokenCore.re,
+	emailLocalTokenCore.re, upperEmailLocalCore.re, upperDomainTokenCore.re, ldapTokenRe, usPlaceholderRe, intlPlaceholderRe, aadhaarPlaceholderRe,
+}
+
 // KeepWholeSpans moves a flush point n back to the start of any
 // complete known span in buf that it would cut. A caller that lowers
 // SafeFlushPoint's answer (to a word boundary, say) can land inside a
@@ -1370,10 +1379,7 @@ func (e *Engine) KeepWholeSpans(buf []byte, n int) int {
 			n = sp.Start
 		}
 	}
-	// Placeholders written another way than registered: with escaped dots
-	// ("198\.18\.0\.40", where an email's local part is then on its own)
-	// or as a wildcard ("198.18.0.*").
-	for _, re := range []*regexp.Regexp{escapedDotRunCore.re, ipNetworkWildcardCore.re, emailLocalTokenCore.re, upperEmailLocalCore.re, upperDomainTokenCore.re, ldapTokenRe} {
+	for _, re := range ownFormRes {
 		for _, loc := range re.FindAllIndex(buf, -1) {
 			if loc[0] < n && n < loc[1] {
 				n = loc[0]
@@ -1474,9 +1480,9 @@ var ipNetworkTokenCores = []boundaryCore{
 // ipNetworkDashedTokenRe is ipNetworkTokenRe with dashes for dots: an
 // IPv4 placeholder written into a host label ("ip-198-18-0-40.ec2…"; see
 // withHostIP).
-var ipNetworkDashedTokenRe = regexp.MustCompile(`((?:198-18-|198-19-)\d{1,3}|240-\d{1,3}-\d{1,3})-(\d{1,3})\b`)
+var ipNetworkDashedTokenRe = regexp.MustCompile(`((?:198-18-|198-19-)\d{1,3}|240-\d{1,3}-\d{1,3})-(\d{1,3})`)
 
-var ipNetworkDashedTokenCore = boundaryCore{re: ipNetworkDashedTokenRe, word: true}
+var ipNetworkDashedTokenCore = boundaryCore{re: ipNetworkDashedTokenRe, boundary: true, end: true}
 
 // detokenizeDashedIPv4Tokens restores a dashed IPv4 placeholder to the
 // real address, dashed the same way. Text with no "198-1" or "240-" in
