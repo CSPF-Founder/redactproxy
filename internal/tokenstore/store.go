@@ -102,6 +102,10 @@ const (
 	EntityCard EntityType = "card"
 	EntityIBAN EntityType = "iban"
 	EntitySSN  EntityType = "ssn"
+	// EntityIPv6Host tokens stand for the last 64 bits of an IPv6 address,
+	// unless they are short or made from a MAC address, whose token they
+	// take then.
+	EntityIPv6Host EntityType = "ipv6_host"
 
 	// The entity types below all identify a vendor-specific credential:
 	// fully opaque, whole-secret tokens rather than structure-preserving

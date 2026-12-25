@@ -118,6 +118,9 @@ const (
 	TokenCardPrefix = "0000-"
 	// TokenSSNPrefix begins every fake SSN: area 000 is never issued.
 	TokenSSNPrefix = "000-"
+	// TokenIPv6HostPrefix is the first group of a fake last half of an IPv6
+	// address.
+	TokenIPv6HostPrefix = "c0de:"
 	// TokenIBANCheck are the check digits of a fake IBAN. Real ones are 02
 	// to 98.
 	TokenIBANCheck = "00"
@@ -255,9 +258,14 @@ var randomTokenShapes = map[EntityType]func() string{
 		}
 		return TokenMACPrefix + h[0:2] + ":" + h[2:4] + ":" + h[4:6]
 	},
-	EntityAadhaar:         func() string { return TokenAadhaarPrefix + randomDigits(4) + " " + randomDigits(4) },
-	EntityCard:            func() string { return TokenCardPrefix + randomDigits(12) },
-	EntityIBAN:            func() string { return "GB" + TokenIBANCheck + randomDigits(18) },
+	EntityAadhaar: func() string { return TokenAadhaarPrefix + randomDigits(4) + " " + randomDigits(4) },
+	EntityCard:    func() string { return TokenCardPrefix + randomDigits(12) },
+	EntityIBAN:    func() string { return "GB" + TokenIBANCheck + randomDigits(18) },
+	EntityIPv6Host: func() string {
+		// No group is zero, so that it is written in one way only.
+		group := func() string { return "a" + randomHex(2)[:3] }
+		return TokenIPv6HostPrefix + group() + ":" + group() + ":" + group()
+	},
 	EntitySSN:             func() string { return TokenSSNPrefix + randomDigits(2) + "-" + randomDigits(4) },
 	EntityPAN:             func() string { return TokenPANPrefix + randomDigits(4) + randomUpperLetter() },
 	EntityGitHubToken:     func() string { return TokenGitHubPrefix + randomHex(16) },

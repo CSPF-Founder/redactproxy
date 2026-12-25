@@ -1167,7 +1167,7 @@ var ipNetworkTokenRe = regexp.MustCompile(`((?:` +
 // away ("fd00" and "c0de" are both non-zero), so it's a safe anchor;
 // everything after it gets parsed properly by netip (see
 // detokenizeIPv6Tokens) instead of pattern-matched.
-var ipv6TokenCandidateRe = regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenIPv6NetworkPrefix) + `[0-9a-fA-F:]*`)
+var ipv6TokenCandidateRe = regexp.MustCompile(`(?i)` + regexp.QuoteMeta(tokenstore.TokenIPv6NetworkPrefix) + `[0-9a-fA-F:]*`)
 
 // Detokenize replaces every recognized token in text with its real value.
 // It fails open by design: a token that isn't found in the store (should
@@ -1327,6 +1327,7 @@ func (e *Engine) detokenizeText(text string) string {
 	text = e.detokenizeDomainTokens(text, dbg)
 	text = e.detokenizeEmailLocalTokens(text, dbg)
 	text = e.detokenizeIPv4Wildcards(text, dbg)
+	text = e.detokenizeIPv4Forms(text, dbg)
 	text = e.detokenizeIPv4Tokens(text, dbg)
 	text = e.detokenizeDashedIPv4Tokens(text, dbg)
 	text = e.detokenizeIPv6Tokens(text, dbg)
@@ -1390,7 +1391,7 @@ var defangedTailRe = regexp.MustCompile(`(?:` + regexp.QuoteMeta(tokenstore.Toke
 var ownFormRes = []*regexp.Regexp{
 	escapedDotRunCore.re, ipNetworkWildcardCore.re, ipNetworkDashedTokenCore.re, ipv6TokenCandidateRe, macTokenCore.re, domainTokenCore.re,
 	emailLocalTokenCore.re, upperEmailLocalCore.re, upperDomainTokenCore.re, ldapTokenRe, usPlaceholderRe, intlPlaceholderRe, aadhaarPlaceholderRe,
-	cardPlaceholderRe, ibanPlaceholderRe, ukPlaceholderRe,
+	ipv4FormTokenRe, cardPlaceholderRe, ibanPlaceholderRe, ukPlaceholderRe,
 }
 
 // KeepWholeSpans moves a flush point n back to the start of any
@@ -1544,6 +1545,9 @@ func (e *Engine) detokenizeDashedIPv4Tokens(text string, dbg *debuglog.Logger) s
 // regardless of how the text was written, so the exact lookup key the
 // generator originally minted can be reconstructed byte-for-byte.
 func (e *Engine) detokenizeIPv6Tokens(text string, dbg *debuglog.Logger) string {
+	if !strings.Contains(text, tokenstore.TokenIPv6NetworkPrefix) && !strings.Contains(text, strings.ToUpper(tokenstore.TokenIPv6NetworkPrefix)) {
+		return text
+	}
 	return ipv6TokenCandidateRe.ReplaceAllStringFunc(text, func(m string) string {
 		// A log's "address: message" colon follows the placeholder; see
 		// ipv6Detector. Restore the address and keep the colon.
@@ -1569,10 +1573,10 @@ func (e *Engine) detokenizeIPv6Token(m string, dbg *debuglog.Logger) string {
 	if !ok {
 		return m
 	}
-	full := hexToIPv6Groups(realNetHex) + ":" + formatIPv6Groups(b[8:])
+	full := hexToIPv6Groups(realNetHex) + ":" + e.realIPv6Host(b[8:])
 	result := full
 	if realAddr, err := netip.ParseAddr(full); err == nil {
-		result = realAddr.String()
+		result = writeIPv6Like(realAddr, m)
 	}
 	dbg.Replacement("detokenize", "ipv6_network", result, m)
 	return result

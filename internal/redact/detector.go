@@ -1240,6 +1240,7 @@ func (d ipv4Detector) Detect(text string) ([]Detection, error) {
 			})
 		}
 	}
+	out = append(out, ipv4Forms(text)...)
 	for _, m := range cloudHostIPRe.FindAllStringSubmatchIndex(text, -1) {
 		addr, err := netip.ParseAddr(strings.ReplaceAll(text[m[2]:m[3]], "-", "."))
 		if err != nil || !addr.Is4() || tokenstore.IsIPv4PlaceholderAddr(addr) || isReservedIP(addr) {
@@ -1762,19 +1763,22 @@ func (ipv6Detector) Detect(text string) ([]Detection, error) {
 		// input, so there's no manual compression-parsing needed.
 		b := addr.As16()
 		networkKey := hex.EncodeToString(b[:8])
-		hostPart := formatIPv6Groups(b[8:])
-
+		lookups := []lookup{{Real: networkKey, Type: tokenstore.EntityIPv6Network}}
+		host := ipv6HostLookup(b[8:])
+		if host.Real != "" {
+			lookups = append(lookups, host)
+		}
 		out = append(out, Detection{
 			Start: loc[0], End: loc[1],
-			Lookups: []lookup{{Real: networkKey, Type: tokenstore.EntityIPv6Network}},
+			Lookups: lookups,
 			Format: func(tokens []string) string {
+				hostPart := formatIPv6Groups(b[8:])
+				if len(tokens) > 1 {
+					hostPart = ipv6HostToken(tokens[1])
+				}
 				full := tokens[0] + ":" + hostPart
-				// Re-parse and re-render through netip so the visible
-				// token uses Go's canonical "::"-compressed form instead
-				// of the fully-expanded 8-group form built above; pure
-				// readability, functionally identical either way.
 				if addr, err := netip.ParseAddr(full); err == nil {
-					return addr.String()
+					return writeIPv6Like(addr, val)
 				}
 				return full
 			},

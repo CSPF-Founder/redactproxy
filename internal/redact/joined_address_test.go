@@ -23,7 +23,7 @@ func TestIPv6JoinedToOther(t *testing.T) {
 	runLeakCases(t, []leakCase{
 		{"line number", "src/hosts.txt:7:2a03:2880:f12f:83::15 web01", []string{"2a03", "f12f"}, []string{"hosts.txt:7:fd00:c0de:", "::15 web01"}},
 		{"line and column", "src/hosts.txt:7:12:2a03:2880:f12f:83::15 web01", []string{"2a03"}, []string{"hosts.txt:7:12:fd00"}},
-		{"port", "tcp6 0 0 2a03:2880:f12f:83:face:b00c:1:25de:443 :::* LISTEN", []string{"2a03", "f12f"}, []string{":face:b00c:1:25de:443 :::*"}},
+		{"port", "tcp6 0 0 2a03:2880:f12f:83:face:b00c:1:25de:443 :::* LISTEN", []string{"2a03", "f12f", "b00c"}, []string{":443 :::*"}},
 		{"label", "addr:2001:db9:1:2::15", []string{"db9"}, []string{"addr:fd00:c0de:"}},
 		{"label of hex letters", "bad:2a03:2880:f12f:83::15", []string{"2a03"}, []string{"bad:fd00"}},
 		{"both", "a.txt:3:2a03:2880:f12f:83:face:b00c:1:25de:8080 x", []string{"2a03"}, []string{"a.txt:3:fd00", ":8080 x"}},
