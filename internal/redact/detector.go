@@ -2234,6 +2234,9 @@ func (bearerDetector) Detect(text string) ([]Detection, error) {
 			claim(m[2], m[3])
 		}
 	}
+	for _, sp := range appSecrets(text) {
+		claim(sp[0], sp[1])
+	}
 	for _, m := range djangoSecretKeyRe.FindAllStringSubmatchIndex(text, -1) {
 		start, end := m[2], m[3]
 		if start < 0 {
@@ -2524,6 +2527,8 @@ var cryptHashRe = regexp.MustCompile(`\$2[abxy]?\$\d{2}\$[./A-Za-z0-9]{53}` +
 	`|\$y\$[./A-Za-z0-9]+\$[./A-Za-z0-9]+\$[./A-Za-z0-9]{43}` +
 	`|\$apr1\$[./A-Za-z0-9]{1,8}\$[./A-Za-z0-9]{22}` + // Apache htpasswd
 	`|\$[PH]\$[./A-Za-z0-9]{31}` + // phpass: WordPress, phpBB
+	`|\$[89]\$[./A-Za-z0-9]{14}\$[./A-Za-z0-9]{43}` + // Cisco's types 8 and 9
+	`|SCRAM-SHA-(?:1|256)\$\d+:[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+` + // PostgreSQL
 	`|\$krb5(?:tgs|asrep|pa)\$[^\s'"]{30,}` + // Kerberoast, AS-REP roast
 	`|\$argon2(?:id|i|d)\$v=\d+\$m=\d+,t=\d+,p=\d+\$[A-Za-z0-9+/]+\$[A-Za-z0-9+/]+`)
 

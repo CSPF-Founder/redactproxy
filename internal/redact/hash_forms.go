@@ -26,6 +26,9 @@ var hashForms = []hashForm{
 	// "NT: X", "NTHash: X", "lm  - 0: X", "* DPAPI : X".
 	{[]string{"NT", "nt", "LM", "lm", "Nt", "Lm", "DPAPI"}, regexp.MustCompile(`(?im)(?:^|[\s,;|{("'*\[])(?:(?:nt|lm|ntlm)(?:[ _-]?hash)?|dpapi)["']?[ \t]*(?:-[ \t]*\d+)?[:=][ \t]*["']?([0-9a-fA-F]{32})\b`)},
 	{[]string{"NL$KM"}, regexp.MustCompile(`\bNL\$KM[ \t]*:[ \t]*(?:0x)?([0-9a-fA-F]{64,160})\b`)},
+	// PostgreSQL's older form, and HTTP's digest login.
+	{[]string{"rolpassword", "ROLE", "USER", "pg_"}, regexp.MustCompile(`(?:^|[\s'|])(md5[0-9a-f]{32})\b`)},
+	{[]string{"Digest "}, regexp.MustCompile(`\bDigest [^\r\n]{0,600}?\bresponse="?([0-9a-f]{32})\b`)},
 	// netexec, with a space: "[+] DOMAIN\user X".
 	{[]string{"[+]"}, regexp.MustCompile(`\[\+\][ \t]+[^\s\\:]+\\{1,2}[^\s\\:]+[ \t]+([0-9a-fA-F]{32})\b`)},
 }

@@ -90,6 +90,12 @@ var passwordForms = []passwordForm{
 	// What people write in descriptions and notes.
 	{[]string{"ass", "PASS", "pw", "PW"}, re(`(?im)(?:^|[,;(/"'])[ \t]*(?:pass|pw)[ \t]*:[ \t]*(\S+)`), isLikelyPassword},
 	{[]string{"ass", "PASS", "pw", "PW"}, re(`(?i)\b(?:default|temp|temporary|initial|new|old|current|domain|admin|local)[ \t]+(?:pass|password|pw|pwd)[ \t:=]+(\S+)`), isLikelyPassword},
+	// Redis, sshpass.
+	{[]string{"SSHPASS"}, re(`\bSSHPASS=` + formValue), isOptionValue},
+	{[]string{"REDIS", "redis"}, re(`(?i)\bredis_?auth["']?[ \t]*[:=][ \t]*` + formValue), isOptionValue},
+	{[]string{"redis-cli"}, re(`\bredis-cli\b[^\r\n|;]{0,300}?[ \t](?:-a|--pass)[ \t]+` + formValue), isOptionValue},
+	{[]string{"requirepass", "masterauth"}, re(`(?m)(?:^[ \t]*|--)(?:requirepass|masterauth)[ \t]+` + formValue), isOptionValue},
+	{[]string{`"pass"`, "'pass'"}, re(`["']pass["'][ \t]*(?:=>|:)[ \t]*(?:"([^"\r\n]{4,200})"|'([^'\r\n]{4,200})')`), isLikelyQuoted},
 	// secretsdump's LSA secrets.
 	{[]string{"plain_password_hex:", "dpapi_"}, re(`\b(?:plain_password_hex|dpapi_(?:machine|user)key):(?:0x)?([0-9a-fA-F]{32,})\b`), isHexSecret},
 	{[]string{"otpauth:"}, re(`\botpauth://[^\s"'<>]*?[?&]secret=([A-Za-z2-7]{8,})`), nil},
@@ -162,6 +168,8 @@ func formPasswords(text string) (out [][2]int) {
 // isLikelyPassword is for a place where another word can stand as well: the
 // value has to look like a password.
 func isLikelyPassword(val string) bool { return looksLikePassword(val, false, inSentence) }
+
+func isLikelyQuoted(val string) bool { return looksLikePassword(val, true, inSentence) }
 
 // isOptionValue leaves out a variable, and the next option.
 func isOptionValue(val string) bool {
