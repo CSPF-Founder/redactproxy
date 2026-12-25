@@ -123,6 +123,24 @@ func (e *Engine) detokenizeIPv4Forms(text string, dbg *debuglog.Logger) string {
 
 // --- IPv6 ---------------------------------------------------------------------
 
+// shortIPv6 and expandedIPv6 are String and StringExpanded, which write the
+// last part of "::ffff:a01:203" as an IPv4 address, without that.
+func shortIPv6(a netip.Addr) string {
+	if a.Is4In6() {
+		b := a.As16()
+		return fmt.Sprintf("::ffff:%x:%x", uint16(b[12])<<8|uint16(b[13]), uint16(b[14])<<8|uint16(b[15]))
+	}
+	return a.String()
+}
+
+func expandedIPv6(a netip.Addr) string {
+	if a.Is4In6() {
+		b := a.As16()
+		return fmt.Sprintf("0000:0000:0000:0000:0000:ffff:%02x%02x:%02x%02x", b[12], b[13], b[14], b[15])
+	}
+	return a.StringExpanded()
+}
+
 // writeIPv6Like writes addr the way like is written: short or in full, in
 // small letters or capitals. Any other spelling gives the usual one.
 func writeIPv6Like(addr netip.Addr, like string) string {
@@ -131,8 +149,8 @@ func writeIPv6Like(addr netip.Addr, like string) string {
 		return addr.String()
 	}
 	for _, write := range []func(netip.Addr) string{
-		netip.Addr.String,
-		netip.Addr.StringExpanded,
+		shortIPv6,
+		expandedIPv6,
 		func(a netip.Addr) string {
 			b := a.As16()
 			groups := make([]string, 8)
