@@ -64,13 +64,14 @@ An unquoted password (`password=...`) may be missed or only partly found:
 In quotes these are found (`password="Win;ter,2025"`), but not a leading
 `$` or `/`.
 
-Not found at all: `&pass=...`, and a cracked SHA-1 hash with its password
-(`<40 hex>:password`), which looks the same as a Git commit and a file
-name.
+In a link (`https://bob:...@host`, any scheme) and in a database
+connection string, the password is replaced whatever it looks like.
 
-An AWS session token written as `aws_session_token = ...` or
-`AWS_SESSION_TOKEN=...` is not found either. The access key and the
-labelled secret key next to it are.
+In a sentence ("the password is ...", "logged in with ...") and after
+`pass=`, a password is found if it looks like one: letters with digits or
+symbols. Once recognised it is hidden everywhere, also on its own and in
+earlier messages, unless it is under six characters or of one kind, such
+as `changeme`.
 
 ## Domains
 
@@ -126,26 +127,31 @@ has been seen elsewhere.
 
 ### Cloud host names
 
-A cloud provider's own host names, such as
-`ec2-54-210-11-12.compute-1.amazonaws.com`, are on the built-in
-allowlist, so the name stays readable. The client's address written in it
-is replaced, the same as on its own.
+The client's address written in a cloud host name is replaced, the same as
+on its own, and so is the domain: `ip-10-42-7-19.ec2.internal` becomes
+`ip-198-18-0-19.tok….internal`. In
+`ec2-54-210-11-12.compute-1.amazonaws.com` Amazon's own part stays
+readable.
 
 ## Host names and accounts without a dot
 
-Add these with `rules block`:
+Add a host name with no dot (`fileserver`) with `rules block`. It is an
+ordinary word outside a URL or an `@host:port`. The same goes for the
+server in a Windows share (`\\FILESRV01\finance`).
 
-- a host name with no dot (`fileserver`), which is an ordinary word
-  outside a URL or an `@host:port`. The same goes for the server in a
-  Windows share (`\\FILESRV01\finance`);
-- a Windows domain and user (`ACMEBANK\jdoe`). Where a known tool prints
-  a login that way, the password is found, not the names.
+A Windows login is found in capitals (`ACMEBANK\jdoe`), with the domain's
+full name (`acmebank.com\jdoe`), and in any spelling where a tool or a
+label shows that it is one. After that both names are hidden on their own
+too, unless they are everyday words (`mark`) or under four letters. Names
+that are the same everywhere (`Administrator`, `NT AUTHORITY`) stay
+readable.
 
 Reserved documentation names and addresses are left alone on purpose. See
 [What is deliberately not detected](./categories.md#what-is-deliberately-not-detected).
 
-For a personal address at a large public provider, such as Gmail or
-Outlook, add a block rule.
+At Gmail, Outlook and other large mail providers the name is replaced and
+the domain stays readable. Addresses such as `noreply@` and `support@` are
+left alone.
 
 ## Addresses in file names, and version numbers
 
@@ -227,7 +233,7 @@ Besides that:
 - **The description and schema of every other tool**, that is, one whose
   name does not start with `mcp__`. For Claude Code these are its own
   built-in tools. Another agent's own tools are not scanned here either.
-- **Thinking blocks**, in both directions; see
+- **Signed thinking blocks**, which go back as the model wrote them; see
   [`thinking` blocks](../security/gaps.md#thinking-blocks).
 - **Parts created on the provider's side:** `server_tool_use`, web search
   and code execution results, citations, and compaction. They hold
@@ -261,15 +267,11 @@ text scanned.
 Check these where the exact spelling matters. They are the same value,
 written another way:
 
-- International phone numbers written with spaces are restored without
-  them: `+91 98450 12345` comes back as `+919845012345`. US and Canadian
-  numbers come back as written. A version number such as
-  `+20210922.102044` can be taken for a phone number, and then comes back
-  without its dot.
 - Domains and email names come back in lower case. A Kerberos realm is
   case-sensitive; see
   [Placeholder shapes](./placeholders.md#properties-worth-relying-on).
-- IPv6 addresses come back in their shortest form.
+- An IPv6 address with some of its zeros left out in an unusual way comes
+  back in its shortest form.
 - A MAC address in mixed case comes back in lower case.
 
 ## Over-redaction

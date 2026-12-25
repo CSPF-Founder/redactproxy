@@ -112,7 +112,8 @@ else OpenCode knows about those models.
 
 If `opencode.json` already exists, the wizard lists what it will set and
 asks before writing. It sets only the keys shown above and keeps
-everything else. It does not touch an `opencode.jsonc`: it prints the
+everything else, except an Anthropic key saved for Claude when you switch
+to z.ai: that is removed after you confirm. It does not touch an `opencode.jsonc`: it prints the
 values for you to add by hand instead.
 
 Each entry closes a specific path around the proxy.
@@ -191,8 +192,8 @@ prompt is an ordinary message and is redacted like everything else.
 
 So the wizard recommends Chat Completions and warns when you choose the
 Messages API, and the proxy warns at startup in a folder whose OpenCode
-uses it. Claude has no Chat Completions API to switch to; for OpenCode
-with Claude the warning says to keep client names out of `AGENTS.md`
+uses it. OpenCode's Claude provider uses the Messages API; with
+Claude the warning says to keep client names out of `AGENTS.md`
 and the folder path instead. See
 [Coverage and limits](./security/gaps.md#the-messages-api-system-prompt).
 

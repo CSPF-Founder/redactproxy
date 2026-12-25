@@ -224,7 +224,7 @@ Five categories work backwards from the rest:
 | `allowlist.web_infrastructure` | CDN, font, analytics and widget hosts |
 | `allowlist.security_testing_services` | Burp Collaborator, interact.sh, webhook.site and similar |
 | `allowlist.third_party_saas` | specific vendor products a client integrates with |
-| `allowlist.version_numbers` | four-part version numbers that look like addresses (`Oracle 11.2.0.4`) |
+| `allowlist.version_numbers` | four-part version numbers that look like addresses (`Oracle version 11.2.0.4`) |
 
 These exist so the model can recognize infrastructure that carries no
 client identity. It is useful for the model to know that a domain is

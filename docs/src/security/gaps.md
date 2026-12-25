@@ -9,12 +9,15 @@ start, and which limits to know about. The fine print is in
 
 ## What is covered
 
-On 16 public sample pentest reports, version 1.0.0 hid 616 of 631 values,
-including all 404 IP addresses and all 50 domains and hosts; see the
+On 16 public sample pentest reports, version 1.0.1 hid 621 of 631 values,
+including all 404 IP addresses, all 50 domains and hosts and all 56 email
+addresses; see the
 [results](./threat-model.md#results).
 
 - Domains, hostnames, IP and MAC addresses, emails and phone numbers
 - API keys for 25+ vendors, tokens, private keys, passwords and hashes
+- Windows logins (`ACMEBANK\jdoe`), payment cards, IBANs and labelled US
+  social security numbers
 - Sensitive data inside base64
 - Client names and codenames you add with `rules block`
 - PDFs, images, video and audio are blocked by default
@@ -52,9 +55,8 @@ cover `acmecorp.sharepoint.com`, a Slack workspace or a storage bucket:
 subdomain labels are kept, and there the label is the client. The name
 `acmecorp` covers them all.
 
-Also add host names without a dot (`fileserver`) and
-[Windows account names](../reference/detection-details.md#host-names-and-accounts-without-a-dot)
-(`ACMEBANK\jdoe`).
+Also add host names without a dot (`fileserver`); see
+[Host names and accounts](../reference/detection-details.md#host-names-and-accounts-without-a-dot).
 
 ## Your folder name
 
@@ -115,7 +117,7 @@ The check cannot spot a client name that has no block rule. Such a
 request is sent, whichever agent made it.
 
 OpenCode puts the folder path, the whole `AGENTS.md` and your other
-instruction files there. With Claude it has only the Messages API, so
+instruction files there. OpenCode's Claude provider uses the Messages API, so
 keep sensitive details out of all of them. The wizard and the proxy warn
 when OpenCode uses this API.
 
@@ -164,17 +166,18 @@ conversation every time, so a change applies to earlier turns too:
   other secrets found by their label that were already replaced: they stay
   hidden.
 
-A change, or an upgrade of redactproxy, also costs one prompt-cache miss,
-and the API may reject earlier thinking blocks. If requests start
-failing, start a new conversation.
+A change, or an upgrade of redactproxy, also costs one prompt-cache miss.
+If requests start failing, start a new conversation.
 
 ## `thinking` blocks
 
-If a real value reached the model, start a new conversation. The model
-can repeat it in a thinking block, which stays for the rest of the
-conversation. On the Messages API these blocks are signed, so the proxy
-passes them on unchanged in both directions. On Chat Completions they are
-not signed, and reasoning text is scanned.
+You see the model's reasoning with the real values in it. It goes back to
+the API exactly as the model wrote it, with placeholders.
+
+The API signs these blocks, so their text cannot be edited. If one holds a
+value that was recognised only later, it is sent back without its text,
+and the console says so once per conversation. On Chat Completions they
+are not signed, and reasoning text is redacted like any other.
 
 ## Tool and MCP server names
 
@@ -198,22 +201,21 @@ and your terminal keep the real values you saw on screen.
 
 ## How detection works
 
-Try `redactproxy check` on sample data first. No tool finds everything,
-so see for yourself what it does with your kind of data. See also how it
-is [tested](./threat-model.md#how-it-is-tested).
+Try `redactproxy check` on sample data first and see what it does with
+your kind of data. See also how it is [tested](./threat-model.md#how-it-is-tested).
 
 - **Missed:** some [passwords](../reference/detection-details.md#passwords),
   and [addresses](../reference/detection-details.md#addresses-in-file-names-and-version-numbers)
   joined to a letter or written with dashes. Add what you know with
   `rules block`.
-- **Not detected:** payment cards, IBANs and national ID numbers other
-  than Aadhaar and PAN. Add a pattern with `rules block --regex` if your
+- **Not detected:** national ID numbers other than Aadhaar, PAN and US
+  social security numbers. Add a pattern with `rules block --regex` if your
   data has them.
 - **Replaced by mistake:** a name in code that looks like a domain
   (`config.live`). Commands still work. Fix it with `rules allow`; see
   [Over-redaction](../reference/detection-details.md#over-redaction).
-- **Restored in another form:** domains come back in lower case, and some
-  phone numbers without spaces. See
+- **Restored in another form:** domains and email names come back in lower
+  case. See
   [the list](../reference/detection-details.md#values-restored-in-another-form).
 
 Found something that is not here? Please open an

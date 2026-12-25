@@ -33,7 +33,8 @@ backup. Deleting the directory deletes the engagement, and the next run
 under that name starts from nothing.
 
 `tokens.db` holds the values it has replaced, so that it can put them
-back. They are the same values already in your scan output, configs and
+back, and parts of the model's replies as it wrote them, with
+placeholders. They are the same values already in your scan output, configs and
 notes on this machine, and by default the file is kept in your home
 folder. Handle the directory like the rest of the engagement: keep it on
 an encrypted disk, and delete it when the engagement ends. It is separate

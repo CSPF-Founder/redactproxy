@@ -8,11 +8,9 @@ tracker](https://github.com/CSPF-Founder/redactproxy/issues).
 
 redactproxy binds to loopback on your own machine and refuses to bind
 anywhere else unless the operator explicitly passes
-`--allow-non-loopback`. A redaction miss means client data
+`--allow-non-loopback`. A redaction miss means sensitive data
 reached the model provider you were already sending traffic to, not an
-unrelated third party. That is worth fixing, and under an NDA it is
-usually an obligation rather than a preference, but it is not a hole
-somebody can reach in anyone else's deployment. Nothing is exposed by
+unrelated third party. It does not expose anyone else's setup. Nothing is exposed by
 the issue sitting open, and a public issue is the version the next
 person can search for, confirm, and send a patch against. Detector gaps
 get closed faster in the open.
@@ -82,4 +80,4 @@ before reporting.
 ## What happens after a report
 
 A confirmed leak gets root-caused, fixed, and pinned with a regression
-test. This is a small project, so that may not be the same day.
+test.

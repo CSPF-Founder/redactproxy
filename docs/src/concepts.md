@@ -24,11 +24,10 @@ value it recognizes with a placeholder. The upstream API sees only
 placeholders.
 
 **Inbound.** Every placeholder in the reply is swapped back to its real
-value before the reply reaches the agent. The one exception is Messages
-API thinking blocks, which are signed and pass through as they are (see
-[Coverage and limits](./security/gaps.md#thinking-blocks)). So when the model writes a
-shell command against a placeholder hostname, the agent receives the
-real hostname and runs against real infrastructure.
+value before the reply reaches the agent, the model's reasoning included.
+So when the model writes a shell command against a placeholder hostname,
+the agent receives the real hostname and runs against real
+infrastructure.
 
 That substitution happens on **every** response, not just the first. A
 command the model re-issues ten turns later still resolves correctly,
@@ -54,14 +53,14 @@ Reference doc: https://github.com/xyzcorp/deploy-notes
 What the model actually receives:
 
 ```text
-Nmap scan report for mail.tok5198ede8bdbb1ada.internal (198.18.0.19)
+Nmap scan report for mail.toke7cd7f9300975a35.internal (198.18.0.19)
 Host is up (0.021s latency).
 443/tcp open  ssl/http nginx
-Found admin contact: user-428791a054d2@tok5198ede8bdbb1ada.internal
-MAC Address: 02:00:00:aa:14:b7 (Dell)
+Found admin contact: user-962affc51e5d@toke7cd7f9300975a35.internal
+MAC Address: 02:00:00:89:d9:44 (Dell)
 Recovered from the app config file:
-  AWS_ACCESS_KEY_ID=AKIAFAKEA7F002EFA477
-  DATABASE_URL=postgres://REDACTED-CREDS-26d467f58e4caccccca3eda7/prod
+  AWS_ACCESS_KEY_ID=AKIAFAKEFD6A1E30DD3A
+  DATABASE_URL=postgres://appuser:FAKE-PASSWORD-309a9a8476a680fb4a61481c@db.toke7cd7f9300975a35.internal:5432/prod
 Reference doc: https://github.com/xyzcorp/deploy-notes
 ```
 
@@ -74,8 +73,9 @@ in it:
 - The host octet `.19` survives; only the /24 network changed.
 - The AWS key still looks like an AWS key, so the model knows what it
   found.
-- The connection string collapses to one opaque placeholder, because
-  the whole credential span is sensitive.
+- In the connection string only the password and the host are replaced.
+  The password has the same placeholder wherever else it turns up, so
+  the model can see that it is used again.
 - The `nginx` version banner, the latency, the port, and the comment
   naming the MAC address vendor (Dell) are untouched. They aren't
   client-identifying.
@@ -153,15 +153,15 @@ Checked or passed on, but not rewritten:
 
 - The top-level `system` field, which is checked but not rewritten; see
   [The Messages API system prompt](./security/gaps.md#the-messages-api-system-prompt).
-- `thinking` and `redacted_thinking` blocks. The text and its signature
-  together are a cryptographic proof the API validates on replay, so any
-  edit makes the next request fail.
+- `redacted_thinking` blocks, which are encrypted. A `thinking` block is
+  signed over the model's own text, so it is sent back exactly as the
+  model wrote it; see [`thinking` blocks](./security/gaps.md#thinking-blocks).
 - Server-executed tool blocks (web search, web fetch, code execution,
   server-side tool search). These run on Anthropic's own infrastructure.
   The model writes their inputs, such as a search query, from the
   already redacted conversation, and their results come from the web or
   Anthropic's sandbox rather than from your machine.
-- Server-side `compaction` blocks. Like thinking, the summary is signed
+- Server-side `compaction` blocks. The summary is signed
   and must go back byte-for-byte, and it was written from the already
   redacted conversation.
 - Images and documents such as PDFs, which are binary payloads rather
@@ -263,12 +263,13 @@ Not scanned: the model name, a `response_format` schema (the agent's
 own schema, checked for shape), and media parts. Image, video and audio
 parts, and file data, are refused by default, each with its own setting.
 
-Requests redact to the same bytes on every resend, so the provider's
-prompt cache keeps working.
+Unchanged messages are sent byte for byte the same, so prompt caching
+keeps working. When a value is recognised later, earlier messages are
+updated too, so the model can see where it appears again.
 
 ## Detection is regex-based
 
-There is no model in the loop, no network call, and no learning. A
+There is no model and no network call. A
 detector is a pattern plus a validation step, and the full set is in
 [Detector categories](./reference/categories.md).
 

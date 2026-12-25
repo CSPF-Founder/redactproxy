@@ -19,9 +19,9 @@ Concretely, redactproxy is designed to keep these off the wire:
 |---|---|
 | Client identity | company names, trading names, product names, codenames |
 | Network identity | domains, hostnames, IPv4/IPv6 addresses, MAC addresses |
-| People | email addresses, phone numbers |
+| People | email addresses, phone numbers, Windows user names |
 | Credentials | API keys for 25+ vendors, JWTs, bearer tokens, connection strings, private keys, password hashes |
-| Regional PII | Indian Aadhaar and PAN numbers |
+| Financial and ID numbers | payment cards, IBANs, US social security numbers, Indian Aadhaar and PAN numbers |
 | AD artifacts | machine account names, GPP `cpassword` values |
 
 The full list is in [Detector categories](../reference/categories.md).
@@ -101,8 +101,9 @@ directory.** Detection is local regex matching with no model in the
 loop. The proxy talks to exactly one upstream, the one you configured.
 
 **Nothing else in the request changes.** The rewrite is surgical: only
-matched spans change, and every other byte including JSON key order is
-preserved, so the provider's prompt caching is unaffected.
+matched spans change. Unchanged messages are sent byte for byte the same,
+so prompt caching keeps working. When a value is recognised later, earlier
+messages are updated too, so the model can see where it appears again.
 
 **Only known API shapes are forwarded.** A request body is sent on only
 when its path is an API the proxy has a walker for (Anthropic Messages,
@@ -159,14 +160,15 @@ run from a clone (see
 ### Results
 
 On 16 sample pentest reports published by security companies, version
-1.0.0 hid:
+1.0.1 hid:
 
 - **all 404 IP addresses**
 - **all 50 domains and hosts**
 - **all 25 forms of the blocked client names**
-- 57 of 58 MAC addresses and 53 of 56 email addresses
+- **all 56 email addresses**
+- 57 of 58 MAC addresses
 
-In total, **616 of 631 values (97.6%)**. 14 of the 16 reports came back
+In total, **621 of 631 values (98.4%)**. All 16 reports came back
 exactly, or with only letter case changed.
 
 | Type | Values | Hidden | Left |
@@ -174,20 +176,25 @@ exactly, or with only letter case changed.
 | IP address | 404 | 404 | 0 |
 | domain or host | 50 | 50 | 0 |
 | MAC address | 58 | 57 | 1 |
-| email | 56 | 53 | 3 |
-| phone number | 26 | 23 | 3 |
-| password | 7 | 2 | 5 |
+| email | 56 | 56 | 0 |
+| phone number | 26 | 24 | 2 |
+| password | 7 | 3 | 4 |
 | password hash | 4 | 2 | 2 |
 | API key or token | 1 | 0 | 1 |
 | client name | 25 | 25 | 0 |
-| **Total** | 631 | 616 | 15 |
+| **Total** | 631 | 621 | 10 |
 
 Names of people, accounts and short hosts need a block rule and are not
 counted in these numbers.
 
-The 15 values left were mostly passwords without a label, and values that
-were partly blanked out or written in an unusual format. Three were Gmail
-addresses, which need a block rule.
+The 10 values left were passwords without a label, and values that were
+partly blanked out or written in an unusual format.
+
+Five more public reports were chosen before they were tried, and nothing
+was changed because of them. There it hid 37 of 41 values: all 14 IP
+addresses and all 10 domains and hosts. The four left were two partly
+blanked passwords, an email address cut in two by a line break, and one
+written with brackets.
 
 The test used the default settings and block rules for the client: the
 main word of its name, any other form of it, and its domain. It covers the
@@ -202,10 +209,10 @@ data it needs.
 | TCM Security, example 2 | 3 | 3 | 0 |
 | Vonahi vPenTest | 351 | 350 | 1 |
 | Syslifters, Active Directory | 44 | 44 | 0 |
-| PrimoConnect | 48 | 43 | 5 |
+| PrimoConnect | 48 | 45 | 3 |
 | Red Siege | 24 | 23 | 1 |
-| Securitum, Eventory | 14 | 13 | 1 |
-| Hack The Box, Inlanefreight | 29 | 27 | 2 |
+| Securitum, Eventory | 14 | 14 | 0 |
+| Hack The Box, Inlanefreight | 29 | 28 | 1 |
 | Vonahi vPenTest, gray box | 50 | 50 | 0 |
 | RMA Security | 12 | 10 | 2 |
 | TrustFoundry | 6 | 5 | 1 |

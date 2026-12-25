@@ -182,7 +182,7 @@ Add a note explaining the redaction placeholders to AGENTS.md (./AGENTS.md)? [Y/
 appended the redaction-placeholder note to ./AGENTS.md
 
 Configure OpenCode in this folder to use the proxy (writes ./opencode.json)? [Y/n] y
-Allow OpenCode's web search? It sends search text, with real client values,
+Allow OpenCode's web search? It sends search text, with real, sensitive values,
 straight to a search service (Exa, Tavily, ...), not through this proxy [y/N]
 wrote ./opencode.json (provider zai-coding-plan through http://127.0.0.1:8787, sharing off, web search off)
 ```
@@ -244,25 +244,6 @@ That's it. The agent reads this folder's settings and its traffic now
 goes through the proxy. With z.ai and OpenCode, save your key first with
 `opencode auth login` if you didn't type it into the wizard.
 
-## Without the wizard
-
-You can also set up Claude Code by hand. Add the `CLAUDE.md` note and the
-settings from [Configuring Claude Code](./claude-code.md), then point it
-at the proxy:
-
-```bash
-redactproxy --engagement eng-2026-014    # terminal 1
-export ANTHROPIC_BASE_URL=http://127.0.0.1:8787    # terminal 2
-claude
-```
-
-`ANTHROPIC_BASE_URL` only applies to the shell you set it in. Close that
-terminal when you're done with the engagement, or `unset` it, so an
-unrelated session later doesn't go through the same proxy by accident.
-
-For OpenCode, write `opencode.json` by hand from
-[Configuring OpenCode](./opencode.md).
-
 ## Check it's working
 
 The agent's own answers can't tell you: replies come back with real
@@ -285,6 +266,25 @@ To see each substitution as it happens, restart the proxy once with
 `--debug-level replacements`. That writes real values to `debug.log`,
 so turn it off again afterwards (see
 [Debug logging](./security/debug-logging.md)).
+
+## Without the wizard
+
+You can also set up Claude Code by hand. Add the `CLAUDE.md` note and the
+settings from [Configuring Claude Code](./claude-code.md), then point it
+at the proxy:
+
+```bash
+redactproxy --engagement eng-2026-014    # terminal 1
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8787    # terminal 2
+claude
+```
+
+`ANTHROPIC_BASE_URL` only applies to the shell you set it in. Close that
+terminal when you're done with the engagement, or `unset` it, so an
+unrelated session later doesn't go through the same proxy by accident.
+
+For OpenCode, write `opencode.json` by hand from
+[Configuring OpenCode](./opencode.md).
 
 ## What next
 

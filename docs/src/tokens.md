@@ -16,8 +16,6 @@ tokens for engagement "eng-2026-014"
 
 aws_key (1):
   AKIAIOSFODNN7EXAMPLE                     -> AKIAFAKEA7F002EFA477  (first seen 2026-09-05 11:20:14 IST)
-conn_string (1):
-  appuser:s3cr3tpw@db.xyzcorp-fixture.internal:5432 -> REDACTED-CREDS-26d467f58e4caccccca3eda7  (first seen 2026-09-05 11:20:14 IST)
 domain (1):
   xyzcorp-fixture.internal                 -> tok5198ede8bdbb1ada  (first seen 2026-09-05 11:20:14 IST)
 email_local (1):
@@ -26,6 +24,8 @@ ip_network (1):
   10.42.7                                  -> 198.18.0  (first seen 2026-09-05 11:20:14 IST)
 mac (1):
   00:1b:44:11:3a:b7                        -> 02:00:00:aa:14:b7  (first seen 2026-09-05 11:20:14 IST)
+password (1):
+  s3cr3tpw                                 -> FAKE-PASSWORD-309a9a8476a680fb4a61481c  (first seen 2026-09-05 11:20:14 IST)
 
 6 total
 ```
@@ -100,6 +100,7 @@ rules disable <category>
 rules block <value>
 rules allow <value>
 rules remove <value>
+rules attachments|images|video|audio allow|block
 help
 ```
 

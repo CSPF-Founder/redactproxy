@@ -19,9 +19,12 @@ with.
 | Domain | `tok<16 hex>.<real suffix>` | the real public suffix, and any subdomain |
 | Email | `user-<12 hex>@<domain token>` | the shape, and which org the domain belongs to |
 | IPv4 | `198.18.<n>.<real host octet>`, then `198.19.<n>.…`; `240.<a>.<b>.…` with `--extended-ipv4-pool` | the host octet, so hosts stay distinguishable |
-| IPv6 | `fd00:c0de:<32 bits>:<real interface ID>` | the 64-bit interface ID |
-| NANP phone | `<area code>-555-01<2 digits>` | that it is a NANP number |
-| International phone | `<real country code> 555-<4 digits>` | the real country calling code |
+| IPv6 | `fd00:c0de:<32 bits>:<ending>` | a short ending such as `::15`. A longer one becomes `c0de:<48 bits>`, the same for that device on every network; one made from a MAC address gets the ending of that address's placeholder |
+| Gmail, Outlook and similar | `user-<12 hex>@gmail.com` | the provider |
+| Login in a link | `mysql://bob:FAKE-PASSWORD-<hex>@<host placeholder>` | the user name and the port |
+| Windows login | `addomain-<12 hex>\account-<12 hex>` | that two logins share a domain; names such as `Administrator` stay |
+| US or Canadian phone | `<area code>-555-01<2 digits>` | that it is such a number |
+| International phone | `+91 55512 34567` | the real country calling code, the number of digits and the separators |
 
 A worked example:
 
@@ -46,7 +49,9 @@ pattern or a JSON string, are replaced the same way with the escapes
 kept: `portal\.xyzcorp-fixture\.com` becomes `portal\.tok…\.com`. A /24
 written as a wildcard keeps its `.*` and shares the network's
 placeholder: with `10.42.7.19` already `198.18.0.19`, `10.42.7.*`
-becomes `198.18.0.*`. Defanged names keep their brackets:
+becomes `198.18.0.*`. A short `10.42.7/24` and a URL-encoded
+`10%2E42%2E7%2E19` share it too. A range over many networks,
+`10.1.0-255.1-254`, gets one placeholder of its own. Defanged names keep their brackets:
 `portal[.]xyzcorp-fixture[.]com` becomes `portal[.]tok…[.]com`.
 
 In an LDAP name only the organization's label is replaced:
@@ -80,10 +85,8 @@ relationships between hosts without ever seeing whose they are.
 - **`fd00::/8`** is RFC 4193 Unique Local Address space, never a real
   global address.
 - **`555-01XX`** is the NANP exchange reserved for fictional use under
-  every area code, the same convention film and TV rely on. Placeholder
-  numbers draw from a spread of real geographic area codes, so the token
-  space is large enough for an engagement cataloging hundreds of
-  extensions.
+  every area code, the same convention film and TV rely on. With all
+  ordinary area codes there are more than 78,000 of them.
 
 > [!IMPORTANT]
 > A placeholder IP is **not test data**. The range is reserved because
@@ -130,7 +133,6 @@ key is useful; knowing which one is not.
 | Anthropic | `sk-ant-api03-FAKE` |
 | JWT | `eyJredacted...` |
 | Opaque bearer token | `tok-bearer-` |
-| Connection string | `REDACTED-CREDS-` |
 | PEM private key | `-----BEGIN REDACTED PRIVATE KEY-----` |
 
 `FAKE` is the anchor: `K` is not a valid hex digit, so `FAKE` can never
@@ -146,9 +148,12 @@ visually distinct.
 | MAC address | `02:00:00:xx:xx:xx`, with the separators the address was written with | `02` sets IEEE 802's locally-administered bit, so it can never be a real vendor OUI |
 | Password hash | `FAKEHASH<hex>` | `K`, `H` and `S` are not hex digits |
 | Aadhaar | `0000 <4 digits> <4 digits>` | UIDAI never issues a number starting with 0 or 1 |
+| Payment card | `0000 <digits>`, with the separators the number was written with | no card number starts with 0 |
+| IBAN | `<country>00 <digits>`, written the same way | check digits are never 00 |
+| US social security number | `000-<2 digits>-<4 digits>` | area 000 is never issued |
 | PAN | `FAKEP<4 digits><letter>` | `E` is not a valid holder-type code in position 4 |
 | AD machine account | `FAKEHOST<hex>$` | keeps the `$` suffix that makes it recognizable |
-| Labeled password | `FAKE-PASSWORD-<hex>` | `K` is not a hex digit, and it reads as a placeholder at a glance |
+| Password | `FAKE-PASSWORD-<hex>` | `K` is not a hex digit, and it reads as a placeholder at a glance |
 | GPP cpassword | `FAKE-CPASSWORD-<hex>` | contains `-`, which is not in the base64 alphabet, so it can never decrypt |
 | Custom block entry | `tok-blocked-<hex>` | opaque by design |
 | itsdangerous token | `tok-signed-<hex>` | opaque by design |

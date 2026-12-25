@@ -26,9 +26,8 @@ machine you run it on.
 ## What it protects
 
 - **Proven on real reports:** on 16 public sample pentest reports,
-  version 1.0.0 hid all 404 IP addresses, all 50 domains and hosts, and
-  all 25 forms of the blocked client names: 616 of 631 values in total
-  ([results](./security/threat-model.md#results))
+  version 1.0.1 hid 621 of 631 values, including all 404 IP addresses and
+  all 50 domains and hosts ([results](./security/threat-model.md#results))
 - Domains, hostnames, IP and MAC addresses, emails and phone numbers
 - API keys for 25+ vendors, tokens, private keys, passwords and hashes
 - Sensitive data inside base64, such as Kubernetes secrets, Terraform state
@@ -56,27 +55,6 @@ categories, the placeholder shapes, and the troubleshooting list.
 
 If you just want it running, start with [Install](./install.md).
 
-## Background
-
-Point an AI coding agent at a live engagement and everything ends up in
-the model: client domains, internal hostnames, credentials out of a
-config dump, employee emails, the client's own name. Almost none of it
-has any reason to leave your machine. The model doesn't need the real
-hostname to reason about a finding. It needs one that stays the same
-every time it sees it.
-
-That stability is the whole design. A given real value always maps to
-the same fake one for the life of an **engagement** (one client
-project), so the model can still work out that two hosts belong to the
-same organization without ever seeing which organization. Each engagement
-keeps its own storage and shares nothing with the others.
-
-The redaction is two-way and it happens in the right order. Real values
-go out as placeholders, and the placeholders in the model's reply are
-swapped back to real values before the reply reaches the agent. So a
-shell command the model writes against a placeholder hostname runs
-against the real one, every time it runs, not just the first.
-
 > [!WARNING]
 > **Authorised testing only.** This is a tool for testers working under
 > an engagement. It reduces what a model provider sees; it does not
@@ -92,21 +70,4 @@ choice of upstream provider.
 
 ## Disclaimer
 
-Examples here use synthetic values chosen so they can never collide with
-anything real. `XYZCorp` is not a real customer, and
-`xyzcorp-fixture.internal` can never be registered by anyone: `.internal`
-is permanently reserved for private use and will never be delegated as a
-public TLD. Client addresses come from RFC 1918 private space, which is
-never publicly routable, and the placeholders they are replaced with come
-from the RFC 2544 benchmarking range redactproxy mints its own IPv4
-tokens in.
-
-Note that the reserved-for-documentation names, `example.com` and the
-[RFC 5737](https://www.rfc-editor.org/rfc/rfc5737) address ranges, are
-deliberately **not** used here. redactproxy excludes them from
-redaction on purpose (see
-[Detector categories](./reference/categories.md#what-is-deliberately-not-detected)),
-so an example built on them would show a redaction that never happens.
-
-Nothing in this documentation describes a real target or a real
-engagement.
+Every name, address and secret in this manual is made up.

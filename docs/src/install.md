@@ -10,7 +10,7 @@ Ready-made binaries for Linux, macOS and Windows are on the
 page. On Linux:
 
 ```bash
-v=v1.0.0
+v=v1.0.1
 url=https://github.com/CSPF-Founder/redactproxy/releases/download/$v
 curl -LO $url/redactproxy-$v-linux-amd64.tar.gz
 curl -LO $url/SHA256SUMS
@@ -65,6 +65,9 @@ clone run `make build` and use `./bin/redactproxy` everywhere
 download, or a binary from `go install ...@v1.2.3`, that's the release
 version; for one built from a clone it prints `(devel)`. Include it in any bug report.
 
+Try it now: `redactproxy check scan.txt` shows a file as the provider
+would see it. Nothing is sent.
+
 ## Upgrading
 
 Install the new version the same way. Your engagements, rules and saved
@@ -73,7 +76,8 @@ placeholders carry over. Then, in each engagement folder:
 1. Run `redactproxy memory --update ./CLAUDE.md` (or `./AGENTS.md`) to
    refresh the placeholder note.
 2. Run `redactproxy rules validate`.
-3. Restart the proxy and start a new conversation.
+3. Restart the proxy and start a new conversation. Do the same if you go
+   back to an older version.
 
 ## For a team
 
