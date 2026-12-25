@@ -1779,8 +1779,8 @@ func validPort(port string) bool {
 // known in advance. A non-loopback address is allowed, as the proxy can
 // be started with --allow-non-loopback.
 func checkWizardListen(listen string) error {
-	_, port, err := net.SplitHostPort(listen)
-	if err != nil || !validPort(port) || port == "0" || strings.TrimLeft(port, "0") != port {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil || host == "" || !validPort(port) || port == "0" || strings.TrimLeft(port, "0") != port {
 		return fmt.Errorf("--listen %q: give a host and a port from 1 to 65535, e.g. 127.0.0.1:8787", listen)
 	}
 	return nil

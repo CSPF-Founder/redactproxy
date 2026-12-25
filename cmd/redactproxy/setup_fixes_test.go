@@ -187,3 +187,10 @@ func TestWizard_KeepsLinks(t *testing.T) {
 		t.Errorf("the files behind the links were not updated\n%s", out)
 	}
 }
+
+func TestWizard_ListenNeedsAHost(t *testing.T) {
+	dir := t.TempDir()
+	if out, err := wizardIn(t, dir, "\n\n", "--engagement", "e", "--data-dir", t.TempDir(), "--listen", ":8787"); err == nil || !strings.Contains(err.Error(), "127.0.0.1:8787") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}

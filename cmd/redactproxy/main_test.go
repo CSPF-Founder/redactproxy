@@ -743,7 +743,7 @@ func TestCheckWizardListen(t *testing.T) {
 			t.Errorf("%q: expected a refusal", bad)
 		}
 	}
-	for _, good := range []string{"127.0.0.1:8787", "localhost:18999", "[::1]:8787", "10.0.5.20:8787", ":8787"} {
+	for _, good := range []string{"127.0.0.1:8787", "localhost:18999", "[::1]:8787", "10.0.5.20:8787"} {
 		if err := checkWizardListen(good); err != nil {
 			t.Errorf("%q: unexpected error %v", good, err)
 		}

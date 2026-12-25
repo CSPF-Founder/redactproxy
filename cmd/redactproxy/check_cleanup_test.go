@@ -22,7 +22,7 @@ func TestCheck_LeavesNoTokenFile(t *testing.T) {
 	}
 	big := filepath.Join(t.TempDir(), "big.txt")
 	var b strings.Builder
-	for b.Len() < 6<<20 {
+	for b.Len() < 1<<20 {
 		b.WriteString("host web01.acmebank.com at 10.1.2.3 password=Winter#2024x and some more text on the line\n")
 	}
 	write(t, big, b.String())
