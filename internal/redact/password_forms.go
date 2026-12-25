@@ -197,7 +197,35 @@ func isMixedLetters(val string) bool {
 		}
 		return r
 	}, val))
-	return capitals >= 3 && len(val)-capitals >= 3 && !longWordRe.MatchString(val)
+	if capitals < 3 || len(val)-capitals < 3 {
+		return false
+	}
+	return !longWordRe.MatchString(val) || !hasWords(val)
+}
+
+// namePartRe is a part of a name: "HTTP", "Server", "get".
+var namePartRe = regexp.MustCompile(`[A-Z]?[a-z]+|[A-Z]+`)
+
+// hasWords reports whether letters are in parts that can be words. Random
+// ones change between capital and small all the time, and leave parts
+// without a vowel.
+func hasWords(letters string) bool {
+	changes, noVowel := 0, 0
+	for i := 1; i < len(letters); i++ {
+		if (letters[i] < 'a') != (letters[i-1] < 'a') {
+			changes++
+		}
+	}
+	for _, m := range namePartRe.FindAllStringIndex(letters, -1) {
+		part := letters[m[0]:m[1]]
+		if part[len(part)-1] < 'a' && m[1] < len(letters) {
+			part = part[:len(part)-1] // the "S" of "HTTPServer"
+		}
+		if part != "" && !strings.ContainsAny(part, "aeiouyAEIOUY") {
+			noVowel++
+		}
+	}
+	return noVowel < 2 || changes*10 < len(letters)*3
 }
 
 // isOptionValue leaves out a variable, and the next option.
