@@ -65,7 +65,9 @@ In quotes these are found (`password="Win;ter,2025"`), but not a leading
 `$` or `/`.
 
 In a link (`https://bob:...@host`, any scheme) and in a database
-connection string, the password is replaced whatever it looks like.
+connection string, the password is replaced whatever it looks like. Its
+plain and its URL-encoded spelling are both found, each with a placeholder
+of its own.
 
 In a sentence ("the password is ...", "logged in with ...") and after
 `pass=`, a password is found if it looks like one: letters with digits or
@@ -179,13 +181,11 @@ An address joined to a letter (`host10.1.2.3`) or written with dashes
 Spell a `rules block` entry as your data does. Letter case, spacing,
 zero-width characters and soft hyphens are allowed for. A multi-word
 entry also matches `Acme_Corp`, `Acme-Corp` and the URL and HTML forms of
-a space; see [Rules](../rules.md).
+a space; see [Rules](../rules.md). A letter such as the `ü` in `Müller` is
+also found as `%C3%BC`, `&uuml;`, `\u00fc` or a `u` with a separate accent.
 
 Add these as entries of their own if your data has them:
 
-- a name with a separate combining accent, as macOS stores `Müller` in
-  file names;
-- `\u00fc` escapes in raw JSON output;
 - lookalike letters from another alphabet;
 - a multi-word name written joined up (`AcmeCorp`).
 
