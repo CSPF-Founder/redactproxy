@@ -100,6 +100,9 @@ var passwordForms = []passwordForm{
 	{[]string{"redis-cli"}, re(`\bredis-cli\b[^\r\n|;]{0,100}?[ \t](?:-a|--pass)[ \t]+` + formValue), isOptionValue, false},
 	// Letters alone behind a variable of the shell or a .env file.
 	{[]string{"PASSWORD=", "PASSWD=", "PASS=", "PWD="}, re(`(?:^|[^A-Za-z0-9_])[A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|PASS|PWD)=([A-Za-z]{8,64})(?:[^\w.(\[]|$)`), isMixedLetters, false},
+	// The same in YAML, where names are written small as well. In code more
+	// follows on the line: "password: XYZType;".
+	{[]string{"assword:", "ASSWORD:", "asswd:", "ASSWD:", "ass:", "ASS:", "wd:", "WD:"}, re(`(?m)(?:^|[^A-Za-z0-9])(?:(?:[A-Za-z0-9]+[_-])*(?i:password|passwd|pwd)|(?:[A-Za-z0-9]+[_-])+(?i:pass)|[a-z0-9]+(?:Password|Passwd|Pwd|Pass)|[A-Z0-9]+(?:PASSWORD|PASSWD|PWD)|[a-z0-9]+(?:password|passwd)):[ \t]+([A-Za-z]{8,64})[ \t]*(?:\r?$|[ \t]#)`), isMixedLetters, false},
 	{[]string{"requirepass", "masterauth"}, re(`(?m)(?:^[ \t]*|--)(?:requirepass|masterauth)[ \t]+` + formValue), isOptionValue, false},
 	{[]string{`"pass"`, "'pass'"}, re(`["']pass["'][ \t]*(?:=>|:)[ \t]*(?:"([^"\r\n]{4,200})"|'([^'\r\n]{4,200})')`), isLikelyQuoted, false},
 	{[]string{"--pass="}, re(`(?:^|\s)--pass=(?:'([^'\n]{4,200})'|"([^"\n]{4,200})")`), isLikelyQuoted, false},
