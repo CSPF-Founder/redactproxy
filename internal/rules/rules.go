@@ -13,12 +13,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"html"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/CSPF-Founder/redactproxy/internal/redact"
 )
@@ -617,12 +620,65 @@ func compileEntry(e Entry, exactMatch bool) (*regexp.Regexp, error) {
 func blockLiteralPattern(v string) string {
 	words := strings.Fields(v)
 	if len(words) <= 1 {
-		return regexp.QuoteMeta(v)
+		return blockWordPattern(v)
 	}
 	for i, w := range words {
-		words[i] = regexp.QuoteMeta(w)
+		words[i] = blockWordPattern(w)
 	}
 	return strings.Join(words, blockWordSeparator)
+}
+
+// blockWordPattern quotes w, and lets each letter outside ASCII also be
+// written the way a URL ("%C3%BC"), HTML ("&uuml;", "&#252;") and JSON
+// ("\u00fc") do, or as a letter and an accent. The other characters are read
+// through by the scan itself (see redact's unescaped view).
+func blockWordPattern(w string) string {
+	var b strings.Builder
+	for _, r := range w {
+		if r < utf8.RuneSelf || r == utf8.RuneError {
+			b.WriteString(regexp.QuoteMeta(string(r)))
+			continue
+		}
+		b.WriteString("(?:" + regexp.QuoteMeta(string(r)))
+		for _, r := range slices.Compact([]rune{unicode.ToLower(r), unicode.ToUpper(r)}) {
+			b.WriteString("|")
+			for _, c := range []byte(string(r)) {
+				fmt.Fprintf(&b, "%%(?:25)?%02X", c)
+			}
+			fmt.Fprintf(&b, "|&#0*%d;|&#x0*%X;", r, r)
+			if r <= 0xffff {
+				fmt.Fprintf(&b, `|\\{1,2}u%04X`, r)
+			}
+			for _, form := range letterNames(r) {
+				b.WriteString("|" + form)
+			}
+		}
+		b.WriteString(")")
+	}
+	return b.String()
+}
+
+// accents are the endings of HTML's names for accented letters, each with
+// the character that puts the accent on the letter before it.
+var accents = map[string]string{"grave": "\u0300", "acute": "\u0301", "circ": "\u0302", "tilde": "\u0303", "uml": "\u0308", "ring": "\u030a", "cedil": "\u0327", "caron": "\u030c"}
+
+// letterNames returns HTML's name for r and, for an accented letter, the
+// letter and its accent as two characters.
+func letterNames(r rune) (out []string) {
+	for _, name := range []string{"szlig", "aelig", "AElig", "oslash", "Oslash", "aring", "Aring", "oelig", "OElig", "eth", "ETH", "thorn", "THORN"} {
+		if html.UnescapeString("&"+name+";") == string(r) {
+			out = append(out, "&"+name+";")
+		}
+	}
+	for base := 'A'; base <= 'z'; base++ {
+		for name, accent := range accents {
+			if entity := "&" + string(base) + name + ";"; html.UnescapeString(entity) == string(r) {
+				out = append(out, regexp.QuoteMeta(entity), string(base)+accent)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // blockWordSeparator is what blockLiteralPattern lets stand between two
