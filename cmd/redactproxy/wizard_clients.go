@@ -569,6 +569,10 @@ func printOpenCodeValues(plan zaiPlan, provider, baseURL string) {
 // it into place, so an interrupted write never leaves a half-written
 // config behind.
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	// A link stays one: the file it leads to is written.
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp*")
 	if err != nil {
 		return err

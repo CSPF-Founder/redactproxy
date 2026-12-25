@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -157,5 +158,32 @@ func TestWizard_BadNameChangesNothing(t *testing.T) {
 	}
 	if got := read(t, filepath.Join(dir, engagementMarkerFile)); got != "eng-1\n" {
 		t.Errorf("the folder now remembers %q", got)
+	}
+}
+
+// A settings file that is a link, into a dotfiles folder say, stays one.
+func TestWizard_KeepsLinks(t *testing.T) {
+	dir, real := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(real, "settings.json"), `{"env":{"KEEP":"1"}}`)
+	write(t, filepath.Join(real, "opencode.json"), `{"theme":"x"}`)
+	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	claude, open := filepath.Join(dir, ".claude", "settings.local.json"), filepath.Join(dir, "opencode.json")
+	if err := errors.Join(os.Symlink(filepath.Join(real, "settings.json"), claude), os.Symlink(filepath.Join(real, "opencode.json"), open)); err != nil {
+		t.Skip(err)
+	}
+	// Both agents, z.ai, Chat Completions, coding plan.
+	out, err := wizardIn(t, dir, "\n\n3\n\n\n\n\n\n2\n1\n1\nkey-1\n"+strings.Repeat("y\n", 12), "--engagement", "e", "--data-dir", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, link := range []string{claude, open} {
+		if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+			t.Errorf("%s is no link any more: %v, %v\n%s", link, info, err, out)
+		}
+	}
+	if !strings.Contains(read(t, filepath.Join(real, "settings.json")), "ANTHROPIC_BASE_URL") || !strings.Contains(read(t, filepath.Join(real, "opencode.json")), "enabled_providers") {
+		t.Errorf("the files behind the links were not updated\n%s", out)
 	}
 }
