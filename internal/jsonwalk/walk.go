@@ -208,23 +208,15 @@ func checkBody(raw []byte) error {
 // needs span-level handling within the string instead.
 var systemReminderPattern = regexp.MustCompile(`(?s)<system-reminder>.*?</system-reminder>`)
 
-// knownFixedReminderPrefixes are the openers of reminder shapes verified,
-// from a full audit of real production traffic (every distinct
-// <system-reminder> shape seen across a live engagement's complete log
-// history), to be fixed Claude-Code-authored boilerplate that never
-// carries real user/client content -- agent/skill listings, plan-mode
-// notices, the token-budget counter. Anything NOT starting with one of
-// these -- including a reminder shape Claude Code adds in the future
-// that this audit never saw -- is scanned like ordinary text by default.
-// That default matters: it's the opposite of, and replaces, this
-// function's previous "protect everything, no exceptions" behavior,
-// found live to hide a real leak (see the tool-call-replay case below,
-// caught by falling through to the scan-by-default path here).
+// knownFixedReminderPrefixes are the openers of reminders that Claude Code
+// writes word for word and that carry nothing of the user's: plan-mode
+// notices and the token counter. Every other reminder is scanned like
+// ordinary text, one that Claude Code adds in future too. The lists of
+// skills and agents were here once, but they hold the names and
+// descriptions from the user's own files.
 var knownFixedReminderPrefixes = []string{
 	"<total_tokens>",
-	"Available agent types for the Agent tool:",
 	"## Auto Mode Active",
-	"The following skills are available for use with the Skill tool:",
 	"## Exited Plan Mode",
 }
 
