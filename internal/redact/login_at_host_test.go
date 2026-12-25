@@ -18,6 +18,8 @@ func TestLoginAtHost(t *testing.T) {
 		{"use svc:HarborLamp42@files.fjordline.net for the share", "HarborLamp42"},
 		{"'svc:HarborLamp42@10.20.30.9'", "HarborLamp42"},
 		{"login=svc_backup:Harbor!Lamp42@files.fjordline.net", "Harbor!Lamp42"},
+		{"rsync -av ops:RsPw77A@bk.fjordline.net::data /mnt", "RsPw77A"},
+		{"ops:RsPw77A@10.20.30.9::data", "RsPw77A"},
 	} {
 		e, _ := newTestEngine(t)
 		out := hidden(t, e, tt[0])
@@ -32,7 +34,7 @@ func TestLoginAtHost(t *testing.T) {
 	for _, text := range []string{
 		"mailto:JaneRoe99@fjordline.net", "email:JaneRoe99@fjordline.net", "cc: ann@fjordline.net", "SMTP:JaneRoe99@fjordline.net",
 		"https://fjordline.net/users/JaneRoe99@fjordline.net", "loot/mail/JaneRoe99@fjordline.net", "npm:React18x@latest", "npm:Foo2/Bar3x@1.2.3",
-		"git@github.com:Org/Repo2x@main", "a:b@c", "docker pull registry/Tool2x@sha256:abc", "uses: Azure/Login2x@v1",
+		"git@github.com:Org/Repo2x@main", "a:b@c", "rsync ops@bk.fjordline.net::data", "Foo:Bar1Baz@Qux::Quux", "docker pull registry/Tool2x@sha256:abc", "uses: Azure/Login2x@v1",
 	} {
 		e, _ := newTestEngine(t)
 		out, err := e.Tokenize(text)

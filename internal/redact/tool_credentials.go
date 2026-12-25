@@ -359,6 +359,9 @@ func attributePasswords(text string) (out [][2]int) {
 // letters and digits.
 var loginAtHostRe = regexp.MustCompile(`(?:^|[\s='"` + "`" + `(,;])([A-Za-z][\w.$-]{0,63})[:/]([^\s@'"` + "`" + `/:<>(){}\[\]|,;]{6,128})@`)
 
+// rsyncHostRe is a host with an rsync module behind it: "host::data".
+var rsyncHostRe = regexp.MustCompile(`^([A-Za-z0-9][\w.-]*)::\w`)
+
 // addressLabels are the words before an email address and a ":".
 var addressLabels = map[string]bool{
 	"mailto": true, "mail": true, "email": true, "e-mail": true, "to": true, "from": true, "cc": true, "bcc": true, "reply-to": true,
@@ -382,6 +385,9 @@ func loginAtHostPasswords(text string) (out [][2]int) {
 		}
 		rest := text[m[1]:min(len(text), m[1]+300)]
 		end := linkHostEnd(rest, 0)
+		if h := rsyncHostRe.FindStringSubmatchIndex(rest); h != nil {
+			end = h[3]
+		}
 		if end < 0 {
 			continue
 		}
