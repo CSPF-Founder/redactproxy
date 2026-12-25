@@ -1167,6 +1167,20 @@ func writePersistedUpstream(path, value string) error {
 	return os.WriteFile(path, []byte(value+"\n"), 0o600)
 }
 
+// pointsAt reports whether baseURL, from an agent's settings, is this proxy
+// listening on addr. The names of the local host are one and the same.
+func pointsAt(baseURL, addr string) bool {
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Scheme != "http" {
+		return false
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || u.Port() != port {
+		return false
+	}
+	return strings.EqualFold(u.Hostname(), host) || isLoopback(u.Host) && isLoopback(addr)
+}
+
 // projectAlreadyConfiguredFor reports whether the current working
 // directory's .claude/settings.local.json already points
 // ANTHROPIC_BASE_URL at addr, i.e. whether `redactproxy wizard` (or a
@@ -1192,7 +1206,7 @@ func projectAlreadyConfiguredFor(addr string) bool {
 		return false
 	}
 	base := settings.Env["ANTHROPIC_BASE_URL"]
-	return base == "http://"+addr || strings.HasPrefix(base, "http://"+addr+"/")
+	return pointsAt(base, addr)
 }
 
 // openCodeConfigFiles are the config files OpenCode reads in a folder, in
@@ -1390,7 +1404,7 @@ func projectOpenCodeConfiguredFor(addr string) bool {
 	data, _ := projectOpenCodeConfig()
 	providers, _ := openCodeProviders(data)
 	for _, p := range providers {
-		if strings.HasPrefix(p.baseURL, "http://"+addr+"/") {
+		if pointsAt(p.baseURL, addr) {
 			return true
 		}
 	}
@@ -1470,7 +1484,7 @@ func openCodeLockdownGaps(addr string) (missing []string, webSearch bool) {
 	}
 	var proxied []string
 	for id, p := range providers {
-		if strings.HasPrefix(p.baseURL, "http://"+addr+"/") {
+		if pointsAt(p.baseURL, addr) {
 			proxied = append(proxied, id)
 		}
 	}
@@ -1527,10 +1541,11 @@ func openCodeMessagesProviders(addr string) []string {
 	providers, _ := openCodeProviders(data)
 	var ids []string
 	for id, p := range providers {
-		rest, ok := strings.CutPrefix(p.baseURL, "http://"+addr)
-		if !ok || (rest != "" && rest[0] != '/') {
+		if !pointsAt(p.baseURL, addr) {
 			continue
 		}
+		u, _ := url.Parse(p.baseURL) // pointsAt has parsed it
+		rest := u.Path
 		// Only these three: an OpenAI-format provider's base URL also ends
 		// in /v1 (its SDK adds /chat/completions), so the path alone
 		// cannot tell the two APIs apart.

@@ -110,3 +110,24 @@ func TestWizard_NameOnTheAllowList(t *testing.T) {
 		t.Error("the other name was not added")
 	}
 }
+
+// localhost and 127.0.0.1 are the same proxy.
+func TestStartupChecks_Localhost(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	write(t, ".claude/settings.local.json", `{"env":{"ANTHROPIC_BASE_URL":"http://localhost:8787"}}`)
+	write(t, "opencode.json", `{"provider":{"anthropic":{"options":{"baseURL":"http://localhost:8787/v1"}}},"enabled_providers":["anthropic"],"model":"anthropic/x","small_model":"anthropic/x","share":"disabled","websearch":false}`)
+	for _, addr := range []string{"127.0.0.1:8787", "localhost:8787", "[::1]:8787"} {
+		if !projectAlreadyConfiguredFor(addr) || !projectOpenCodeConfiguredFor(addr) || len(openCodeMessagesProviders(addr)) != 1 || !claudeSettingsThroughProxy(dir, addr) || !openCodeThroughProxy(dir, addr) {
+			t.Errorf("%s: the folder is not seen as set up", addr)
+		}
+		if missing, _ := openCodeLockdownGaps(addr); len(missing) > 0 {
+			t.Errorf("%s: %v", addr, missing)
+		}
+	}
+	for _, addr := range []string{"127.0.0.1:8788", "192.168.1.5:8787"} {
+		if projectAlreadyConfiguredFor(addr) || projectOpenCodeConfiguredFor(addr) {
+			t.Errorf("%s: another proxy is taken for this one", addr)
+		}
+	}
+}

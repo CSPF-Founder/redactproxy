@@ -450,7 +450,7 @@ func writeOpenCodeConfig(r *bufio.Reader, cwd string, spec openCodeSpec) (wrote,
 		// The z.ai ids are this wizard's whatever their base URL or shape;
 		// an anthropic entry is only removed when it points at this proxy.
 		if other == openCodeAnthropicProvider {
-			if u, _ := o["baseURL"].(string); !strings.HasPrefix(u, "http://"+spec.listen+"/") {
+			if u, _ := o["baseURL"].(string); !pointsAt(u, spec.listen) {
 				continue
 			}
 		} else if k, ok := o["apiKey"].(string); ok && k != "" {
@@ -642,7 +642,7 @@ func openCodeZAIThroughProxy(cwd, listen string) bool {
 		return false
 	}
 	for _, id := range []string{openCodeZAICodingProvider, openCodeZAIGeneralProvider, openCodeOldMessagesProvider} {
-		if p, ok := cfg.Provider[id]; ok && strings.HasPrefix(p.Options.BaseURL, "http://"+listen+"/") {
+		if p, ok := cfg.Provider[id]; ok && pointsAt(p.Options.BaseURL, listen) {
 			return true
 		}
 	}
@@ -667,7 +667,7 @@ func openCodeThroughProxy(cwd, listen string) bool {
 		return false
 	}
 	for _, p := range cfg.Provider {
-		if strings.HasPrefix(p.Options.BaseURL, "http://"+listen+"/") {
+		if pointsAt(p.Options.BaseURL, listen) {
 			return true
 		}
 	}

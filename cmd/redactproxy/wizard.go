@@ -1559,7 +1559,7 @@ func claudeSettingsThroughProxy(cwd, listen string) bool {
 		return false
 	}
 	u, _ := s.Env["ANTHROPIC_BASE_URL"].(string)
-	return u == "http://"+listen || strings.HasPrefix(u, "http://"+listen+"/")
+	return pointsAt(u, listen)
 }
 
 // echoAnswer quotes an answer the wizard did not recognize, to show it
