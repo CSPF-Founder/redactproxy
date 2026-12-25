@@ -29,6 +29,10 @@ var strongRe = regexp.MustCompile(`[!#$%^&*+=?~@]`)
 // "CVE-2024-1234", "x86_64".
 var termRe = regexp.MustCompile(`(?i)^(?:sha|md|aes|des|3des|rc|rsa|dsa|ecdsa|ed|base|b|utf|ucs|iso|argon|bcrypt|scrypt|pbkdf|ntlm|net-?ntlm|lm|krb|kerberos|tls|ssl|ssh|http|h|ipv|smb|oauth|oidc|saml|ws|wpa|wep|ldap|cve-|cwe-|ms|kb|rfc|x|win(?:dows)?|office|exchange|server|php|python|java|node|log4j|v|version)[-_ ]?\d+(?:[-_.][a-z0-9]+)*$`)
 
+// wordNumberRe is a word with a number of three or four digits behind it,
+// "admin123" or "summer2024". Fewer digits also count things: "step2".
+var wordNumberRe = regexp.MustCompile(`^[A-Za-z]{4,}\d{3,4}$`)
+
 const (
 	inSentence = iota // "password is X"
 	afterWith         // "logged in with X", "password of X": X is a name more often
@@ -73,7 +77,7 @@ func looksLikePassword(val string, quoted bool, where int) bool {
 	case quoted:
 		return where == inSentence || classes >= 3 && n >= 8
 	case where == inSentence:
-		return classes >= 3 && n >= 8
+		return n >= 8 && (classes >= 3 || wordNumberRe.MatchString(val))
 	}
 	return strong == 1 && classes >= 3
 }

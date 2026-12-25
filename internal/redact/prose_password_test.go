@@ -24,6 +24,8 @@ func TestProsePasswords(t *testing.T) {
 		{"https://a.example.com/login?u=1&pass=Harbor%23Lamp42", "Harbor%23Lamp42"},
 		{"tool --user=bob --pass=Harbor7Lamp --x", "Harbor7Lamp"},
 		{"--pass=Harbor7Lamp", "Harbor7Lamp"},
+		{"the password is admin123", "admin123"},
+		{"The password was summer2024.", "summer2024"},
 		{"$user='x'; pass=Harbor#Lamp42", "Harbor#Lamp42"},
 	} {
 		e, _ := newTestEngine(t)
@@ -44,6 +46,7 @@ func TestProsePasswords(t *testing.T) {
 		"password is in config.php5", "password is utf-8", "password is /etc/pass1Wd", "the password is https://a.example.com/x1Y", "password is version 1.2.3b",
 		"pass=12 fail=3", "pass=true", "pass=args1[0]", "pass=os.getenv('PASS1')", "pass=1:stats=x264.log", "pass=second", "test pass=3/5a", "pass=$1abcdef", "for pass=0; pass<2",
 		"--pass=${PASS}", "pass=${PASS}", "--pass=$PASS", "--bypass=Harbor7Lamp", "bypass=Harbor7Lamp", "--pass=second", "--pass=2",
+		"password is required", "password is step2", "the password is field1234567", "password is windows2019", "password is sha512", "the password is option12", "password is admin", "password is md5crypt",
 		"first pass = Loop1Unroll", "-pass=x86_64", "the password was changed on 2024-01-02", "Password is 'required'", "password is `PASSWORD`", "password is null1",
 	} {
 		e, _ := newTestEngine(t)
