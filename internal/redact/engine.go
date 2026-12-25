@@ -116,6 +116,9 @@ func (s *allowSet) matches(v string, t tokenstore.EntityType) bool {
 func (s *allowSet) covers(d Detection, written string) bool {
 	switch d.Lookups[0].Type.Base() {
 	case tokenstore.EntityIPNetwork, tokenstore.EntityIPv6Network:
+		if d.written != "" {
+			written = d.written
+		}
 		addr, err := netip.ParseAddr(written)
 		if err != nil {
 			addr, err = netip.ParseAddr(strings.NewReplacer("-", ".", "_", ".").Replace(written))
@@ -1267,6 +1270,7 @@ func (e *Engine) tokenizeEscapedDots(text string) (string, []string, error) {
 			return m
 		}
 		if out == plain {
+			kept = append(kept, k...)
 			return m
 		}
 		escaped, ok := joinDots(out, escapes)
@@ -1296,7 +1300,7 @@ func (e *Engine) tokenizeEscapedDots(text string) (string, []string, error) {
 // echoed "\.com" after the real domain ("acme.com\.com"). As in
 // escapedDotsRe, not every dot need be escaped. Bounded, as no
 // placeholder's name has more labels.
-var escapedDotRunCore = boundaryCore{re: regexp.MustCompile(`(?:` + regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}|TOK[0-9A-F]{16}|198|240)(?:` + dotForms + `[A-Za-z0-9-]+){1,12}`), boundary: true}
+var escapedDotRunCore = boundaryCore{re: regexp.MustCompile(`(?:` + regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}|TOK[0-9A-F]{16}|198|240)(?:` + dotForms + `[A-Za-z0-9-]+){1,12}|\d{1,3}(?:` + dotForms + `\d{1,3}){2}` + dotForms + `(?i:in-addr)` + dotForms + `(?i:arpa)`), boundary: true}
 
 // detokenizeEscapedDots restores each escapedDotRunCore run with its dots
 // unescaped, then escapes the restored value's dots the same way.
@@ -1411,7 +1415,7 @@ var defangedTailRe = regexp.MustCompile(`(?:` + regexp.QuoteMeta(tokenstore.Toke
 var ownFormRes = []*regexp.Regexp{
 	escapedDotRunCore.re, ipNetworkWildcardCore.re, ipNetworkDashedTokenCore.re, ipv6TokenCandidateRe, macTokenCore.re, domainTokenCore.re,
 	emailLocalTokenCore.re, upperEmailLocalCore.re, upperDomainTokenCore.re, ldapTokenRe, usPlaceholderRe, intlPlaceholderRe, aadhaarPlaceholderRe,
-	ipv4FormTokenRe, underscoreTokenRe, cardPlaceholderRe, ibanPlaceholderRe, ukPlaceholderRe,
+	ipv4FormTokenRe, underscoreTokenRe, reverseZoneTokenRe, cardPlaceholderRe, ibanPlaceholderRe, ukPlaceholderRe,
 }
 
 // KeepWholeSpans moves a flush point n back to the start of any

@@ -3,6 +3,7 @@ package redact
 import (
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/CSPF-Founder/redactproxy/internal/debuglog"
@@ -164,7 +165,7 @@ func (e *Engine) detokenizeKnownForms(text string, dbg *debuglog.Logger) string 
 			return strings.ReplaceAll(network, ".", "_") + "_" + host
 		})
 	}
-	return text
+	return e.restoreNetworks(text, reverseZones(text), dbg, func(network, _ string) string { return reversed(network) })
 }
 
 // restoreNetworks replaces those of found whose network is a placeholder.
@@ -186,3 +187,49 @@ func (e *Engine) restoreNetworks(text string, found []joinedAddress, dbg *debugl
 	}
 	return sb.String() + text[last:]
 }
+
+// reverseZoneRe is the reverse DNS zone of a /24: "2.1.10.in-addr.arpa".
+var reverseZoneRe = regexp.MustCompile(`(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?i:\.in-addr\.arpa)`)
+
+// reverseZones returns the networks named by their reverse zones in text;
+// start and end are those of the numbers alone. The full name of an address
+// ("3.2.1.10.in-addr.arpa") is none.
+func reverseZones(text string) (out []joinedAddress) {
+	if !strings.Contains(text, ".in-addr.") && !strings.Contains(text, ".IN-ADDR.") {
+		return nil
+	}
+	for _, m := range reverseZoneRe.FindAllStringSubmatchIndex(text, -1) {
+		start, end := m[0], m[1]
+		if start > 0 && (isAlnumByte(text[start-1]) && !afterEscape(text, start) || text[start-1] == '.' && digitsBefore(text, start-1) < start-1) ||
+			end < len(text) && (isAlnumByte(text[end]) || text[end] == '-') {
+			continue
+		}
+		a, b, c := text[m[6]:m[7]], text[m[4]:m[5]], text[m[2]:m[3]]
+		if isOctet(a) && isOctet(b) && isOctet(c) {
+			out = append(out, joinedAddress{start, m[7], a + "." + b + "." + c, "0"})
+		}
+	}
+	return out
+}
+
+// reversed writes a network the way its zone does.
+func reversed(network string) string {
+	p := strings.Split(network, ".")
+	slices.Reverse(p)
+	return strings.Join(p, ".")
+}
+
+func reverseZoneDetections(text string) (out []Detection) {
+	for _, z := range reverseZones(text) {
+		if d, ok := ifNetworkKnown(z.start, z.end, z.network, z.host); ok {
+			d.Format = func(tokens []string) string { return reversed(tokens[0]) }
+			d.written = z.network + "." + z.host
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// reverseZoneTokenRe is such a placeholder with the number that may stand
+// before it, for KeepWholeSpans.
+var reverseZoneTokenRe = regexp.MustCompile(`[0-9A-Za-z]*\.?(?:\d{1,3}\.1[89]\.198|\d{1,3}\.\d{1,3}\.240)(?i:\.in-addr\.arpa)`)

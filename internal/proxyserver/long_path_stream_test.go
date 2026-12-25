@@ -39,6 +39,10 @@ func TestTextStream_OwnFormInLongPath(t *testing.T) {
 	otherHost := func(s string) string { return strings.TrimSuffix(s, "61") + "177" }
 	dashes := func(s string) string { return strings.NewReplacer(".", "-", ":", "-").Replace(s) }
 	underscores := func(s string) string { return strings.ReplaceAll(s, ".", "_") }
+	reverseZone := func(s string) string {
+		p := strings.Split(s, ".")
+		return p[2] + "." + p[1] + "." + p[0] + ".in-addr.arpa"
+	}
 	for _, c := range []struct {
 		name, real string
 		form       func(string) string
@@ -50,6 +54,7 @@ func TestTextStream_OwnFormInLongPath(t *testing.T) {
 		{"IPv6 and a port", "2a03:2880:f12f:83:face:b00c:1:25de", func(s string) string { return s + ":8443" }},
 		{"IPv4 with underscores", "10.1.2.61", underscores},
 		{"underscores, another host", "10.1.2.61", func(s string) string { return underscores(otherHost(s)) }},
+		{"reverse zone", "10.1.2.61", reverseZone},
 		{"MAC with dashes", "00:50:56:a1:b2:c3", dashes},
 		{"MAC in capitals", "00:50:56:a1:b2:c3", strings.ToUpper},
 		{"phone with dots", "415-732-2671", func(s string) string { return strings.ReplaceAll(s, "-", ".") }},
