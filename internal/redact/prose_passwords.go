@@ -33,6 +33,23 @@ var termRe = regexp.MustCompile(`(?i)^(?:sha|md|aes|des|3des|rc|rsa|dsa|ecdsa|ed
 // "admin123" or "summer2024". Fewer digits also count things: "step2".
 var wordNumberRe = regexp.MustCompile(`^[A-Za-z]{4,}\d{3,4}$`)
 
+// noPasswordRes are other things with digits or symbols in them.
+var noPasswordRes = []*regexp.Regexp{
+	// A name in code: "self.passwordV2", "$cfg->pass1", "Config::PASS_2".
+	regexp.MustCompile(`^\$?[A-Za-z_]\w*(?:(?:\.|->|::)[A-Za-z_]\w*)+$`),
+	// A setting: "max_len=128", "env:DB_PASS_V2".
+	regexp.MustCompile(`^(?:[a-z][a-z0-9]*(?:_[a-z0-9]+)*=[\w.]*|(?:env|file|vault|secret|var):[\w./-]+)$`),
+	// Something with the name of an algorithm in it: "Argon2id-derived",
+	// "HMAC-SHA256-signed", "2FA+SMS".
+	regexp.MustCompile(`(?i)(?:^|[-_+/.:])(?:argon2(?:id?|d)?|hmac|pbkdf2|sha-?\d+|md5|aes-?\d*|rsa-?\d*|x25519|curve25519|ed25519|ecdsa|bcrypt\d?|scrypt|ntlmv?\d?|kerberos\d?|chacha20|rc4|3?des|base64|2fa|mfa|totp|oauth2?)(?:[-_+/.@:]|$)`),
+	// An email address, or a name in that form.
+	regexp.MustCompile(`^[a-z0-9._+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$`),
+	// An amount: "12+chars", "100%-random".
+	regexp.MustCompile(`^\d+[+%]-?[a-z]+$`),
+	// A compiler's pass.
+	regexp.MustCompile(`^(?:[A-Z][a-z0-9]+)+Pass\d*$`),
+}
+
 const (
 	inSentence = iota // "password is X"
 	afterWith         // "logged in with X", "password of X": X is a name more often
@@ -45,6 +62,11 @@ func looksLikePassword(val string, quoted bool, where int) bool {
 	if !isLiteralPassword(val) || termRe.MatchString(val) || isTemplateVar.MatchString(val) || variableRe.MatchString(val) ||
 		strings.Contains(val, "://") || strings.ContainsAny(val[:1], `/\.-<([{$`) || strings.ContainsAny(val, "()[]{}<>|") {
 		return false
+	}
+	for _, re := range noPasswordRes {
+		if re.MatchString(val) {
+			return false
+		}
 	}
 	var lower, upper, digit, letters int
 	for _, r := range val {

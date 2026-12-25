@@ -26,6 +26,10 @@ func TestProsePasswords(t *testing.T) {
 		{"--pass=Harbor7Lamp", "Harbor7Lamp"},
 		{"the password is admin123", "admin123"},
 		{"The password was summer2024.", "summer2024"},
+		{"pass=Harbor.Lamp42!", "Harbor.Lamp42!"},
+		{"the password is Winter@2024x", "Winter@2024x"},
+		{"logged in with Harbor@2024 on", "Harbor@2024"},
+		{"password is Max_Len=1x!", "Max_Len=1x!"},
 		{"$user='x'; pass=Harbor#Lamp42", "Harbor#Lamp42"},
 	} {
 		e, _ := newTestEngine(t)
@@ -47,6 +51,9 @@ func TestProsePasswords(t *testing.T) {
 		"pass=12 fail=3", "pass=true", "pass=args1[0]", "pass=os.getenv('PASS1')", "pass=1:stats=x264.log", "pass=second", "test pass=3/5a", "pass=$1abcdef", "for pass=0; pass<2",
 		"--pass=${PASS}", "pass=${PASS}", "--pass=$PASS", "--bypass=Harbor7Lamp", "bypass=Harbor7Lamp", "--pass=second", "--pass=2",
 		"password is required", "password is step2", "the password is field1234567", "password is windows2019", "password is sha512", "the password is option12", "password is admin", "password is md5crypt",
+		"if pass=self.passwordV2 then", "pass=os.environ", "pass=config.Password2", "pass=args.db_pass1", "pass=getPass1()", "pass=InstCombinePass2", "pass=Mem2RegPass1", "pass=user.Pass_1;", "password is config.Password2", "password is env:DB_PASS_V2",
+		"password is Argon2id-derived", "password is HMAC-SHA256-signed", "password is PBKDF2-SHA512", "The password is SHA-256(salt)", "password is 12+chars", "the password was 100%-random", "password set to max_len=128",
+		"authenticate using curve25519-sha256@libssh.org", "logged in with ed25519-sk@openssh.com", "login with npm_config_registry=1", "log in with 2FA+SMS", "password is AES-256-GCM", "login using RSA4096+SHA512",
 		"first pass = Loop1Unroll", "-pass=x86_64", "the password was changed on 2024-01-02", "Password is 'required'", "password is `PASSWORD`", "password is null1",
 	} {
 		e, _ := newTestEngine(t)
