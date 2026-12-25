@@ -15,13 +15,13 @@ func TestCleanDomain(t *testing.T) {
 	for in, want := range map[string]string{
 		"acmebank.com": "acmebank.com", "https://acmebank.com/": "acmebank.com", "*.acmebank.com": "acmebank.com", "https://bob@acmebank.com:8443/x?y#z": "acmebank.com", "bob@acmebank.do": "acmebank.do",
 		"acmebank.ai/": "acmebank.ai", "acmebank.ai.": "acmebank.ai", ".acmebank.sh": "acmebank.sh", "@acmebank.sh": "acmebank.sh", "HTTPS://AcmeBank.com": "AcmeBank.com", "acmebank.com:443": "acmebank.com", " acmebank.com ": "acmebank.com",
-		"//acmebank.com": "acmebank.com", "acme.corp": "acme.corp", "www.acmebank.com": "www.acmebank.com", "acmebank": "acmebank", "müller.de": "müller.de", "*.*.acmebank.com": "acmebank.com",
+		"//acmebank.com": "acmebank.com", "acme.corp": "acme.corp", "www.acmebank.com": "www.acmebank.com", "acmebank": "acmebank", "müller.de": "müller.de", "*.*.acmebank.com": "acmebank.com", "Acme Bank": "Acme Bank", `ACMEBANK\jdoe`: `ACMEBANK\jdoe`, "o'neil.com": "o'neil.com", "Acme, Inc": "Acme, Inc", "bank_intra": "bank_intra",
 	} {
 		if got, err := cleanDomain(in); err != nil || got != want {
 			t.Errorf("%q gave %q, %v; want %q", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"https://", "acme bank.com", "*", "10.1.2.3", "10.1.2.0/24", "a*b.com", "acmebank.com, acmebank.org", "bob@", "..."} {
+	for _, in := range []string{"https://", "acme bank.com", "*", "10.1.2.3", "10.1.2.0/24", "a*b.com", "acmebank.com, acmebank.org", "bob@", "...", ".local", "*.corp", ".", "acmebank.com;acmebank.org"} {
 		if got, err := cleanDomain(in); err == nil {
 			t.Errorf("%q was taken as %q", in, got)
 		}

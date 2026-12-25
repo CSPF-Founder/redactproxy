@@ -520,10 +520,15 @@ func rulesAdd(args []string, allow bool) error {
 var schemeRe = regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9+.-]*:)?//`)
 
 // cleanDomain returns the domain in what was typed for one: a URL, an email
-// address or "*.acme.com". An error means there is none, and that an entry
-// would match nothing.
+// address or "*.acme.com". Another name, such as "Acme Bank", is returned as
+// it is and blocked as that text. An error means that an entry would match
+// nothing, or far too much.
 func cleanDomain(typed string) (string, error) {
 	s := strings.TrimSpace(typed)
+	if isPlainName(s) {
+		return s, nil
+	}
+	ending := strings.HasPrefix(s, ".") || strings.HasPrefix(s, "*.")
 	if _, err := netip.ParsePrefix(s); err == nil {
 		return "", fmt.Errorf("%q is a network, not a domain. Nothing was added: IP addresses are found without a rule", typed)
 	}
@@ -539,6 +544,9 @@ func cleanDomain(typed string) (string, error) {
 	for strings.HasPrefix(s, "*.") {
 		s = strings.TrimLeft(s[1:], ".")
 	}
+	if ending && s != "" && !strings.Contains(s, ".") {
+		return "", fmt.Errorf("%q is an ending, not a domain. Nothing was added: it would hide the word %q everywhere", typed, s)
+	}
 	if _, err := netip.ParseAddr(s); err == nil {
 		return "", fmt.Errorf("%q is an address, not a domain. Nothing was added: IP addresses are found without a rule", typed)
 	}
@@ -546,6 +554,20 @@ func cleanDomain(typed string) (string, error) {
 		return "", fmt.Errorf("%q is not a domain, and would match nothing. Nothing was added: type it like acmebank.com, one at a time", typed)
 	}
 	return s, nil
+}
+
+// isPlainName reports whether s is a name with characters no domain has, and
+// neither a URL nor a list of domains.
+func isPlainName(s string) bool {
+	if !strings.ContainsAny(s, " ,'\\&") || strings.ContainsAny(s, "/*@;") || !strings.ContainsFunc(s, unicode.IsLetter) {
+		return false
+	}
+	for _, part := range strings.FieldsFunc(s, func(r rune) bool { return r == ' ' || r == ',' }) {
+		if _, _, ok := redact.DomainRegistrablePart(part); ok {
+			return false // "acmebank.com, acmebank.org"
+		}
+	}
+	return true
 }
 
 // isShortValue reports a block value of one or two characters.

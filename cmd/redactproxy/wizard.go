@@ -1474,6 +1474,8 @@ func promptLines(r *bufio.Reader, prompt, note string, isDomain bool, entries *[
 			}
 			if domain != line {
 				fmt.Printf("taking it as %q\n", domain)
+			} else if isPlainName(domain) {
+				fmt.Printf("%q is no domain; it is blocked as that exact text\n", domain)
 			}
 			line = domain
 		}
