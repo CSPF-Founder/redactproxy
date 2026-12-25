@@ -2896,6 +2896,17 @@ func passwordValueSpan(text string, pos int) (start, end int, ok bool) {
 	return start, end, true
 }
 
+// isSlashPassword reports whether val, which starts with a "/", is no path:
+// it has no other "/", and both a digit and a symbol that names of files do
+// not have.
+func isSlashPassword(val string) bool {
+	return len(val) >= 6 && !strings.Contains(val[1:], "/") && strings.ContainsAny(val, "0123456789") && strongRe.MatchString(val) &&
+		!strings.ContainsAny(val, `[](){}\|`) && !queryRe.MatchString(val) && !variableRe.MatchString(val[1:])
+}
+
+// queryRe is the start of a query: "/reset?token=".
+var queryRe = regexp.MustCompile(`\?[\w.-]*=`)
+
 // isPasswordPlaceholder reports a value that stands in for a password
 // rather than being one: a mask ("********", "xxxx"), a template or
 // variable reference ("${DB_PASS}", "{{ vault_pw }}", "$PASS",
@@ -2914,7 +2925,7 @@ func isPasswordPlaceholder(val string) bool {
 		strings.HasPrefix(val, "$"),
 		strings.HasPrefix(val, "%") && strings.HasSuffix(val, "%"),
 		strings.HasPrefix(val, "<") && strings.HasSuffix(val, ">"),
-		strings.HasPrefix(val, "/"), strings.HasPrefix(val, "~/"),
+		strings.HasPrefix(val, "/") && !isSlashPassword(val), strings.HasPrefix(val, "~/"),
 		strings.HasPrefix(val, "./"), strings.HasPrefix(val, "../"):
 		return true
 	}

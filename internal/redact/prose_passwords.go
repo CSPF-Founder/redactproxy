@@ -60,7 +60,7 @@ const (
 // is a password.
 func looksLikePassword(val string, quoted bool, where int) bool {
 	if !isLiteralPassword(val) || termRe.MatchString(val) || isTemplateVar.MatchString(val) || variableRe.MatchString(val) ||
-		strings.Contains(val, "://") || strings.ContainsAny(val[:1], `/\.-<([{$`) || strings.ContainsAny(val, "()[]{}<>|") {
+		strings.Contains(val, "://") || strings.ContainsAny(val[:1], `\.-<([{$`) || strings.ContainsAny(val, "()[]{}<>|") {
 		return false
 	}
 	for _, re := range noPasswordRes {
