@@ -722,6 +722,8 @@ func (e *Engine) cutEmailLocalPass(text string) (string, error) {
 				continue // the "\.com" of the address before ("a@b\.com@c"), not a name
 			case 'n', 'r', 't':
 				start++ // the letter of a written line break or tab
+			default:
+				start += afterWrittenRune(text[start:end])
 			}
 			if start == end {
 				continue

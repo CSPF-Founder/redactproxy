@@ -208,8 +208,18 @@ func escapedLocalStart(text string, start int) int {
 	return start - len(before) + loc[0]
 }
 
-// writtenRuneRe is the rest of a "\u003c" in front of a name.
-var writtenRuneRe = regexp.MustCompile(`^u[0-9a-f]{4}[a-z0-9]`)
+// writtenRuneRe is the rest of a "\u003c" or "\x3c" in front of a name, as
+// JSON and code write a "<".
+var writtenRuneRe = regexp.MustCompile(`^(u00[0-7][0-9a-fA-F]|x[2-7][0-9a-fA-F])[A-Za-z0-9]`)
+
+// afterWrittenRune returns how much of name, behind a backslash, belongs to
+// the escape.
+func afterWrittenRune(name string) int {
+	if m := writtenRuneRe.FindStringSubmatchIndex(name); m != nil {
+		return m[3]
+	}
+	return 0
+}
 
 // An email is redacted as (local-part token) + "@" + (structure-
 // preserving domain reconstruction; see domainReplacement). The local
@@ -264,9 +274,10 @@ func (emailDetector) Detect(text string) ([]Detection, error) {
 		// see domainCandidate's doc comment.
 		start := escapedLocalStart(text, cand.ToOrig(0))
 		end := cand.ToOrig(len(cand.Clean))
-		if start > 0 && text[start-1] == '\\' && writtenRuneRe.MatchString(localPart) {
-			start += 5 // "\u003cjane@acme.com\u003e"
-			localPart = localPart[5:]
+		if start > 0 && text[start-1] == '\\' {
+			n := afterWrittenRune(localPart) // "\u003cjane@acme.com\u003e"
+			start += n
+			localPart = localPart[n:]
 		}
 		lowerOrigWhole := strings.ToLower(text[start:end])
 
