@@ -34,7 +34,7 @@ func underscoreAddresses(text string) (out []joinedAddress) {
 		first := from + i // the first "_" of an address
 		from = first + 1
 		start := digitsBefore(text, first)
-		if first == start || first-start > 3 || from == len(text) || !isDigitByte(text[from]) || !startsJoined(text, start) {
+		if first == start || first-start > 3 || from == len(text) || !isDigitByte(text[from]) {
 			continue
 		}
 		var parts [4]string
@@ -50,7 +50,7 @@ func underscoreAddresses(text string) (out []joinedAddress) {
 		for _, p := range parts {
 			ok = ok && isOctet(p)
 		}
-		if ok && endsJoined(text, end) {
+		if ok && endsJoined(text, end) && startsJoined(text, start) {
 			out = append(out, joinedAddress{start, end, parts[0] + "." + parts[1] + "." + parts[2], parts[3]})
 			from = end
 		}
@@ -99,7 +99,10 @@ func startsJoined(text string, i int) bool {
 	}
 	// A number before it. One that ends a longer value, or its placeholder,
 	// does not count: "00:50:56:a1:b2:33_10_1_2_3".
-	return n > 0 && (text[n-1] == ':' || isAlnumByte(text[n-1])) || afterPlaceholder(text, i-1)
+	if n == 0 || text[n-1] == '_' {
+		return false // no placeholder ends like that; most rows of numbers do
+	}
+	return text[n-1] == ':' || isAlnumByte(text[n-1]) || afterPlaceholder(text, i-1)
 }
 
 // endsJoined reports whether an address with underscores may end at i. A
