@@ -2886,6 +2886,9 @@ func isPasswordPlaceholder(val string) bool {
 	if strings.Trim(val, val[:1]) == "" {
 		return true // one repeated character
 	}
+	if len(val) > 3 && isASCIILetter(val[0]) && val[1:3] == `:\` && isASCIILetter(val[3]) {
+		return true // "C:\Users\bob"
+	}
 	switch {
 	case strings.Contains(val, "${"), strings.Contains(val, "{{"), strings.Contains(val, "%("),
 		strings.Contains(val, "$("),
@@ -3349,6 +3352,9 @@ var adoPasswordRe = regexp.MustCompile(`(?i)\b(?:password|pwd)\s*=\s*([^;'"\s]{1
 
 var adoContextRe = regexp.MustCompile(`(?i)(?:server|data source|uid|user id)\s*=`)
 
+// folderRe is a path as PWD holds it.
+var folderRe = regexp.MustCompile(`^(?:~|[A-Za-z]:)?[/\\][^;]*$|^~$`)
+
 // adoContextWindow is how far around a "password=" match this looks for
 // a server/host-identifying key before treating it as a genuine
 // connection-string credential rather than an unrelated "password=" in
@@ -3365,6 +3371,9 @@ func (connStringDetector) Detect(text string) ([]Detection, error) {
 		val := text[valStart:valEnd]
 		if strings.Contains(val, tokenstore.TokenConnStringMarker) || strings.HasPrefix(val, tokenstore.TokenPasswordPrefix) {
 			continue // already a token
+		}
+		if strings.HasPrefix(text[m[0]:m[1]], "PWD") && folderRe.MatchString(val) {
+			continue // the shell's current folder; id prints "uid=" near it
 		}
 		winStart := max(valStart-adoContextWindow, 0)
 		winEnd := min(valEnd+adoContextWindow, len(text))
