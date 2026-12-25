@@ -107,7 +107,7 @@ func (s *allowSet) covers(d Detection, written string) bool {
 			}
 		}
 		written = addr.String()
-	case tokenstore.EntityPhone, tokenstore.EntityIntlPhone, tokenstore.EntityAadhaar:
+	case tokenstore.EntityPhone, tokenstore.EntityIntlPhone, tokenstore.EntityAadhaar, tokenstore.EntityCard, tokenstore.EntityIBAN, tokenstore.EntitySSN:
 		if s.forms[d.Lookups[0].Real] {
 			return true
 		}
@@ -1333,6 +1333,10 @@ func (e *Engine) detokenizeText(text string) string {
 	text = e.detokenizeIntlPhones(text, dbg)
 	text = e.detokenizeIntlPhoneTokens(text, dbg)
 	text = e.detokenizeUSPhones(text, dbg)
+	text = e.detokenizeCards(text, dbg)
+	text = e.detokenizeIBANs(text, dbg)
+	text = e.detokenizeSSNs(text, dbg)
+	text = e.detokenizeUKPhones(text, dbg)
 	text = e.detokenizeAadhaar(text, dbg)
 	text = e.detokenizeMACs(text, dbg)
 	mask := tokenPatternMask(text) // see detokenize_gate.go
@@ -1386,6 +1390,7 @@ var defangedTailRe = regexp.MustCompile(`(?:` + regexp.QuoteMeta(tokenstore.Toke
 var ownFormRes = []*regexp.Regexp{
 	escapedDotRunCore.re, ipNetworkWildcardCore.re, ipNetworkDashedTokenCore.re, ipv6TokenCandidateRe, macTokenCore.re, domainTokenCore.re,
 	emailLocalTokenCore.re, upperEmailLocalCore.re, upperDomainTokenCore.re, ldapTokenRe, usPlaceholderRe, intlPlaceholderRe, aadhaarPlaceholderRe,
+	cardPlaceholderRe, ibanPlaceholderRe, ukPlaceholderRe,
 }
 
 // KeepWholeSpans moves a flush point n back to the start of any

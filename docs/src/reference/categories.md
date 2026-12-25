@@ -1,6 +1,6 @@
 # Detector categories
 
-There are 50 detector categories. Each can be enabled or disabled per
+There are 53 detector categories. Each can be enabled or disabled per
 engagement:
 
 ```bash
@@ -76,8 +76,8 @@ the same source. This page is that list, grouped.
 
 | Category | Detects |
 |---|---|
-| `contact.email` | Email addresses. Off, an address at a redacted domain still has its name replaced. |
-| `contact.intl_phone` | Non-NANP international phone numbers. |
+| `contact.email` | Email addresses. At Gmail, Outlook and similar the name is replaced and the domain stays. Off, an address at a redacted domain still has its name replaced. |
+| `contact.intl_phone` | Non-NANP international phone numbers, and UK numbers without +44 next to a word such as tel or mobile. |
 | `contact.phone` | NANP-shaped (US/Canada) phone numbers, without separators only when written with +1 (+14155550100). |
 
 ### `encoded`
@@ -85,6 +85,13 @@ the same source. This page is that list, grouped.
 | Category | Detects |
 |---|---|
 | `encoded.base64` | Base64 text of 24 characters or more (also base64url, wrapped lines and PowerShell -EncodedCommand) that holds anything the other categories or your block entries would replace. The whole piece becomes one placeholder. |
+
+### `financial`
+
+| Category | Detects |
+|---|---|
+| `financial.card` | Payment card numbers: a known issuer's prefix and length, and a valid check digit (Luhn). |
+| `financial.iban` | Bank account numbers (IBAN) with valid check digits. |
 
 ### `india_pii`
 
@@ -129,6 +136,12 @@ the same source. This page is that list, grouped.
 | `secrets.pem_key` | PEM-armored private key blocks, also with the end cut off, and the private lines of a PuTTY key file. |
 | `secrets.session_cookie` | Session cookie values after a well-known cookie name (JSESSIONID=, PHPSESSID=, connect.sid=, sessionid=, ..._session=), CSRF tokens (X-CSRF-Token, XSRF-TOKEN, csrfmiddlewaretoken, __RequestVerificationToken) and X-Amz-Security-Token. |
 | `secrets.vendor_keys` | Other vendor-prefixed keys: Google OAuth, Hugging Face, Shopify, PyPI, Databricks, Slack app, Telegram and Discord bot tokens, Microsoft Entra client secrets, and the signature of an Azure SAS URL. |
+
+### `us_pii`
+
+| Category | Detects |
+|---|---|
+| `us_pii.ssn` | US social security numbers next to a label such as SSN, and everywhere after that. |
 
 ### `vcs`
 

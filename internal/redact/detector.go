@@ -201,6 +201,9 @@ func escapedLocalStart(text string, start int) int {
 	return start - len(before) + loc[0]
 }
 
+// writtenRuneRe is the rest of a "\u003c" in front of a name.
+var writtenRuneRe = regexp.MustCompile(`^u[0-9a-f]{4}[a-z0-9]`)
+
 // An email is redacted as (local-part token) + "@" + (structure-
 // preserving domain reconstruction; see domainReplacement). The local
 // part is kept fully opaque even though subdomain labels aren't: a
@@ -254,7 +257,18 @@ func (emailDetector) Detect(text string) ([]Detection, error) {
 		// see domainCandidate's doc comment.
 		start := escapedLocalStart(text, cand.ToOrig(0))
 		end := cand.ToOrig(len(cand.Clean))
+		if start > 0 && text[start-1] == '\\' && writtenRuneRe.MatchString(localPart) {
+			start += 5 // "\u003cjane@acme.com\u003e"
+			localPart = localPart[5:]
+		}
 		lowerOrigWhole := strings.ToLower(text[start:end])
+
+		if isConsumerMail[domainPart] {
+			if !roleNames[localPart] {
+				out = append(out, simpleDetection(start, cand.ToOrig(at), lowerOrigWhole, tokenstore.EntityEmailLocal))
+			}
+			continue
+		}
 
 		// Label-counted, not a bare len(domainRepl.registrable) byte
 		// subtraction: domainRepl.registrable came from domainPart
@@ -1910,7 +1924,7 @@ func (intlPhoneDetector) Detect(text string) ([]Detection, error) {
 			},
 		})
 	}
-	return out, nil
+	return append(out, ukPhones(text)...), nil
 }
 
 // --- JWT -------------------------------------------------------------------

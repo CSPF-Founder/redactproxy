@@ -95,6 +95,13 @@ const (
 	// EntityPAN tokens identify an Indian PAN (Permanent Account Number,
 	// 10-character alphanumeric with a constrained holder-type letter).
 	EntityPAN EntityType = "pan"
+	// EntityCard, EntityIBAN and EntitySSN tokens stand for a payment card
+	// number, a bank account number and a US social security number. Like
+	// a phone number's, they are written with the number's separators.
+	// CardType and IBANType give the length.
+	EntityCard EntityType = "card"
+	EntityIBAN EntityType = "iban"
+	EntitySSN  EntityType = "ssn"
 
 	// The entity types below all identify a vendor-specific credential:
 	// fully opaque, whole-secret tokens rather than structure-preserving
@@ -427,6 +434,7 @@ var labelOnlyTypes = map[EntityType]bool{
 	EntityGPPCPassword:      true,
 	EntityBitbucket:         true,
 	EntityItsdangerousToken: true,
+	EntitySSN:               true,
 	EntityConnString:        true, // by the URL or the "Server=" around it
 }
 

@@ -24,6 +24,7 @@ var structurePreservingEntities = map[tokenstore.EntityType]struct {
 	wire func(token string) string
 	want string
 }{
+	tokenstore.EntityCard: {wire: func(token string) string { return strings.ReplaceAll(token, "-", "") }, want: "4539578763621486"},
 	tokenstore.EntityIPNetwork: {
 		wire: func(token string) string { return token + ".42" },
 		want: "10.11.12.42",
@@ -97,6 +98,12 @@ func realValueFor(t *testing.T, et tokenstore.EntityType, i int) string {
 	switch et {
 	case tokenstore.EntityIPNetwork:
 		return "10.11.12"
+	case tokenstore.EntityCard:
+		return "4539578763621486"
+	case tokenstore.EntityIBAN:
+		return "GB29NWBK60161331926819"
+	case tokenstore.EntitySSN:
+		return "536-90-4399"
 	case tokenstore.EntityIPv6Network:
 		return "fd12345678900001" // 16 hex chars: the stored /64 key form
 	case tokenstore.EntityIntlPhone:

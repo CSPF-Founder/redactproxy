@@ -44,7 +44,8 @@ func TestPlaceholderEnd(t *testing.T) {
 		}
 		for _, en := range entries {
 			switch en.EntityType {
-			case tokenstore.EntityDomain, tokenstore.EntityEmailLocal, tokenstore.EntityIPNetwork, tokenstore.EntityIPv6Network, tokenstore.EntityIntlPhone:
+			case tokenstore.EntityDomain, tokenstore.EntityEmailLocal, tokenstore.EntityIPNetwork, tokenstore.EntityIPv6Network, tokenstore.EntityIntlPhone,
+				tokenstore.EntityCard, tokenstore.EntityIBAN, tokenstore.EntitySSN:
 				continue // not self-contained; see placeholderEndRe
 			}
 			tok := en.Token

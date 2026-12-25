@@ -114,6 +114,13 @@ const (
 	// in it, so this is structurally guaranteed non-issuable, not just
 	// visually distinct.
 	TokenPANPrefix = "FAKEP"
+	// TokenCardPrefix begins every fake card number. No card starts with 0.
+	TokenCardPrefix = "0000-"
+	// TokenSSNPrefix begins every fake SSN: area 000 is never issued.
+	TokenSSNPrefix = "000-"
+	// TokenIBANCheck are the check digits of a fake IBAN. Real ones are 02
+	// to 98.
+	TokenIBANCheck = "00"
 	// TokenPasswordHashPrefix begins every generated fake password-hash
 	// token. "K", "H", and "S" aren't valid hex digits, so this can never
 	// appear as a prefix of (or be confused with) a real hex-only hash;
@@ -249,6 +256,9 @@ var randomTokenShapes = map[EntityType]func() string{
 		return TokenMACPrefix + h[0:2] + ":" + h[2:4] + ":" + h[4:6]
 	},
 	EntityAadhaar:         func() string { return TokenAadhaarPrefix + randomDigits(4) + " " + randomDigits(4) },
+	EntityCard:            func() string { return TokenCardPrefix + randomDigits(12) },
+	EntityIBAN:            func() string { return "GB" + TokenIBANCheck + randomDigits(18) },
+	EntitySSN:             func() string { return TokenSSNPrefix + randomDigits(2) + "-" + randomDigits(4) },
 	EntityPAN:             func() string { return TokenPANPrefix + randomDigits(4) + randomUpperLetter() },
 	EntityGitHubToken:     func() string { return TokenGitHubPrefix + randomHex(16) },
 	EntityGitLabToken:     func() string { return TokenGitLabPrefix + randomHex(8) },
@@ -305,8 +315,34 @@ func (et EntityType) intlPhoneDigits() (int, bool) {
 	return n, err == nil && n >= 7
 }
 
+// CardType is EntityCard for a number of n digits.
+func CardType(n int) EntityType { return EntityType(string(EntityCard) + "/" + strconv.Itoa(n)) }
+
+// IBANType is EntityIBAN for one of n characters in country.
+func IBANType(country string, n int) EntityType {
+	return EntityType(string(EntityIBAN) + "/" + country + strconv.Itoa(n))
+}
+
+// sized returns the token shape of a CardType or an IBANType.
+func (et EntityType) sized() (shape func() string, base EntityType, ok bool) {
+	if s, found := strings.CutPrefix(string(et), string(EntityCard)+"/"); found {
+		if n, err := strconv.Atoi(s); err == nil && n > 8 {
+			return func() string { return TokenCardPrefix + randomDigits(n-4) }, EntityCard, true
+		}
+	}
+	if s, found := strings.CutPrefix(string(et), string(EntityIBAN)+"/"); found && len(s) > 2 {
+		if n, err := strconv.Atoi(s[2:]); err == nil && n > 10 {
+			return func() string { return s[:2] + TokenIBANCheck + randomDigits(n-4) }, EntityIBAN, true
+		}
+	}
+	return nil, "", false
+}
+
 // Base is et as it is stored and shown.
 func (et EntityType) Base() EntityType {
+	if _, base, ok := et.sized(); ok {
+		return base
+	}
 	if _, ok := et.intlPhoneDigits(); ok {
 		return EntityIntlPhone
 	}
@@ -353,6 +389,9 @@ func nextToken(tx *bolt.Tx, et EntityType, existingTokens map[string]string, ipN
 	}
 	if n, ok := et.intlPhoneDigits(); ok {
 		return nextRandom(existingTokens, func() string { return "555" + randomDigits(n-3) })
+	}
+	if shape, _, ok := et.sized(); ok {
+		return nextRandom(existingTokens, shape)
 	}
 	shape, ok := randomTokenShapes[et]
 	if !ok {

@@ -30,14 +30,14 @@ func (c CategorizedDetector) Name() string {
 // DefaultDetectors and FilterDetectors are both built from it.
 func DefaultCategorizedDetectors() []CategorizedDetector {
 	return []CategorizedDetector{
-		{emailDetector{}, "contact", "email", "Email addresses."},
+		{emailDetector{}, "contact", "email", "Email addresses. At Gmail, Outlook and similar the name is replaced and the domain stays."},
 		{domainDetector{}, "network", "domain", "Domain names and hostnames, bare or embedded in a URL, or written as an LDAP name (DC=corp,DC=acmebank,DC=com)."},
 		{bareHostDetector{}, "network", "internal_host", "Internal hostnames with no dot (appdbnode02), when they contain a digit and stand as the host of a URL or before a port after \"@\"."},
 		{ipv4Detector{}, "network", "ipv4", "IPv4 addresses."},
 		{ipv6Detector{}, "network", "ipv6", "IPv6 addresses."},
 		{macDetector{}, "network", "mac", "MAC addresses, with colons or dashes. Cisco's form (0050.56a1.b2c3) only next to a word such as mac or arpa, or once the address is known."},
 		{phoneDetector{}, "contact", "phone", "NANP-shaped (US/Canada) phone numbers, without separators only when written with +1 (+14155550100)."},
-		{intlPhoneDetector{}, "contact", "intl_phone", "Non-NANP international phone numbers."},
+		{intlPhoneDetector{}, "contact", "intl_phone", "Non-NANP international phone numbers, and UK numbers without +44 next to a word such as tel or mobile."},
 		{jwtDetector, "secrets", "jwt", "JSON Web Tokens (JWTs)."},
 		{bearerDetector{}, "secrets", "bearer_token", "Opaque Bearer/API tokens and HTTP Basic credentials following an Authorization header."},
 		{pemKeyDetector{}, "secrets", "pem_key", "PEM-armored private key blocks, also with the end cut off, and the private lines of a PuTTY key file."},
@@ -50,6 +50,9 @@ func DefaultCategorizedDetectors() []CategorizedDetector {
 		{gppCPasswordDetector, "windows_ad", "gpp_cpassword", "Group Policy Preferences \"cpassword\" values, trivially decryptable via Microsoft's published MS14-025 AES key."},
 		{aadhaarDetector{}, "india_pii", "aadhaar", "Indian Aadhaar numbers (12-digit, Verhoeff-checksum validated)."},
 		{panDetector{}, "india_pii", "pan", "Indian PAN numbers (Permanent Account Number, 10-character alphanumeric)."},
+		{cardDetector{}, "financial", "card", "Payment card numbers: a known issuer's prefix and length, and a valid check digit (Luhn)."},
+		{ibanDetector{}, "financial", "iban", "Bank account numbers (IBAN) with valid check digits."},
+		{ssnDetector{}, "us_pii", "ssn", "US social security numbers next to a label such as SSN, and everywhere after that."},
 		{githubTokenDetector, "vcs", "github", "GitHub personal access / OAuth tokens."},
 		{gitlabTokenDetector, "vcs", "gitlab", "GitLab personal access tokens."},
 		{bitbucketDetector, "vcs", "bitbucket", "Bitbucket app passwords/tokens."},
