@@ -125,20 +125,36 @@ func looseLogin(kind linkKind, run string, colon int) int {
 	if kind == otherLink {
 		return -1
 	}
+	user := run[:colon]
+	if isHostName(user) || kind == webLink && strings.HasPrefix(user, "git@") {
+		return -1
+	}
+	first := -1
 	for i := colon + 1; i+1 < len(run); i++ {
 		if run[i] != '@' {
 			continue
 		}
-		template := templateHostRe.MatchString(run[i+1:])
-		if !template && (!isAlnumStart(run[i+1:]) || kind == webLink && (strings.Contains(run[:colon], ".") || strings.Contains(run[colon:i], "/"))) {
-			continue
+		if path, _, ok := strings.Cut(run[colon+1:i], "/"); ok && variableRe.MatchString(path) {
+			return -1 // "http://app:$PORT/@x"
 		}
-		if kind == webLink && strings.Contains(run[colon:i], "/") && isHostName(run[:colon]) {
-			return -1
+		if templateHostRe.MatchString(run[i+1:]) {
+			return i // an "@" before it is the password's own
 		}
-		return i
+		if first < 0 && isAlnumStart(run[i+1:]) {
+			first = i
+		}
 	}
-	return -1
+	return first
+}
+
+// looseHostEnd returns where the name that starts at i ends, in a host that
+// is followed by something odd: "db01:5432:foo".
+func looseHostEnd(run string, i int) int {
+	end := i
+	for end < len(run) && (isAlnumByte(run[end]) || strings.IndexByte(".-_", run[end]) >= 0) {
+		end++
+	}
+	return end
 }
 
 func parseLinkLogin(text string, start int, kind linkKind) (l linkLogin, ok bool) {
@@ -200,12 +216,18 @@ func parseLinkLogin(text string, start int, kind linkKind) (l linkLogin, ok bool
 			break
 		}
 	}
+	if best >= 0 && kind != otherLink {
+		// "p@ss7Word@${DB_HOST}": "ss7Word" is not the host.
+		if i := looseLogin(kind, run, colon); i > best && templateHostRe.MatchString(run[i+1:]) && !strings.ContainsAny(run[best+1:i], "/?#") {
+			best = -1
+		}
+	}
 	if best < 0 {
 		if best = looseLogin(kind, run, colon); best < 0 {
 			return l, false
 		}
 		at := start + best
-		return linkLogin{user: [2]int{start, start + colon}, pass: [2]int{start + colon + 1, at}, host: [2]int{at, at}}, true
+		return linkLogin{user: [2]int{start, start + colon}, pass: [2]int{start + colon + 1, at}, host: [2]int{at + 1, start + looseHostEnd(run, best+1)}}, true
 	}
 	e := linkHostEnd(run, best+1)
 	l = linkLogin{
@@ -332,8 +354,20 @@ func linkLoginDetections(text string) (out []Detection) {
 			continue
 		}
 		secret(l.pass)
-		if host != "" && isBareHost(host) {
+		switch {
+		case host == "":
+		case isBareHost(host):
 			out = append(out, simpleDetection(l.host[0], l.host[1], host, tokenstore.EntityCustomBlock))
+		default:
+			// Behind a login "acmebank.in" is a host, and no file name.
+			lower := strings.ToLower(host)
+			if repl, parts, ok := domainReplacement(lower); ok && filenameCollisionTLDs[parts.suffix] && !isOwnDomainToken(lower) && !isReservedDomain(lower) && lower == host {
+				out = append(out, Detection{
+					Start: l.host[0], End: l.host[1],
+					Lookups: []lookup{{Real: repl.registrable, Type: tokenstore.EntityDomain}},
+					Format:  func(tokens []string) string { return repl.format(tokens[0]) },
+				})
+			}
 		}
 	}
 	return out

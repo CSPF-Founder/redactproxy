@@ -16,5 +16,5 @@ func TestUSPhone_NumberBefore(t *testing.T) {
 			t.Errorf("%q was sent as %q", text, out)
 		}
 	}
-	unchanged(t, "ports 21 22 415 732 2671", "4 5 415 732 2671", "10 415 732 2671", "100 415 732 2671")
+	unchanged(t, "ports 21 22 443 445 3389", "4 5 256 512 1024", "10 443 732 8080", "443 587 993 2671")
 }

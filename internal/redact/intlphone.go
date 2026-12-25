@@ -1,6 +1,9 @@
 package redact
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // Hand-rolled international phone number validation, deliberately NOT a
 // full libphonenumber-equivalent dependency. A "find numbers in free
@@ -124,6 +127,9 @@ var nationalLen = map[string][2]int{
 	"974": {8, 8}, "977": {8, 10},
 }
 
+// extensionRe is an extension right behind a number: "x12".
+var extensionRe = regexp.MustCompile(`^[xX]\d{0,6}(?:[^A-Za-z0-9]|$)`)
+
 // intlPhoneEnd returns where the number that starts at start ends, given
 // where the candidate does. The candidate takes in whatever digits follow:
 // a count, a date, the start of an address.
@@ -137,7 +143,7 @@ func intlPhoneEnd(text string, start, end int) int {
 		cc, national, ok := splitCallingCode(stripNonDigits(strings.Replace(val, "(0)", "", 1)))
 		most := nationalLen[cc][1]
 		cut := ok && most > 0 && len(national) > most
-		if end < len(text) && isAlnumByte(text[end]) || end+1 < len(text) && text[end] == ':' && isAlnumByte(text[end+1]) {
+		if end < len(text) && isAlnumByte(text[end]) && !extensionRe.MatchString(text[end:]) || end+1 < len(text) && text[end] == ':' && isAlnumByte(text[end+1]) {
 			cut = true // the last digits are the start of something else
 		}
 		if !cut {

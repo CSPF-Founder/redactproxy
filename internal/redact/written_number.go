@@ -69,6 +69,15 @@ func isNumberList(text string, start, end int) bool {
 	if len(groups) != 3 || strings.Trim(text[start:end], "0123456789 \t") != "" {
 		return false
 	}
+	known := 0
+	for _, g := range groups {
+		if listNumbers[g] {
+			known++
+		}
+	}
+	if known == 0 {
+		return false // a row of telephone numbers
+	}
 	before := strings.TrimRight(text[:start], " \t")
 	if len(before) < start && dialledFirstRe.MatchString(before) {
 		return false
