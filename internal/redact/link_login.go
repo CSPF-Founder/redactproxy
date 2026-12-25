@@ -43,14 +43,105 @@ func linkLogins(text string) (out []linkLogin) {
 		if at == 0 || !isAlnumByte(text[at-1]) {
 			continue
 		}
-		if l, ok := parseLinkLogin(text, next); ok {
+		if l, ok := parseLinkLogin(text, next, kindOfLink(text, at)); ok {
 			out = append(out, l)
 			next = max(next, l.host[1])
 		}
 	}
 }
 
-func parseLinkLogin(text string, start int) (l linkLogin, ok bool) {
+// linkKind is what a scheme says about the text behind it.
+type linkKind int
+
+const (
+	otherLink linkKind = iota
+	webLink            // a port and a path with an "@" are common
+	dataLink           // a database, queue, directory or file server: "x:y@" is a login
+)
+
+// kindOfLink returns the kind of the link whose "://" is at i.
+func kindOfLink(text string, i int) linkKind {
+	start := i
+	for start > 0 && i-start < 20 && (isAlnumByte(text[start-1]) || text[start-1] == '+') {
+		start--
+	}
+	scheme, _, _ := strings.Cut(strings.ToLower(text[start:i]), "+")
+	switch scheme {
+	case "http", "https":
+		return webLink
+	case "mongodb", "postgres", "postgresql", "mysql", "mariadb", "redis", "rediss", "amqp", "amqps", "ldap", "ldaps", "ftp", "ftps", "sqlserver", "mssql":
+		return dataLink
+	}
+	return otherLink
+}
+
+// portNumbers are the usual ports of a dataLink.
+var portNumbers = wordSet(`21 389 636 990 1433 3268 3269 3306 3307 5432 5433 5671 5672 6379 6380 6432 26379 27017 27018 27019`)
+
+// isPort reports whether digits, behind user and with rest behind them, are
+// the port of a host and not the start of a password.
+func isPort(kind linkKind, user, digits, rest string) bool {
+	if rest == "" || strings.IndexByte("/?#,;)]}\\", rest[0]) < 0 {
+		return rest == ""
+	}
+	if kind == otherLink || digits == "" || user == "" && kind == webLink || variableRe.MatchString(user) || isHostName(user) {
+		return digits != "" || kind == otherLink
+	}
+	path, _, _ := strings.Cut(rest[1:], "@")
+	switch rest[0] {
+	case '/', '?', '\\':
+		return kind == webLink || portNumbers[digits] || strings.Contains(path, "=")
+	case '#':
+		return strings.HasPrefix(path, "/")
+	case ',':
+		return moreHostsRe.MatchString(path)
+	}
+	return path == "" // "(http://web:80)@x"
+}
+
+// moreHostsRe is another host of the list a cluster's link has.
+var moreHostsRe = regexp.MustCompile(`^[\w.-]+:\d+(?:[,/?]|$)`)
+
+// isHostName reports whether what stands before a ":" is a host rather than
+// a user name: "github.com", not "john.smith".
+func isHostName(s string) bool {
+	if s == "localhost" || isDottedQuad(s) {
+		return true
+	}
+	if !strings.Contains(s, ".") || strings.ContainsAny(s, "@%") {
+		return false
+	}
+	_, _, ok := domainReplacement(strings.ToLower(s))
+	return ok || isBuiltinHost(s)
+}
+
+// templateHostRe is a host that is filled in later.
+var templateHostRe = regexp.MustCompile(`^(?:[$#]?\{|\$\(|\$[A-Za-z_]|<|%s|%\(|%[A-Z_]+%|\*\*)`)
+
+// looseLogin finds the password in front of a host that linkHostEnd does
+// not take: a variable, or something malformed. It returns the place of
+// the "@", or -1.
+func looseLogin(kind linkKind, run string, colon int) int {
+	if kind == otherLink {
+		return -1
+	}
+	for i := colon + 1; i+1 < len(run); i++ {
+		if run[i] != '@' {
+			continue
+		}
+		template := templateHostRe.MatchString(run[i+1:])
+		if !template && (!isAlnumStart(run[i+1:]) || kind == webLink && (strings.Contains(run[:colon], ".") || strings.Contains(run[colon:i], "/"))) {
+			continue
+		}
+		if kind == webLink && strings.Contains(run[colon:i], "/") && isHostName(run[:colon]) {
+			return -1
+		}
+		return i
+	}
+	return -1
+}
+
+func parseLinkLogin(text string, start int, kind linkKind) (l linkLogin, ok bool) {
 	end := start
 	for end < len(text) && end-start < maxLinkLogin && strings.IndexByte(" \t\r\n\"'", text[end]) < 0 {
 		end++
@@ -67,7 +158,12 @@ func parseLinkLogin(text string, start int) (l linkLogin, ok bool) {
 		}
 		colon = -1
 	}
-	if colon < 0 || at < colon && linkHostEnd(run, at+1) >= 0 {
+	// "jane@acmebank.com:2024#x@db01" is a login with an email address.
+	isPassword := func() bool {
+		digits := run[colon+1 : digitsAfter(run, colon+1)]
+		return kind == dataLink && digits != "" && !isPort(kind, run[:colon], digits, run[colon+1+len(digits):]) && strings.Contains(run[colon:], "@")
+	}
+	if colon < 0 || at < colon && linkHostEnd(run, at+1) >= 0 && !isPassword() {
 		// No password: "https://git@github.com/x.git".
 		if e := linkHostEnd(run, at+1); at > 0 && e > 0 {
 			return linkLogin{user: [2]int{start, start + at}, host: [2]int{start + at + 1, start + e}}, true
@@ -75,8 +171,8 @@ func parseLinkLogin(text string, start int) (l linkLogin, ok bool) {
 		return l, false
 	}
 	user := run[:colon]
-	if rest := strings.TrimLeft(run[colon+1:], "0123456789"); rest != run[colon+1:] && (rest == "" || strings.IndexByte("/?#,;)]}\\", rest[0]) >= 0) {
-		return l, false // a port
+	if digits := run[colon+1 : digitsAfter(run, colon+1)]; digits != "" && isPort(kind, user, digits, run[colon+1+len(digits):]) {
+		return l, false
 	}
 	best := -1
 	for i := colon + 1; i < len(run); i++ {
@@ -89,8 +185,8 @@ func parseLinkLogin(text string, start int) (l linkLogin, ok bool) {
 		}
 		pass, host := run[colon+1:i], run[i+1:e]
 		dotted := strings.Contains(host, ".") || host[0] == '['
-		if strings.Contains(pass, "://") || strings.Contains(pass, "/") && (strings.ContainsAny(user, "@.") || user == "localhost" ||
-			!dotted && strings.HasSuffix(pass, "/") || variableRe.MatchString(pass[:strings.IndexByte(pass, '/')])) {
+		if strings.Contains(pass, "://") || strings.Contains(pass, "/") && (isPathOwner(kind, user) ||
+			kind != dataLink && !dotted && strings.HasSuffix(pass, "/") || variableRe.MatchString(pass[:strings.IndexByte(pass, '/')])) {
 			break // "git@github.com:org/repo@main", "http://app:$PORT/@x"
 		}
 		best = i
@@ -105,7 +201,11 @@ func parseLinkLogin(text string, start int) (l linkLogin, ok bool) {
 		}
 	}
 	if best < 0 {
-		return l, false
+		if best = looseLogin(kind, run, colon); best < 0 {
+			return l, false
+		}
+		at := start + best
+		return linkLogin{user: [2]int{start, start + colon}, pass: [2]int{start + colon + 1, at}, host: [2]int{at, at}}, true
 	}
 	e := linkHostEnd(run, best+1)
 	l = linkLogin{
@@ -118,6 +218,18 @@ func parseLinkLogin(text string, start int) (l linkLogin, ok bool) {
 		l.pass[1], l.host = cut, [2]int{cut, cut}
 	}
 	return l, true
+}
+
+// isPathOwner reports whether a "/" behind user and ":" rather belongs to a
+// path: "git@github.com:org/repo@main".
+func isPathOwner(kind linkKind, user string) bool {
+	switch kind {
+	case dataLink:
+		return false
+	case webLink:
+		return isHostName(user) || strings.HasPrefix(user, "git@")
+	}
+	return strings.ContainsAny(user, "@.") || user == "localhost"
 }
 
 // linkHostEnd returns where the host that starts at i ends, or -1 if there
