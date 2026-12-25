@@ -65,7 +65,7 @@ const (
 	// carriers never assign to real subscribers. Every generated NANP
 	// phone token embeds this as a fragment ("<area code>-" + this +
 	// two digits, e.g. "415-555-0142"), not as the token's own literal
-	// start; see nanpFakeAreaCodes' doc comment for why.
+	// start; see fakeAreaCode's doc comment for why.
 	TokenPhonePrefix = "555-01"
 	// TokenIntlPhonePrefix begins every generated international-phone
 	// subscriber token: "555-" + 4 digits. The real country calling code
@@ -186,41 +186,20 @@ const (
 var counterKeyIPNetwork = []byte("ip_network")
 var counterKeyIPv6Network = []byte("ipv6_network")
 
-// nanpFakeAreaCodes is a curated set of real, ordinary geographic NANP
-// area codes, combined with TokenPhonePrefix's reserved 555-01XX
-// exchange to build fake NANP numbers. That exchange is reserved for
-// fictional use under EVERY area code, not just one (the same
-// convention film and TV productions rely on), so pairing it with any
-// area code below gives a genuinely non-issuable number regardless of
-// which one is picked. Drawing from a spread of area codes rather than
-// one fixed one multiplies the token space from 100 (a single area
-// code's worth) to len(this list)*100, comfortably covering even a
-// large engagement's worth of distinct real phone numbers (a vishing-
-// heavy assessment cataloging hundreds of employee extensions, say)
-// without the earlier fixed-area-code design's risk of exhausting a
-// mere 100 slots and fail-closed blocking the request that hit the
-// 101st.
-//
-// Excludes N11 codes (211/311/etc.), toll-free (800/833/...), and
-// premium-rate (900): none of those are ordinary geographic area
-// codes, and using one would look wrong in a way that occasionally
-// costs plausibility for no real benefit, since the safety property
-// here comes entirely from the reserved exchange, not from which area
-// code carries it.
-var nanpFakeAreaCodes = []string{
-	"201", "202", "205", "206", "212", "213", "214", "215", "216", "217",
-	"224", "225", "234", "239", "248", "251", "260", "267", "281", "301",
-	"302", "303", "305", "312", "313", "314", "315", "316", "317", "319",
-	"401", "402", "404", "405", "407", "408", "410", "412", "413", "414",
-	"415", "416", "469", "470", "480", "484", "501", "502", "503", "504",
-	"505", "508", "510", "512", "513", "514", "515", "516", "517", "518",
-	"519", "520", "530", "601", "602", "603", "604", "605", "606", "607",
-	"608", "609", "610", "612", "613", "614", "615", "616", "617", "618",
-	"619", "701", "702", "703", "704", "705", "706", "707", "708", "713",
-	"714", "715", "716", "717", "718", "719", "720", "801", "802", "803",
-	"804", "805", "806", "808", "810", "812", "813", "814", "815", "816",
-	"817", "818", "901", "902", "903", "904", "905", "906", "907", "908",
-	"909", "910",
+// fakeAreaCode returns an area code for a fake US number. Its exchange,
+// 555-01XX (TokenPhonePrefix), is reserved for fictional use under every
+// area code, so the number can never be a real one, whatever the code.
+// Service codes (211, 911), toll-free and premium-rate codes are left out:
+// they would look odd. That leaves 784 codes of 100 numbers each.
+func fakeAreaCode() string {
+	for {
+		code := fmt.Sprint(200 + randomIndex(800))
+		switch {
+		case code[1:] == "11", code == "800", code == "833", code == "844", code == "855", code == "866", code == "877", code == "888", code == "900":
+			continue
+		}
+		return code
+	}
 }
 
 // randomTokenShapes is the mint recipe for every entity type whose token
@@ -238,7 +217,7 @@ var randomTokenShapes = map[EntityType]func() string{
 	EntityDomain:     func() string { return TokenDomainPrefix + randomHex(8) },
 	EntityEmailLocal: func() string { return TokenEmailLocalPrefix + randomHex(6) },
 	EntityPhone: func() string {
-		return nanpFakeAreaCodes[randomIndex(len(nanpFakeAreaCodes))] + "-" + TokenPhonePrefix + randomDigits(2)
+		return fakeAreaCode() + "-" + TokenPhonePrefix + randomDigits(2)
 	},
 	EntityIntlPhone: func() string {
 		// Retries within "01XX" -- TokenPhonePrefix's reserved NANP
@@ -382,16 +361,17 @@ func nextToken(tx *bolt.Tx, et EntityType, existingTokens map[string]string, ipN
 	return nextRandom(existingTokens, shape)
 }
 
-// nextRandom retries generation on the astronomically unlikely event of a
-// collision with an already-minted token.
+// nextRandom draws until it has a token that is not in use. Most shapes
+// have so many that one draw does it; the many draws are for phone numbers,
+// which are few enough to fill up.
 func nextRandom(existingTokens map[string]string, gen func() string) (string, error) {
-	for range 10 {
+	for range 1000 {
 		candidate := gen()
 		if _, taken := existingTokens[candidate]; !taken {
 			return candidate, nil
 		}
 	}
-	return "", fmt.Errorf("failed to generate a unique token after 10 attempts")
+	return "", fmt.Errorf("failed to generate a unique token")
 }
 
 // How many distinct IPv4 /24 networks one engagement can hold.

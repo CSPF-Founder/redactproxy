@@ -690,7 +690,7 @@ func TestIntlPhone_NeverMintsIntoNANPReservedRange(t *testing.T) {
 // Detokenize pipeline rather than just the tokenstore layer: 300 distinct
 // real NANP numbers -- three times the old fixed-area-code pool's hard
 // 100-number limit -- must all tokenize without error and restore
-// exactly on detokenize. Before nanpFakeAreaCodes, the 101st distinct
+// exactly on detokenize. Before fakeAreaCode, the 101st distinct
 // number in one engagement would fail-closed and block that request.
 func TestPhoneDetector_ManyDistinctNumbersRoundTripCleanly(t *testing.T) {
 	e := newTypesEngine(t)

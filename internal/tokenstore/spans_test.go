@@ -298,7 +298,7 @@ func TestMintAndRegisterSpan_FailureRollsBackEverything(t *testing.T) {
 	// persisted as an orphan when the overall call fails, unlike what two
 	// separate GetOrCreateToken calls would do. Phone tokens used to be
 	// the convenient small pool for triggering this on purpose, but
-	// nanpFakeAreaCodes widened that pool enough that exhausting it here
+	// fakeAreaCode widened that pool enough that exhausting it here
 	// would be impractically slow; the IP-network pool is still small and
 	// unchanged, so it takes over this role.
 	s := openTemp(t)
