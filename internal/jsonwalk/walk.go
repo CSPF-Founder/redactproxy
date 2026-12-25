@@ -1210,6 +1210,31 @@ func collectCitation(c gjson.Result, path string, out *[]string) string {
 	return collectOtherFields(c, path, out, "file_id")
 }
 
+// DetokenizeAdvice restores the text of an advisor_tool_result, which comes
+// whole in its content_block_start event. Each original is saved first; if
+// that fails, the event stays as it came.
+func DetokenizeAdvice(event []byte, tf func(string) string, save func(restored, original string) error) []byte {
+	const path = "content_block.content"
+	if !gjson.ValidBytes(event) {
+		return event
+	}
+	var paths []string
+	collectOddStrings(gjson.GetBytes(event, path), path, &paths)
+	out, err := apply(event, paths, nil, func(s string) (string, error) { return tf(s), nil })
+	if err != nil {
+		return event
+	}
+	EachChange(gjson.GetBytes(out, path), gjson.GetBytes(event, path), func(restored, original string) {
+		if err == nil {
+			err = save(restored, original)
+		}
+	})
+	if err != nil {
+		return event
+	}
+	return out
+}
+
 // DetokenizeCitation restores the citation of a citations_delta event.
 func DetokenizeCitation(event []byte, tf func(string) string, save func(restored, original string)) []byte {
 	const path = "delta.citation"

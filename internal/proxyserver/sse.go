@@ -276,7 +276,7 @@ func (s *Server) proxySSE(w http.ResponseWriter, resp *http.Response, path strin
 		typ, _ := evt["type"].(string)
 		switch typ {
 		case "content_block_start":
-			s.handleBlockStart(w, flusher, event, data, evt, blocks)
+			s.handleBlockStart(w, flusher, event, data, evt, blocks, path)
 		case "content_block_delta":
 			s.handleBlockDelta(w, flusher, event, data, evt, blocks, path)
 		case "content_block_stop":
@@ -298,7 +298,7 @@ func (s *Server) proxySSE(w http.ResponseWriter, resp *http.Response, path strin
 	}
 }
 
-func (s *Server) handleBlockStart(w http.ResponseWriter, flusher http.Flusher, event, data string, evt map[string]any, blocks map[int]*blockState) {
+func (s *Server) handleBlockStart(w http.ResponseWriter, flusher http.Flusher, event, data string, evt map[string]any, blocks map[int]*blockState, path string) {
 	idx := indexOf(evt)
 	cb, _ := evt["content_block"].(map[string]any)
 	cbType, _ := cb["type"].(string)
@@ -307,6 +307,11 @@ func (s *Server) handleBlockStart(w http.ResponseWriter, flusher http.Flusher, e
 	// The initial content_block is always empty ("text":"" / "input":{})
 	// per the API's own streaming contract: nothing to redact yet, and
 	// id/name/type fields on it are protocol metadata, never touched.
+	// Another model's advice is the exception: it comes whole, in here.
+	if cbType == "advisor_tool_result" {
+		data = string(jsonwalk.DetokenizeAdvice([]byte(data), s.engine.Detokenize, s.engine.SaveReply))
+		s.debug.FullSSEFrame(path, "client", event, data)
+	}
 	writeSSEFrame(w, event, data)
 	flusher.Flush()
 }

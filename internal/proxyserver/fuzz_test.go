@@ -206,7 +206,7 @@ func FuzzHandleBlockDelta(f *testing.F) {
 
 		srv.handleBlockStart(rec, rec, "content_block_start", `{}`,
 			map[string]any{"index": float64(0), "content_block": map[string]any{"type": "text"}},
-			blocks)
+			blocks, "")
 
 		// One byte per delta -- the most adversarial chunking for the
 		// rune-boundary property, and the exact shape described in
@@ -317,7 +317,7 @@ func FuzzHandleBlockDelta_TextThenToolUse(f *testing.F) {
 
 		srv.handleBlockStart(rec, rec, "content_block_start", `{}`,
 			map[string]any{"index": float64(0), "content_block": map[string]any{"type": "text"}},
-			blocks)
+			blocks, "")
 		for i := 0; i < len(text); i++ {
 			srv.handleBlockDelta(rec, rec, "content_block_delta", `{}`,
 				map[string]any{"index": float64(0), "delta": map[string]any{"type": "text_delta", "text": string([]byte{text[i]})}},
@@ -328,7 +328,7 @@ func FuzzHandleBlockDelta_TextThenToolUse(f *testing.F) {
 
 		srv.handleBlockStart(rec, rec, "content_block_start", `{}`,
 			map[string]any{"index": float64(1), "content_block": map[string]any{"type": "tool_use"}},
-			blocks)
+			blocks, "")
 		for i := 0; i < len(jsonData); i++ {
 			srv.handleBlockDelta(rec, rec, "content_block_delta", `{}`,
 				map[string]any{"index": float64(1), "delta": map[string]any{"type": "input_json_delta", "partial_json": string([]byte{jsonData[i]})}},

@@ -2056,7 +2056,7 @@ func TestHandleBlockDelta_PEMPlaceholderRestoredAtEveryChunkSize(t *testing.T) {
 	for size := 1; size <= 20; size++ {
 		rec := httptest.NewRecorder()
 		blocks := map[int]*blockState{}
-		srv.handleBlockStart(rec, rec, "content_block_start", `{}`, map[string]any{"index": float64(0), "content_block": map[string]any{"type": "text"}}, blocks)
+		srv.handleBlockStart(rec, rec, "content_block_start", `{}`, map[string]any{"index": float64(0), "content_block": map[string]any{"type": "text"}}, blocks, "")
 		for i := 0; i < len(wire); i += size {
 			srv.handleBlockDelta(rec, rec, "content_block_delta", `{}`, map[string]any{"index": float64(0), "delta": map[string]any{"type": "text_delta", "text": wire[i:min(i+size, len(wire))]}}, blocks, "/v1/messages")
 		}
