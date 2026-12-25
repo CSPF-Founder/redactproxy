@@ -485,6 +485,12 @@ func (c *chatPaths) message(msg gjson.Result, base string) string {
 	case !content.Exists() || content.Type == gjson.Null:
 	case content.IsArray():
 		content.ForEach(func(j, part gjson.Result) bool {
+			if part.Get("type").String() == "thinking" {
+				if p := c.thinkingPart(part, fmt.Sprintf("%s.content.%d", base, j.Int())); p != "" {
+					problem = fmt.Sprintf("content part %d %s", j.Int(), p)
+				}
+				return problem == ""
+			}
 			if p := c.contentPart(part, fmt.Sprintf("%s.content.%d", base, j.Int())); p != "" {
 				problem = fmt.Sprintf("content part %d %s", j.Int(), p)
 			}
@@ -551,6 +557,18 @@ func (c *chatPaths) message(msg gjson.Result, base string) string {
 		})
 	}
 	return problem
+}
+
+// thinkingPart collects the text of a part with what the model thought,
+// as Mistral's reasoning models have it: a list of text parts, or a string.
+func (c *chatPaths) thinkingPart(part gjson.Result, base string) string {
+	if p := collectOddStrings(part.Get("thinking"), base+".thinking", &c.text); p != "" {
+		return "has " + p
+	}
+	if p := collectOtherFields(part, base, &c.text, "thinking"); p != "" {
+		return "has " + p
+	}
+	return ""
 }
 
 // contentPart collects one part of an array-form message content.
@@ -807,6 +825,8 @@ func collectChatResponse(root gjson.Result) (c chatPaths) {
 			content.ForEach(func(j, part gjson.Result) bool {
 				if typ := part.Get("type").String(); (typ == "text" || typ == "refusal") && part.Get(typ).Type == gjson.String {
 					c.text = append(c.text, fmt.Sprintf("%s.content.%d.%s", base, j.Int(), typ))
+				} else if typ == "thinking" {
+					collectOddStrings(part.Get("thinking"), fmt.Sprintf("%s.content.%d.thinking", base, j.Int()), &c.text)
 				}
 				return true
 			})

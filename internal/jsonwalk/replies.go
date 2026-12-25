@@ -145,7 +145,7 @@ func originals(raw []byte, opts Options, chat bool) ([]byte, error) {
 		}
 		switch typ := b.Get("type").String(); typ {
 		case "text", "thinking", "connector_text":
-			ed.text(b.Get(typ), reply)
+			ed.leaves(b.Get(typ), reply) // a list of text parts at Mistral
 			ed.leaves(b.Get("citations"), reply)
 		case "tool_use", "mcp_tool_use":
 			ed.leaves(b.Get("input"), reply)

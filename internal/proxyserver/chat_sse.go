@@ -150,6 +150,96 @@ func (cs *chatStream) detailItems(st *chatChoiceState, items []any) (changed boo
 	return changed
 }
 
+// thinkingPart is where the text of "thinking" parts is held back. That of
+// "text" parts is held with the content that comes as a string: both make
+// one answer, and a placeholder can be cut between the two.
+const thinkingPart = "content.thinking"
+
+// contentParts rewrites content that is a list of parts, as Mistral's
+// reasoning models stream it: {"type":"thinking","thinking":[{"type":"text",
+// "text":"..."}]} first, then {"type":"text","text":"..."}. Text gets only
+// what is safe to release, restored. Other parts stay as they are.
+func (cs *chatStream) contentParts(st *chatChoiceState, parts []any, last bool) (kept []any, changed bool) {
+	release := func(field, piece string, end bool) string {
+		buf := append(st.text[field], piece...)
+		n := len(buf)
+		if !end {
+			n = cs.flushLen(buf)
+		}
+		out := cs.restore(st, field, buf[:n])
+		st.text[field] = append([]byte(nil), buf[n:]...)
+		return out
+	}
+	// set puts a released text into part, and reports whether to keep it.
+	set := func(part map[string]any, key, piece, out string) bool {
+		if out == piece {
+			return true
+		}
+		changed = true
+		part[key] = out
+		return out != ""
+	}
+	for i, p := range parts {
+		part, _ := p.(map[string]any)
+		switch part["type"] {
+		case "text":
+			if len(st.text[thinkingPart]) > 0 {
+				kept, changed = append(kept, cs.restThinking(st)), true
+			}
+			if piece, ok := part["text"].(string); ok && !set(part, "text", piece, release("content", piece, last && !hasText(parts[i+1:]))) {
+				continue
+			}
+		case "thinking":
+			end := last || hasText(parts[i+1:])
+			if piece, ok := part["thinking"].(string); ok {
+				if !set(part, "thinking", piece, release(thinkingPart, piece, end)) && len(part) == 2 {
+					continue
+				}
+				break
+			}
+			inner, _ := part["thinking"].([]any)
+			var left []any
+			for _, t := range inner {
+				item, _ := t.(map[string]any)
+				if piece, ok := item["text"].(string); ok && !set(item, "text", piece, release(thinkingPart, piece, end)) {
+					continue
+				}
+				left = append(left, t)
+			}
+			if len(left) < len(inner) {
+				if len(left) == 0 && len(part) == 2 {
+					continue // nothing but text, all of it held back
+				}
+				part["thinking"] = append([]any{}, left...)
+			}
+		}
+		kept = append(kept, p)
+	}
+	return kept, changed
+}
+
+// hasText reports whether parts has one of the answer.
+func hasText(parts []any) bool {
+	return slices.ContainsFunc(parts, func(p any) bool {
+		part, _ := p.(map[string]any)
+		return part["type"] == "text"
+	})
+}
+
+// restThinking returns a part with the thinking still held.
+func (cs *chatStream) restThinking(st *chatChoiceState) map[string]any {
+	text := cs.restore(st, thinkingPart, st.text[thinkingPart])
+	st.text[thinkingPart] = nil
+	return map[string]any{"type": "thinking", "thinking": []any{map[string]any{"type": "text", "text": text}}}
+}
+
+// beginsAnswer reports whether delta has what comes after the thinking.
+func beginsAnswer(delta map[string]any) bool {
+	content, _ := delta["content"].(string)
+	calls, _ := delta["tool_calls"].([]any)
+	return content != "" || len(calls) > 0
+}
+
 // restoreAll restores every string in v, in place.
 func (cs *chatStream) restoreAll(v any) (changed bool) {
 	restore := func(val any, set func(string)) {
@@ -423,6 +513,24 @@ func (cs *chatStream) choiceDelta(choice map[string]any) (changed bool, pre map[
 		}
 	}
 
+	// A list as content has its own code; a string goes on below as always.
+	if parts, ok := delta["content"].([]any); ok {
+		kept, ch := cs.contentParts(st, parts, finishing)
+		if ch {
+			changed = true
+			delta["content"] = kept
+			if len(kept) == 0 {
+				delete(delta, "content") // all of it is held back for now
+			}
+		}
+	}
+	if len(st.text[thinkingPart]) > 0 && (finishing || beginsAnswer(delta)) {
+		if pre == nil {
+			pre = map[string]any{}
+		}
+		pre["content"] = []any{cs.restThinking(st)}
+	}
+
 	for _, f := range chatTextFields {
 		piece, isText := delta[f].(string)
 		if !isText && (!finishing || len(st.text[f]) == 0) {
@@ -616,6 +724,9 @@ func (cs *chatStream) flushAll() {
 			if len(st.text[f]) > 0 {
 				delta[f] = cs.restore(st, f, st.text[f])
 			}
+		}
+		if len(st.text[thinkingPart]) > 0 {
+			cs.writeMadeUp([]any{map[string]any{"index": idx, "delta": map[string]any{"content": []any{cs.restThinking(st)}}, "finish_reason": nil}})
 		}
 		if rest := cs.releaseDetails(st, nil); len(rest) > 0 {
 			delta["reasoning_details"] = rest
