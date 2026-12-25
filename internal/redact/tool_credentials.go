@@ -264,6 +264,16 @@ func impacketArgs(text string) (out [][2]int) {
 // the password.
 var impacketTargetRe = regexp.MustCompile(`(?:^|[\s'"])([^\s/@:'"]*/)?[^\s/@:'"-][^\s/@:'"]*:`)
 
+// noHostScripts are the Impacket scripts that take "domain/user:password"
+// and no host behind it.
+var noHostScripts = []string{"getuserspns", "getnpusers", "getadusers", "getadcomputers", "gettgt", "getst", "finddelegation", "addcomputer", "rbcd", "dacledit", "owneredit"}
+
+// takesNoHost reports whether the command before its arguments is one.
+func takesNoHost(command string) bool {
+	command = strings.TrimSuffix(strings.ToLower(command[max(0, len(command)-30):]), ".py")
+	return slices.ContainsFunc(noHostScripts, func(name string) bool { return strings.HasSuffix(command, name) })
+}
+
 func impacketTargetPasswords(text string) (out [][2]int) {
 	for _, c := range impacketArgs(text) {
 		args := text[c[0]:c[1]]
@@ -277,13 +287,15 @@ func impacketTargetPasswords(text string) (out [][2]int) {
 				val, rest = val[:n], val[n+1:]
 			}
 			if !quote {
-				val = val[:valueEnd(val, 0, len(val))]
+				val = val[:withoutBracket(val, 0, valueEnd(val, 0, len(val)))]
 			}
 			// The password may hold an "@" itself: the last one ends it,
 			// which may stand after the quote ('user:pass'@host).
 			at := strings.LastIndexByte(val, '@')
 			if quote && strings.HasPrefix(rest, "@") {
 				at = len(val)
+			} else if m[2] >= 0 && takesNoHost(text[:c[0]]) {
+				at = -1 // an "@" is the password's own
 			}
 			if at >= 0 {
 				val = val[:at]
@@ -423,7 +435,7 @@ func nextArgument(text string, pos int) (start, end, next int, ok bool) {
 	if n == 0 {
 		return 0, 0, 0, false // a quote that closes the text around
 	}
-	return pos, valueEnd(text, pos, pos+n), pos + n, true
+	return pos, withoutBracket(text, pos, valueEnd(text, pos, pos+n)), pos + n, true
 }
 
 // --- sshpass ---

@@ -117,7 +117,7 @@ func prosePasswords(text string) (out [][2]int) {
 				start, end := m[g], m[g+1]
 				quoted := where != inParam && g < len(m)-2
 				if !quoted {
-					end = valueEnd(text, start, end)
+					end = withoutBracket(text, start, valueEnd(text, start, end))
 				}
 				if !quoted && where != inParam {
 					// The sentence's own punctuation. "!" and "?" stay: they

@@ -14,6 +14,9 @@ import (
 // alternative is a group of its own.
 const formValue = `(?:'([^'\n]{1,200})'|"([^"\n]{1,200})"|([^\s'"` + "`" + `;&|<>]{1,200}))`
 
+// noteValue is one in what people write.
+const noteValue = `(?:'([^'\n]{4,200})'|"([^"\n]{4,200})"|([^\s'"]\S*))`
+
 // submatches finds a pattern as FindAllStringSubmatchIndex does.
 type submatches func(text string) [][]int
 
@@ -39,7 +42,7 @@ var passwordForms = []passwordForm{
 	{[]string{"/p"}, re(`(?i)\b(?:[xw]freerdp3?|rdesktop|cmdkey|runas|mstsc)(?:\.exe)?\b[^\n]{0,400}?\s/p(?:ass(?:word)?)?:` + formValue), nil, false},
 	{[]string{"rdesktop"}, re(`\brdesktop\b[^\n|;&]{0,300}?\s-p[ \t]+` + formValue), nil, false},
 	// Samba: -U user%x.
-	{[]string{"-U", "--user"}, re(`\b(?:smbclient|rpcclient|samba-tool|net|smbget|smbcacls|smbtree|wbinfo|ldbsearch)\b[^\n|;&]{0,400}?\s(?:-U|--user(?:name)?)[ \t=]*['"]?[^\s%'"]+%([^\s'"]+)`), nil, false},
+	{[]string{"-U", "--user"}, re(`\b(?:smbclient|rpcclient|samba-tool|net|smbget|smbcacls|smbtree|wbinfo|ldbsearch)\b[^\n|;&]{0,400}?\s(?:-U|--user(?:name)?)[ \t=]*(?:'[^'%\n]+%([^'\n]+)'|"[^"%\n]+%([^"\n]+)"|[^\s%'"]+%` + formValue + `)`), nil, false},
 	// net use \\h\s x /user:u, and /user:u x.
 	{[]string{"/user:", "/USER:", "/User:"}, re(`(?i)\bnet(?:\.exe)?\s+use\s+(?:(?:[a-z]:|\*)\s+)?\\{2,8}[^\s]+\s+(?:'([^'\n]+)'|"([^"\n]+)"|([^\s/'"*][^\s'"]*))\s+/user:`), nil, false},
 	{[]string{"/user:", "/USER:", "/User:"}, re(`(?i)\bnet(?:\.exe)?\s+use\b[^\n|&]{0,300}?\s/user:\S+[ \t]+(?:'([^'\n]+)'|"([^"\n]+)"|([^\s/'"*][^\s'"&|]*))`), nil, false},
@@ -58,7 +61,7 @@ var passwordForms = []passwordForm{
 	{[]string{":54", ":64", "*:"}, re(`(?m)(?:^|[\s="'>|` + "`" + `])(?:[\w.-]+|\*):(?:54\d\d|6432|\*):[^\s:]+:[^\s:]+:((?:\\.|[^\s\\"'<>|` + "`" + `]){1,200})`), isPgpass, false},
 	{[]string{"jdbc:oracle"}, re(`\bjdbc:oracle:(?:thin|oci8?):[^/\s'"@]+/([^@\s'"]+)@`), nil, false},
 	// Oracle's tools: user/x@host.
-	{[]string{"sqlplus", "sqlldr", "expdp", "impdp", "rman", "sqlcl"}, re(`\b(?:sqlplus(?:64)?|sqlldr|expdp|impdp|rman|sqlcl)(?:\.exe)?\b[^\n|;&]{0,200}?[\s='"][\w.$#]{1,64}/(?:"([^"\n]{1,200})"|([^\s@'"/][^\s'"]{0,199}))@`), nil, false},
+	{[]string{"sqlplus", "sqlldr", "expdp", "impdp", "rman", "sqlcl"}, re(`\b(?:sqlplus(?:64)?|sqlldr|expdp|impdp|rman|sqlcl)(?:\.exe)?\b[^\n|;&]{0,200}?[\s='"][\w.$#]{1,64}/(?:"([^"\n]{1,200})"|'([^'\n]{1,200})'|([^\s@'"/][^\s'"]{0,199}))@`), nil, false},
 	// ipsec.secrets.
 	{[]string{"PSK"}, re(`:[ \t]*PSK[ \t]+(?:"([^"\n]+)"|'([^'\n]+)'|(0[xs][0-9A-Za-z+/=]{8,}))`), nil, false},
 	// Cisco's reversible type 7.
@@ -81,7 +84,7 @@ var passwordForms = []passwordForm{
 	{[]string{"assword"}, re(`(?m)^[ \t]+password[ \t]+(\S+)[ \t]*\r?$`), isLikelyPassword, true},
 	{[]string{"Credential"}, re(`(?m)^[ \t]*Credential[ \t]*:[ \t]*(\S+)[ \t]*\r?$`), isLikelyPassword, true},
 	// Commands that set one.
-	{[]string{" user ", " USER ", " User "}, re(`(?i)\bnet1?(?:\.exe)?[ \t]+user[ \t]+(?:"[^"\r\n]+"|[^\s/"]\S*)[ \t]+(?:"([^"\r\n]+)"|([^\s/"*][^\s"]*))[ \t]+/(?:add|domain|active|y\b|expires|comment)`), nil, false},
+	{[]string{" user ", " USER ", " User "}, re(`(?i)\bnet1?(?:\.exe)?[ \t]+user[ \t]+(?:"[^"\r\n]+"|[^\s/"]\S*)[ \t]+(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s/"'*][^\s"]*))[ \t]+/(?:add|domain|active|y\b|expires|comment)`), nil, false},
 	{[]string{" user "}, re(`(?im)\bnet1?(?:\.exe)?[ \t]+user[ \t]+[^\s/"]\S*[ \t]+([^\s/"*]\S*)[ \t]*\r?$`), isLikelyPassword, true},
 	{[]string{"-newpass", "-new-pass", "-computer-pass", "-machine-pass"}, re(`(?:^|\s)--?(?:new-?pass(?:word)?|computer-pass|machine-pass)(?:[ \t]+|=)` + formValue), isOptionValue, false},
 	{[]string{"bloodyAD"}, re(`\bbloodyAD(?:\.py)?\b[^\r\n|;]{0,150}?[ \t]set password[ \t]+(?:'[^'\r\n]*'|"[^"\r\n]*"|\S+)[ \t]+` + formValue), nil, false},
@@ -89,8 +92,8 @@ var passwordForms = []passwordForm{
 	{[]string{"sexec", "SEXEC", "sExec"}, re(`(?i)\bpsexec(?:64)?(?:\.exe)?[ \t][^\r\n|]{0,150}?[ \t]-p[ \t]+` + formValue), isOptionValue, false},
 	{[]string{"/rp", "/RP"}, re(`(?i)\bschtasks(?:\.exe)?\b[^\r\n|]{0,200}?[ \t]/rp[ \t]+` + formValue), nil, false},
 	// What people write in descriptions and notes.
-	{[]string{"ass", "PASS", "pw", "PW"}, re(`(?im)(?:^|[,;(/"'])[ \t]*(?:pass|pw)[ \t]*:[ \t]*(\S+)`), isLikelyPassword, true},
-	{[]string{"ass", "PASS", "pw", "PW"}, re(`(?i)\b(?:default|temp|temporary|initial|new|old|current|domain|admin|local)[ \t]+(?:pass|password|pw|pwd)[ \t:=]+(\S+)`), isLikelyPassword, true},
+	{[]string{"ass", "PASS", "pw", "PW"}, re(`(?im)(?:^|[,;(/"'])[ \t]*(?:pass|pw)[ \t]*:[ \t]*` + noteValue), isLikelyPassword, true},
+	{[]string{"ass", "PASS", "pw", "PW"}, re(`(?i)\b(?:default|temp|temporary|initial|new|old|current|domain|admin|local)[ \t]+(?:pass|password|pw|pwd)[ \t:=]+` + noteValue), isLikelyPassword, true},
 	// Redis, sshpass.
 	{[]string{"SSHPASS"}, re(`\bSSHPASS=` + formValue), isOptionValue, false},
 	{[]string{"REDIS", "redis"}, re(`(?i)\bredis_?auth["']?[ \t]*[:=][ \t]*` + formValue), isOptionValue, false},
@@ -99,6 +102,7 @@ var passwordForms = []passwordForm{
 	{[]string{"PASSWORD=", "PASSWD=", "PASS=", "PWD="}, re(`(?:^|[^A-Za-z0-9_])[A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|PASS|PWD)=([A-Za-z]{8,64})(?:[^\w.(\[]|$)`), isMixedLetters, false},
 	{[]string{"requirepass", "masterauth"}, re(`(?m)(?:^[ \t]*|--)(?:requirepass|masterauth)[ \t]+` + formValue), isOptionValue, false},
 	{[]string{`"pass"`, "'pass'"}, re(`["']pass["'][ \t]*(?:=>|:)[ \t]*(?:"([^"\r\n]{4,200})"|'([^'\r\n]{4,200})')`), isLikelyQuoted, false},
+	{[]string{"--pass="}, re(`(?:^|\s)--pass=(?:'([^'\n]{4,200})'|"([^"\n]{4,200})")`), isLikelyQuoted, false},
 	// secretsdump's LSA secrets.
 	{[]string{"plain_password_hex:", "dpapi_"}, re(`\b(?:plain_password_hex|dpapi_(?:machine|user)key):(?:0x)?([0-9a-fA-F]{32,})\b`), isHexSecret, false},
 	{[]string{"otpauth:"}, re(`\botpauth://[^\s"'<>]*?[?&]secret=([A-Za-z2-7]{8,})`), nil, false},
@@ -110,7 +114,7 @@ var passwordForms = []passwordForm{
 
 var (
 	curlRe      = regexp.MustCompile(`\bcurl(?:\.exe)?\b`)
-	curlLoginRe = regexp.MustCompile(`\s(?:-[a-zA-Z]*[uU]|--user|--proxy-user)(?:[ \t]+|=)?(?:'[^':\n]*:([^'\n]+)'|"[^":\n]*:([^"\n]+)"|[^\s:'"]+:([^\s'"]+))`)
+	curlLoginRe = regexp.MustCompile(`\s(?:-[a-zA-Z]*[uU]|--user|--proxy-user)(?:[ \t]+|=)?(?:'[^':\n]*:([^'\n]+)'|"[^":\n]*:([^"\n]+)"|[^\s:'"]+:(?:'([^'\n]+)'|"([^"\n]+)"|([^\s'"]+)))`)
 	// curlEndRe is what ends a command: a pipe, a ";", or a line break
 	// with no indented line after it.
 	curlEndRe = regexp.MustCompile(`[|;]|\n(?:[^ \t]|$)`)
@@ -159,6 +163,7 @@ func formPasswords(text string) (out [][2]int) {
 					end--
 				}
 				if q := text[start-1]; q != '\'' && q != '"' {
+					end = withoutBracket(text, start, end)
 					// The sentence's own, in what people write.
 					for end > start+1 && (strings.IndexByte(",;", text[end-1]) >= 0 || f.note && strings.IndexByte(".:)*", text[end-1]) >= 0) {
 						end--
@@ -198,6 +203,15 @@ func isMixedLetters(val string) bool {
 // isOptionValue leaves out a variable, and the next option.
 func isOptionValue(val string) bool {
 	return isLiteralPassword(val) && val[0] != '-' && !variableRe.MatchString(val)
+}
+
+// withoutBracket returns the end of the unquoted value text[start:end]
+// without a ")" that closes what the command stands in: "Bash(x -p y)".
+func withoutBracket(text string, start, end int) int {
+	for end > start && text[end-1] == ')' && !strings.Contains(text[start:end], "(") {
+		end--
+	}
+	return end
 }
 
 // isTemplateVar matches a variable of a template: "{password}", "%s".
