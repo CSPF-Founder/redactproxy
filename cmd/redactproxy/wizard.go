@@ -1484,6 +1484,13 @@ func addNewBlockEntries(out io.Writer, cfg *rules.Config, entries []rules.Entry)
 			sayf(out, "%q is already in the block list, not added again\n", e.Value)
 			continue
 		}
+		// As `rules block` does: an allow entry wins, so the name would
+		// still be sent.
+		if allowed, found := rules.FindEntry(cfg.Allow, e.Value); found {
+			sayf(out, "NOT added: %q has an allow entry (%s), which wins over a block entry, so it would still be sent.\nTo block it: redactproxy rules remove %q, then redactproxy rules block %q\n",
+				e.Value, describeConflicting(allowed), e.Value, e.Value)
+			continue
+		}
 		cfg.Block = append(cfg.Block, e)
 		added++
 	}

@@ -88,3 +88,25 @@ func TestConsole_FlagsAndSpaces(t *testing.T) {
 		}
 	}
 }
+
+// An allow entry wins over a block entry, so a blocked name that is on the
+// allow list would still be sent.
+func TestWizard_NameOnTheAllowList(t *testing.T) {
+	data, dir := t.TempDir(), t.TempDir()
+	path := filepath.Join(data, "engagements", "e1", "rules.json")
+	write(t, path, `{"allow":[{"value":"Acmebank","regex":false}]}`)
+	out, err := wizardIn(t, dir, "acmebank\nZorblax\n\n\n", "--engagement", "e1", "--data-dir", data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := rules.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found := rules.FindEntry(cfg.Block, "acmebank"); found || !strings.Contains(out, `NOT added: "acmebank"`) || !strings.Contains(out, "rules remove") {
+		t.Errorf("block %+v\n%s", cfg.Block, out)
+	}
+	if _, found := rules.FindEntry(cfg.Block, "Zorblax"); !found {
+		t.Error("the other name was not added")
+	}
+}
