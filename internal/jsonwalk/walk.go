@@ -906,7 +906,14 @@ func collectMessagePaths(obj gjson.Result, prefix string, paths *[]string, input
 
 	if tools := obj.Get("tools"); tools.IsArray() {
 		tools.ForEach(func(ti, tool gjson.Result) bool {
-			collectMCPToolPaths(tool, fmt.Sprintf("%stools.%d", prefix, ti.Int()), paths)
+			base := fmt.Sprintf("%stools.%d", prefix, ti.Int())
+			collectMCPToolPaths(tool, base, paths)
+			// The API's own search and fetch tools can be limited to
+			// domains, or kept from some, and the user writes those.
+			if typ := tool.Get("type").String(); strings.HasPrefix(typ, "web_search_") || strings.HasPrefix(typ, "web_fetch_") {
+				collectAllStrings(tool.Get("allowed_domains"), base+".allowed_domains", paths)
+				collectAllStrings(tool.Get("blocked_domains"), base+".blocked_domains", paths)
+			}
 			return true
 		})
 	}

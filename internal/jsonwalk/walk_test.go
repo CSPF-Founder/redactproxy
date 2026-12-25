@@ -645,7 +645,7 @@ func TestTokenize_MCPToolDefinitions_TextScanned(t *testing.T) {
 	s := mustPretty(t, out)
 	for _, want := range []string{
 		builtin,
-		server,
+		`{"type":"web_search_20250305","name":"web_search","allowed_domains":["TOK:real-target.example"]}`,
 		`"name":"mcp__db__query","description":"TOK:Query db01.real-target.example"`,
 		`"$schema":"https://json-schema.org/draft/2020-12/schema"`,
 		`"title":"TOK:real-target.example query"`,

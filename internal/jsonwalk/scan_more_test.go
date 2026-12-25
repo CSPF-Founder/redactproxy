@@ -43,3 +43,11 @@ func TestTokenize_SkillAndAgentLists(t *testing.T) {
 		t.Errorf("the skill's name is not restored: %s", got)
 	}
 }
+
+// The domains a search tool is limited to name the client's.
+func TestTokenize_SearchToolDomains(t *testing.T) {
+	checkWalk(t, "search", `{"tools":[{"type":"web_search_20260209","name":"web_search","max_uses":5,"allowed_domains":["@.com","docs.@.com"],"blocked_domains":["x.@.com"],"user_location":{"type":"approximate"}}],"messages":[]}`,
+		`"type":"web_search_20260209","name":"web_search"`)
+	checkWalk(t, "fetch", `{"tools":[{"type":"web_fetch_20260209","name":"web_fetch","allowed_domains":["@.com"]}],"messages":[]}`)
+	checkWalk(t, "in a batch", `{"requests":[{"custom_id":"a","params":{"tools":[{"type":"web_search_20250305","name":"web_search","allowed_domains":["@.com"]}],"messages":[]}}]}`)
+}
