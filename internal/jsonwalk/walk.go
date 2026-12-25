@@ -1031,7 +1031,7 @@ func collectBlockPaths(block gjson.Result, blockBase string, paths *[]string, in
 			unknownType = p
 		}
 	}
-	if !block.IsObject() || !block.Get("type").Exists() {
+	if !block.IsObject() || block.Get("type").Type != gjson.String {
 		return collectOddStrings(block, blockBase, paths)
 	}
 	typ := block.Get("type").String()
@@ -1066,7 +1066,7 @@ func collectBlockPaths(block gjson.Result, blockBase string, paths *[]string, in
 			tc.ForEach(func(ti, sub gjson.Result) bool {
 				subType := sub.Get("type").String()
 				switch subBase := fmt.Sprintf("%s.content.%d", blockBase, ti.Int()); {
-				case !sub.IsObject() || !sub.Get("type").Exists():
+				case !sub.IsObject() || sub.Get("type").Type != gjson.String:
 					note(collectOddStrings(sub, subBase, paths))
 				case subType == "text":
 					note(collectOddStrings(sub.Get("text"), subBase+".text", paths))
@@ -1177,7 +1177,9 @@ func collectOddStrings(v gjson.Result, path string, out *[]string) (problem stri
 // known, which the caller has seen to.
 func collectOtherFields(obj gjson.Result, path string, out *[]string, known ...string) (problem string) {
 	obj.ForEach(func(key, val gjson.Result) bool {
-		if k := key.String(); !opaqueKeys[k] && !slices.Contains(known, k) {
+		k := key.String()
+		opaque := opaqueKeys[k] && (k != "type" || val.Type == gjson.String)
+		if !opaque && !slices.Contains(known, k) {
 			problem = collectOddStrings(val, path+"."+escapeGJSONKey(k), out)
 		}
 		return problem == ""
