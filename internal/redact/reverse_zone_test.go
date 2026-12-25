@@ -48,3 +48,18 @@ func TestReverseZone_AllowedModelAndLater(t *testing.T) {
 		{`2\.1\.10\.in-addr\.arpa`, "10.1.2.9 is up", `2\.1\.10`},
 	})
 }
+
+// Behind an escape that ends in a digit.
+func TestKnownForms_AfterEscape(t *testing.T) {
+	e, _ := newTestEngine(t)
+	know(t, e)
+	for _, before := range []string{"%22", "%20", "%2520", `\u0020`, `\x22`, `\u0022`, "%2F", `\n`, "&#34;", "\x1b[31m"} {
+		for form, sent := range map[string]string{"10_1_2_3": "198_18_0_3", "2.1.10.in-addr.arpa": "0.18.198.in-addr.arpa"} {
+			text := "q=" + before + form + before
+			if out := hidden(t, e, text); out != "q="+before+sent+before {
+				t.Errorf("%q was sent as %q", text, out)
+			}
+		}
+	}
+	unchanged(t, "%2210_1_2_3")
+}

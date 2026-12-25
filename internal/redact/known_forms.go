@@ -161,11 +161,33 @@ var underscoreTokenRe = regexp.MustCompile(`[0-9A-Za-z]*_?(?:198_1[89]_\d{1,3}|2
 
 func (e *Engine) detokenizeKnownForms(text string, dbg *debuglog.Logger) string {
 	if strings.Contains(text, "198_1") || strings.Contains(text, "240_") {
-		text = e.restoreNetworks(text, underscoreAddresses(text), dbg, func(network, host string) string {
+		text = e.restoreNetworks(text, inTextAndView(text, underscoreAddresses), dbg, func(network, host string) string {
 			return strings.ReplaceAll(network, ".", "_") + "_" + host
 		})
 	}
-	return e.restoreNetworks(text, reverseZones(text), dbg, func(network, _ string) string { return reversed(network) })
+	if !strings.Contains(text, "198.") && !strings.Contains(text, "240.") {
+		return text
+	}
+	return e.restoreNetworks(text, inTextAndView(text, reverseZones), dbg, func(network, _ string) string { return reversed(network) })
+}
+
+// inTextAndView runs find on text and on its unescaped view, as the
+// detectors are: in "%2210_1_2_3" only the view shows where the address
+// starts. Two may overlap; the one with a known network counts.
+func inTextAndView(text string, find func(string) []joinedAddress) []joinedAddress {
+	found := find(text)
+	view, at, ok := unescapedView(text)
+	if !ok {
+		return found
+	}
+	for _, a := range find(view) {
+		written := view[a.start:a.end]
+		if a.start, a.end = at[a.start], at[a.end]; text[a.start:a.end] == written {
+			found = append(found, a)
+		}
+	}
+	slices.SortStableFunc(found, func(a, b joinedAddress) int { return a.start - b.start })
+	return found
 }
 
 // restoreNetworks replaces those of found whose network is a placeholder.
@@ -177,7 +199,7 @@ func (e *Engine) restoreNetworks(text string, found []joinedAddress, dbg *debugl
 			continue
 		}
 		network, ok := e.store.LookupReal(a.network)
-		if !ok {
+		if !ok || a.start < last {
 			continue
 		}
 		real := write(network, a.host)
