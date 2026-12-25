@@ -62,7 +62,7 @@ var chatTopLevelFields = map[string]bool{
 var chatMessageFields = map[string]bool{
 	"role": true, "content": true, "name": true, "tool_calls": true,
 	"tool_call_id": true, "refusal": true, "reasoning_content": true,
-	"reasoning": true, "annotations": true,
+	"reasoning": true, "annotations": true, "reasoning_details": true,
 	"function_call": true, "audio": true,
 }
 
@@ -519,6 +519,7 @@ func (c *chatPaths) message(msg gjson.Result, base string) string {
 			return fmt.Sprintf("has a %q that is not a string", f)
 		}
 	}
+	collectReasoningDetails(msg.Get("reasoning_details"), base+".reasoning_details", &c.text)
 	// Web citations a client sends back with the reply that had them.
 	if an := msg.Get("annotations"); an.Exists() {
 		collectAllStrings(an, base+".annotations", &c.text)
@@ -725,6 +726,44 @@ func (c *chatPaths) customTool(tool gjson.Result, base string) string {
 	return ""
 }
 
+// sealedDetails are the fields of a reasoning detail that must go back as
+// they came: sealed text, what signs or names a part, and its kind.
+var sealedDetails = map[string]bool{"type": true, "id": true, "format": true, "index": true, "signature": true, "data": true}
+
+// collectReasoningDetails collects the readable text of reasoning_details, a
+// provider's list of what the model thought: "text" and "summary", and
+// anything unknown. Text with a signature is left to signedDetail.
+func collectReasoningDetails(details gjson.Result, base string, out *[]string) {
+	if !details.IsArray() {
+		collectAllStrings(details, base, out)
+		return
+	}
+	details.ForEach(func(i, item gjson.Result) bool {
+		at := fmt.Sprintf("%s.%d", base, i.Int())
+		if !item.IsObject() {
+			collectAllStrings(item, at, out)
+			return true
+		}
+		_, _, signed := signedDetail(item)
+		item.ForEach(func(k, v gjson.Result) bool {
+			name := k.String()
+			if sealedDetails[name] && !v.IsObject() && !v.IsArray() || signed && name == "text" {
+				return true
+			}
+			collectAllStrings(v, at+"."+escapeGJSONKey(name), out)
+			return true
+		})
+		return true
+	})
+}
+
+// signedDetail returns the text and signature of a detail that has both. It
+// is settled as a signed thinking block is; see originals.
+func signedDetail(item gjson.Result) (text, signature string, ok bool) {
+	text, signature = item.Get("text").String(), item.Get("signature").String()
+	return text, signature, signature != "" && item.Get("signature").Type == gjson.String && item.Get("text").Type == gjson.String
+}
+
 // responseFormatProblem checks a requested output format. Like a tool
 // definition it is the client's own schema, not conversation content, so
 // it is checked for shape but not rewritten.
@@ -777,9 +816,8 @@ func collectChatResponse(root gjson.Result) (c chatPaths) {
 				c.text = append(c.text, base+"."+f)
 			}
 		}
-		for _, f := range []string{"annotations", "reasoning_details"} {
-			collectAllStrings(m.Get(f), base+"."+f, &c.text)
-		}
+		collectAllStrings(m.Get("annotations"), base+".annotations", &c.text)
+		collectReasoningDetails(m.Get("reasoning_details"), base+".reasoning_details", &c.text)
 		c.arguments(m.Get("function_call.arguments"), base+".function_call.arguments")
 		m.Get("tool_calls").ForEach(func(j, tc gjson.Result) bool {
 			tb := fmt.Sprintf("%s.tool_calls.%d", base, j.Int())

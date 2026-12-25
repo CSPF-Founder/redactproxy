@@ -47,6 +47,8 @@ type chatChoiceState struct {
 	text  map[string][]byte // per chatTextFields entry
 	whole map[string]*wholeText
 	tools map[int]*chatToolState
+	// details are the parts of reasoning_details, by index.
+	details map[int]*detailState
 }
 
 // wholeText is a field's whole text, as the model wrote it and as the
@@ -68,8 +70,107 @@ func (cs *chatStream) restore(st *chatChoiceState, field string, text []byte) st
 	return out
 }
 
+// detailState is one part of reasoning_details: what is held back of its
+// text, and all of it, to save.
+type detailState struct {
+	head      map[string]any // its type, id and format
+	field     string         // "text" or "summary"
+	held      []byte
+	whole     wholeText
+	signature bool
+}
+
+// detailItems rewrites the parts of reasoning_details in a delta: text gets
+// only what is safe to release, restored. A part's signature comes last, and
+// is sent on once the original it signs is saved.
+func (cs *chatStream) detailItems(st *chatChoiceState, items []any) (changed bool) {
+	for _, it := range items {
+		item, _ := it.(map[string]any)
+		if item == nil {
+			continue
+		}
+		i := jsonIndex(item["index"])
+		d := st.details[i]
+		if d == nil {
+			d = &detailState{field: "text"}
+			st.details[i] = d
+		}
+		head := map[string]any{"index": item["index"]}
+		for _, k := range []string{"type", "id", "format"} {
+			if v, ok := item[k]; ok {
+				head[k] = v
+			}
+		}
+		d.head = head
+		piece, hasText := item["text"].(string)
+		if s, ok := item["summary"].(string); ok && !hasText {
+			piece, hasText, d.field = s, true, "summary"
+		}
+		signature, _ := item["signature"].(string)
+		if !hasText && (signature == "" || len(d.held) == 0 && d.whole.original.Len() == 0) {
+			continue
+		}
+		buf := append(d.held, piece...)
+		n := len(buf)
+		if signature == "" {
+			n = cs.flushLen(buf)
+		}
+		out := cs.restoreDetail(d, buf[:n])
+		d.held = append([]byte(nil), buf[n:]...)
+		if out != piece || !hasText {
+			changed = true
+			item[d.field] = out
+		}
+		if signature != "" {
+			d.signature = true
+			if err := cs.s.engine.SaveThinking(signature, d.whole.restored.String(), d.whole.original.String()); err != nil {
+				cs.s.logger.Error("could not save the model's reasoning; sending it on without its signature", "err", err, "path", cs.path)
+				delete(item, "signature")
+				changed = true
+			}
+		}
+	}
+	return changed
+}
+
+func (cs *chatStream) restoreDetail(d *detailState, text []byte) string {
+	out := cs.s.engine.Detokenize(string(text))
+	if int64(d.whole.original.Len()+len(text)) <= cs.s.maxBodyBytes {
+		_, _ = d.whole.original.Write(text)
+		_, _ = d.whole.restored.WriteString(out)
+	}
+	return out
+}
+
+// releaseDetails returns an item per part that still holds text, but for
+// those in except, which go on.
+func (cs *chatStream) releaseDetails(st *chatChoiceState, except []any) (out []any) {
+	going := map[int]bool{}
+	for _, it := range except {
+		if item, _ := it.(map[string]any); item != nil {
+			going[jsonIndex(item["index"])] = true
+		}
+	}
+	for _, i := range slices.Sorted(maps.Keys(st.details)) {
+		d := st.details[i]
+		if going[i] || len(d.held) == 0 {
+			continue
+		}
+		item := maps.Clone(d.head)
+		item[d.field] = cs.restoreDetail(d, d.held)
+		d.held = nil
+		out = append(out, item)
+	}
+	return out
+}
+
 // save saves the texts of a choice that has ended.
 func (cs *chatStream) save(st *chatChoiceState) {
+	for _, d := range st.details {
+		if !d.signature {
+			cs.s.saveReply(d.whole.restored.String(), d.whole.original.String())
+		}
+	}
 	for _, t := range st.whole {
 		cs.s.saveReply(t.restored.String(), t.original.String())
 	}
@@ -212,7 +313,7 @@ func (cs *chatStream) choiceDelta(choice map[string]any) (changed bool, pre map[
 		return false, nil
 	}
 	if st == nil {
-		st = &chatChoiceState{text: map[string][]byte{}, whole: map[string]*wholeText{}, tools: map[int]*chatToolState{}}
+		st = &chatChoiceState{text: map[string][]byte{}, whole: map[string]*wholeText{}, tools: map[int]*chatToolState{}, details: map[int]*detailState{}}
 		cs.choices[idx] = st
 	}
 	if delta == nil {
@@ -238,6 +339,35 @@ func (cs *chatStream) choiceDelta(choice map[string]any) (changed bool, pre map[
 			}
 			pre[f] = cs.restore(st, f, st.text[f])
 			st.text[f] = nil
+		}
+	}
+
+	items, _ := delta["reasoning_details"].([]any)
+	if len(st.details) > 0 || len(items) > 0 {
+		// What a part still holds comes before the next part, and before
+		// the answer.
+		next := len(items) > 0
+		for _, f := range []string{"content", "tool_calls", "refusal"} {
+			if v, ok := delta[f]; ok && v != nil && v != "" {
+				next = true
+			}
+		}
+		if !next && !finishing {
+			// nothing follows yet
+		} else if rest := cs.releaseDetails(st, items); len(rest) > 0 {
+			if pre == nil {
+				pre = map[string]any{}
+			}
+			pre["reasoning_details"] = rest
+		}
+		if cs.detailItems(st, items) {
+			changed = true
+		}
+		if finishing {
+			if rest := cs.releaseDetails(st, nil); len(rest) > 0 {
+				changed = true
+				delta["reasoning_details"] = append(items, rest...)
+			}
 		}
 	}
 
@@ -434,6 +564,9 @@ func (cs *chatStream) flushAll() {
 			if len(st.text[f]) > 0 {
 				delta[f] = cs.restore(st, f, st.text[f])
 			}
+		}
+		if rest := cs.releaseDetails(st, nil); len(rest) > 0 {
+			delta["reasoning_details"] = rest
 		}
 		if released := cs.releaseArguments(st); len(released) > 0 {
 			delta["tool_calls"] = released

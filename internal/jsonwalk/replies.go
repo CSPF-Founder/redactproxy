@@ -118,7 +118,7 @@ func eachMessage(root gjson.Result, f func(msg gjson.Result) bool) {
 // as opts knows, for the walk that follows to scan. Signed blocks, which
 // the walk does not touch, are settled here.
 func originals(raw []byte, opts Options, chat bool) ([]byte, error) {
-	if opts.Reply == nil && opts.Thinking == nil {
+	if opts.Reply == nil && opts.Thinking == nil && !chat {
 		return raw, nil
 	}
 	ed := &replyEditor{raw: raw}
@@ -169,6 +169,24 @@ func originals(raw []byte, opts Options, chat bool) ([]byte, error) {
 		for _, f := range chatReplyFields[1:] {
 			ed.text(msg.Get(f), reply)
 		}
+		msg.Get("reasoning_details").ForEach(func(_, item gjson.Result) bool {
+			text, signature, signed := signedDetail(item)
+			switch {
+			case !signed:
+				ed.text(item.Get("text"), reply)
+				ed.text(item.Get("summary"), reply)
+			case opts.Thinking == nil:
+				ed.set(item.Get("text"), "")
+			default:
+				out, err := opts.Thinking(signature, text)
+				if err != nil {
+					ed.err = err
+				} else if out != text {
+					ed.set(item.Get("text"), out)
+				}
+			}
+			return ed.err == nil
+		})
 		msg.Get("tool_calls").ForEach(func(_, tc gjson.Result) bool {
 			ed.text(tc.Get("custom.input"), reply)
 			ed.arguments(tc.Get("function.arguments"), reply)
@@ -273,11 +291,14 @@ func DetokenizeReply(raw []byte, tf func(string) string, save SaveReply) ([]byte
 }
 
 // DetokenizeChatReply is DetokenizeChatResponse that saves the originals.
+// Signed reasoning whose original cannot be saved loses its signature, so
+// that it comes back as text like any other.
 func DetokenizeChatReply(raw []byte, tf func(string) string, save SaveReply) []byte {
 	out := DetokenizeChatResponse(raw, tf)
 	if !gjson.ValidBytes(raw) {
 		return out
 	}
+	ed := &replyEditor{raw: out}
 	now := gjson.GetBytes(out, "choices").Array()
 	for i, ch := range gjson.GetBytes(raw, "choices").Array() {
 		if i >= len(now) {
@@ -287,6 +308,23 @@ func DetokenizeChatReply(raw []byte, tf func(string) string, save SaveReply) []b
 		for _, f := range chatReplyFields {
 			EachChange(is.Get(f), was.Get(f), save.Text)
 		}
+		details := is.Get("reasoning_details").Array()
+		for j, item := range was.Get("reasoning_details").Array() {
+			if j >= len(details) {
+				break
+			}
+			text, signature, signed := signedDetail(item)
+			if !signed {
+				EachChange(details[j].Get("text"), item.Get("text"), save.Text)
+				EachChange(details[j].Get("summary"), item.Get("summary"), save.Text)
+				continue
+			}
+			restored := tf(text)
+			if err := save.Thinking(signature, restored, text); err != nil {
+				ed.set(details[j].Get("signature"), "")
+			}
+			ed.set(details[j].Get("text"), restored)
+		}
 		calls := is.Get("tool_calls").Array()
 		for j, tc := range was.Get("tool_calls").Array() {
 			if j < len(calls) {
@@ -294,6 +332,9 @@ func DetokenizeChatReply(raw []byte, tf func(string) string, save SaveReply) []b
 				EachChange(calls[j].Get("custom.input"), tc.Get("custom.input"), save.Text)
 			}
 		}
+	}
+	if spliced, err := splice(out, ed.edits); err == nil && ed.err == nil {
+		return spliced
 	}
 	return out
 }
