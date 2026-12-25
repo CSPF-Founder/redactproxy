@@ -1223,12 +1223,12 @@ func projectAlreadyConfiguredFor(addr string) bool {
 		return false
 	}
 	var settings struct {
-		Env map[string]string `json:"env"`
+		Env map[string]any `json:"env"`
 	}
 	if err := json.Unmarshal(data, &settings); err != nil {
 		return false
 	}
-	base := settings.Env["ANTHROPIC_BASE_URL"]
+	base, _ := settings.Env["ANTHROPIC_BASE_URL"].(string)
 	return pointsAt(base, addr)
 }
 
@@ -1628,9 +1628,9 @@ func projectHasMemoryNoteIn(file string) bool {
 // anonymous type that meant repeating the whole field list verbatim, two
 // copies to keep identical for the compiler's sake alone.
 type claudeSecuritySettings struct {
-	DisableRemoteControl  bool              `json:"disableRemoteControl"`
-	SkipWebFetchPreflight bool              `json:"skipWebFetchPreflight"`
-	Env                   map[string]string `json:"env"`
+	DisableRemoteControl  bool           `json:"disableRemoteControl"`
+	SkipWebFetchPreflight bool           `json:"skipWebFetchPreflight"`
+	Env                   map[string]any `json:"env"`
 	Permissions           struct {
 		Deny []string `json:"deny"`
 	} `json:"permissions"`
@@ -1682,12 +1682,22 @@ func missingSecuritySettings() []string {
 		missing = append(missing, "skipWebFetchPreflight: true")
 	}
 	for k, v := range quietEnvDefaults {
-		if settings.Env[k] != v {
+		if !isSwitchedOn(settings.Env[k]) {
 			missing = append(missing, fmt.Sprintf("env.%s = %q", k, v))
 		}
 	}
 	slices.Sort(missing)
 	return missing
+}
+
+// isSwitchedOn reports whether v, an environment value in Claude Code's
+// settings, switches something on, as Claude Code reads it.
+func isSwitchedOn(v any) bool {
+	switch strings.ToLower(fmt.Sprint(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }
 
 // maxMiBFlagValue is the largest value any "size in MiB" flag can take

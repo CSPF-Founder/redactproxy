@@ -194,3 +194,22 @@ func TestWizard_ListenNeedsAHost(t *testing.T) {
 		t.Errorf("%v\n%s", err, out)
 	}
 }
+
+// Claude Code takes a number, and several words for yes, in "env".
+func TestStartupChecks_EnvValues(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	base := `"disableRemoteControl":true,"skipWebFetchPreflight":true,"permissions":{"deny":["` + strings.Join(toolDenyRules, `","`) + `"]}`
+	write(t, ".claude/settings.local.json", `{`+base+`,"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:8787","MAX_THINKING_TOKENS":8000,"DISABLE_TELEMETRY":"true","DISABLE_ERROR_REPORTING":1,
+		"DISABLE_FEEDBACK_COMMAND":true,"CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY":"yes","CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":"1"}}`)
+	if missing := missingSecuritySettings(); len(missing) > 0 {
+		t.Errorf("reported missing: %v", missing)
+	}
+	if !projectAlreadyConfiguredFor("127.0.0.1:8787") {
+		t.Error("not seen as set up")
+	}
+	write(t, ".claude/settings.local.json", `{`+base+`,"env":{"DISABLE_TELEMETRY":"0","DISABLE_ERROR_REPORTING":"false"}}`)
+	if missing := missingSecuritySettings(); len(missing) != len(quietEnvDefaults) {
+		t.Errorf("reported missing: %v", missing)
+	}
+}
