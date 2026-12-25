@@ -566,6 +566,7 @@ func (s *Server) buildUpstreamRequest(r *http.Request, body []byte) (*http.Reque
 		return nil, err
 	}
 	req.Header = r.Header.Clone()
+	dropConnectionHeaders(req.Header)
 	req.Header.Del("Host")
 	// Let the Transport negotiate its own Accept-Encoding and
 	// transparently decompress the response: if the client's own
@@ -737,7 +738,28 @@ func startsLikeJSON(body []byte) bool {
 	return len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[')
 }
 
+// connectionHeaders are about one connection, not about what is sent over
+// it (RFC 9110, 7.6.1), as is every header that Connection names. Each
+// side of this proxy has a connection of its own.
+var connectionHeaders = []string{
+	"Connection", "Upgrade", "HTTP2-Settings", "Keep-Alive", "Proxy-Connection",
+	"TE", "Trailer", "Transfer-Encoding", "Proxy-Authorization", "Proxy-Authenticate",
+}
+
+func dropConnectionHeaders(h http.Header) {
+	for _, v := range h["Connection"] {
+		for name := range strings.SplitSeq(v, ",") {
+			h.Del(strings.TrimSpace(name))
+		}
+	}
+	for _, name := range connectionHeaders {
+		h.Del(name)
+	}
+}
+
 func copyHeader(dst, src http.Header) {
+	src = src.Clone()
+	dropConnectionHeaders(src)
 	for k, vv := range src {
 		for _, v := range vv {
 			dst.Add(k, v)
