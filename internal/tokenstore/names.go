@@ -31,10 +31,9 @@ func (s *Store) indexOwner(o owner) bool {
 	if s.hostNames == nil {
 		s.hostNames, s.mailNames = map[string][]string{}, map[string][]string{}
 	}
-	index, name := s.hostNames, o.real
-	if o.typ == EntityDomain {
-		name, _, _ = strings.Cut(o.real, ".")
-	} else {
+	index := s.hostNames
+	name, _, _ := strings.Cut(o.real, ".")
+	if o.typ == EntityEmailLocal {
 		index, name = s.mailNames, o.real[:strings.LastIndexByte(o.real, '@')]
 	}
 	if slices.Contains(index[name], o.real) {
