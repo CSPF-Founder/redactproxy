@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -95,6 +96,13 @@ func (k *knownValues) current(store *tokenstore.Store) (*regexp.Regexp, map[stri
 	}
 	for v, t := range values {
 		add(v, t)
+		if t == tokenstore.EntityPassword {
+			// In a link a password is encoded. Each spelling has a
+			// placeholder of its own, so that it comes back as it was.
+			for _, other := range urlSpellings(v) {
+				add(other, t)
+			}
+		}
 		if t == tokenstore.EntityPasswordHash && len(v) >= 32 && isHex(v) {
 			// Tools write a hash in either letter case. The other one gets a
 			// placeholder of its own, so that it comes back as it was.
@@ -197,6 +205,30 @@ func (e *Engine) knownValueDetections(text string) []Detection {
 	}
 	return out
 }
+
+// urlSpellings returns the other ways to write a password: decoded, if it is
+// encoded as in a URL, or encoded, all of it or only where a link needs it.
+func urlSpellings(v string) (out []string) {
+	if strings.Contains(v, "%") {
+		if plain, err := url.PathUnescape(v); err == nil && plain != v && utf8.ValidString(plain) {
+			return []string{plain}
+		}
+	}
+	form := url.QueryEscape(v)
+	script := strings.NewReplacer("%21", "!", "%27", "'", "%28", "(", "%29", ")", "%2A", "*").Replace(form) // JavaScript's encodeURIComponent
+	for _, encoded := range []string{form, strings.ReplaceAll(form, "+", "%20"), script, strings.ReplaceAll(script, "+", "%20"), url.PathEscape(v), url.UserPassword("", v).String()[1:]} {
+		for _, s := range []string{encoded, lowerEscapes(encoded)} {
+			if s != v && !slices.Contains(out, s) {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+var percentEscapeRe = regexp.MustCompile(`%[0-9A-F]{2}`)
+
+func lowerEscapes(s string) string { return percentEscapeRe.ReplaceAllStringFunc(s, strings.ToLower) }
 
 func isHex(s string) bool {
 	return strings.Trim(s, "0123456789abcdefABCDEF") == ""
