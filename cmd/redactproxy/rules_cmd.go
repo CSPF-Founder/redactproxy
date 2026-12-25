@@ -5,9 +5,12 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/CSPF-Founder/redactproxy/internal/redact"
@@ -493,13 +496,56 @@ func rulesAdd(args []string, allow bool) error {
 			return nil
 		}
 	}
+	value := ef.fs.Arg(0)
+	if *isDomain && !allow && !*isRegex {
+		domain, err := cleanDomain(value)
+		if err != nil {
+			return err
+		}
+		if domain != value {
+			fmt.Printf("taking %q as %q\n", value, domain)
+		}
+		value = domain
+	}
 	return addRuleValueCore(path, ruleAddRequest{
-		Value:    ef.fs.Arg(0),
+		Value:    value,
 		Allow:    allow,
 		Regex:    *isRegex,
 		IsDomain: *isDomain,
 		Note:     *note,
 	})
+}
+
+// schemeRe is the start of a URL.
+var schemeRe = regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9+.-]*:)?//`)
+
+// cleanDomain returns the domain in what was typed for one: a URL, an email
+// address or "*.acme.com". An error means there is none, and that an entry
+// would match nothing.
+func cleanDomain(typed string) (string, error) {
+	s := strings.TrimSpace(typed)
+	if _, err := netip.ParsePrefix(s); err == nil {
+		return "", fmt.Errorf("%q is a network, not a domain. Nothing was added: IP addresses are found without a rule", typed)
+	}
+	s = schemeRe.ReplaceAllString(s, "")
+	if i := strings.IndexAny(s, "/?#"); i >= 0 {
+		s = s[:i]
+	}
+	s = s[strings.LastIndexByte(s, '@')+1:]
+	if host, port, ok := strings.Cut(s, ":"); ok && strings.Trim(port, "0123456789") == "" {
+		s = host
+	}
+	s = strings.Trim(s, ".")
+	for strings.HasPrefix(s, "*.") {
+		s = strings.TrimLeft(s[1:], ".")
+	}
+	if _, err := netip.ParseAddr(s); err == nil {
+		return "", fmt.Errorf("%q is an address, not a domain. Nothing was added: IP addresses are found without a rule", typed)
+	}
+	if s == "" || strings.ContainsAny(s, " \t*:,;<>()[]{}\"'\\|=%&") || !strings.ContainsFunc(s, unicode.IsLetter) {
+		return "", fmt.Errorf("%q is not a domain, and would match nothing. Nothing was added: type it like acmebank.com, one at a time", typed)
+	}
+	return s, nil
 }
 
 // isShortValue reports a block value of one or two characters.

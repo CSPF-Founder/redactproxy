@@ -1463,6 +1463,20 @@ func promptLines(r *bufio.Reader, prompt, note string, isDomain bool, entries *[
 		fmt.Print("> ")
 		line, err := r.ReadString('\n')
 		line = strings.TrimSpace(line)
+		if isDomain && line != "" {
+			domain, derr := cleanDomain(line)
+			if derr != nil {
+				fmt.Println(derr)
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				continue
+			}
+			if domain != line {
+				fmt.Printf("taking it as %q\n", domain)
+			}
+			line = domain
+		}
 		if line != "" && isShortValue(line) && (err != nil || !confirmShortValue(r, line)) {
 			fmt.Println("not added")
 		} else if line != "" {
