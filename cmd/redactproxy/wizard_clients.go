@@ -258,7 +258,7 @@ func checkZAIKey(key string, plan *zaiPlan) error {
 // reportZAIKeyCheck runs the key check and prints the outcome. A failure
 // is a warning, not a stop: the key may be fine and z.ai briefly down.
 func reportZAIKeyCheck(key string, plan *zaiPlan) {
-	fmt.Println("checking the key with one tiny request to z.ai (no client data)...")
+	fmt.Println("checking the key with one tiny request to z.ai (no sensitive data)...")
 	if err := zaiKeyCheck(key, plan); err != nil {
 		fmt.Printf("WARNING: the key check failed: %v\n", err)
 		if plan != nil && !plan.messages {
@@ -500,7 +500,7 @@ func writeOpenCodeConfig(r *bufio.Reader, cwd string, spec openCodeSpec) (wrote,
 	// text to a search service (Exa, Tavily, ...), not through the
 	// proxy, with the real values the proxy restored in the model's tool
 	// call. Off unless the operator allows it.
-	if promptYesNo(r, "Allow OpenCode's web search? It sends search text, with real client values,\nstraight to a search service (Exa, Tavily, ...), not through this proxy", false) {
+	if promptYesNo(r, "Allow OpenCode's web search? It sends search text, with real, sensitive values,\nstraight to a search service (Exa, Tavily, ...), not through this proxy", false) {
 		if cfg["websearch"] == false {
 			delete(cfg, "websearch")
 		}

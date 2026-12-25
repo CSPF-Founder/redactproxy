@@ -155,7 +155,7 @@ the same source. This page is that list, grouped.
 
 | Category | Detects |
 |---|---|
-| `windows_ad.gpp_cpassword` | Group Policy Preferences `cpassword` values, trivially decryptable via Microsoft's published MS14-025 AES key. |
+| `windows_ad.gpp_cpassword` | Group Policy Preferences `cpassword` values, which anyone can decrypt: Microsoft published the AES key in its MS-GPPREF specification. |
 | `windows_ad.login` | The domain and user name of a Windows login (`ACMEBANK\jdoe`), and both on their own after that. Names that are the same everywhere (administrator, NT AUTHORITY) stay readable. |
 | `windows_ad.machine_account` | `$`-suffixed Active Directory machine/computer account names (e.g. `WORKSTATION01$`) in a `secretsdump.py`/pwdump line. |
 

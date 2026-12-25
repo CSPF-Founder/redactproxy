@@ -178,7 +178,7 @@ const (
 	// "cpassword" XML attribute value: a base64, AES-256-CBC
 	// "encrypted" password that is, in practice, exactly as sensitive as
 	// a plaintext password: Microsoft published the fixed AES key used
-	// for every GPP cpassword value in MS14-025, so any real-world
+	// for every GPP cpassword value in MS-GPPREF, so any real-world
 	// GPP-password-cracking tool decrypts it directly with that same
 	// published key. Fully opaque, same as any other secret-shaped
 	// entity.

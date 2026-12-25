@@ -2667,7 +2667,7 @@ var adMachineAccountDetector = capturedMatchDetector{machineAccountSecretsdumpRe
 // attribute value -- a base64, AES-256-CBC "encrypted" password that is,
 // in practice, exactly as sensitive as a plaintext one: Microsoft
 // published the fixed AES key used for EVERY GPP cpassword value in
-// MS14-025, so any real GPP-password-cracking tool (Get-GPPPassword.ps1,
+// the MS-GPPREF specification, so any real GPP-password-cracking tool (Get-GPPPassword.ps1,
 // gpp-decrypt, etc.) decrypts it directly with that same published key.
 // The "cpassword=" attribute name itself is distinctive enough alone
 // (a fixed, literal XML attribute name that appears in exactly this one

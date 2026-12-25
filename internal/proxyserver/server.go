@@ -334,7 +334,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, jsonwalk.ErrMediaLink) {
 			s.logger.Warn("request blocked: it links to an image or file at an address this proxy would redact", "err", err, "path", r.URL.Path)
-			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: the request links to an image, video, audio or file, and the link holds client data. The provider needs the real link to download it, so it cannot be redacted. Download the file and attach it instead, or `redactproxy rules allow` the host if it is not client data. The link stays in the conversation: start a new one, or rewind to before it")
+			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: the request links to an image, video, audio or file, and the link holds sensitive data. The provider needs the real link to download it, so it cannot be redacted. Download the file and attach it instead, or `redactproxy rules allow` the host if it is not sensitive data. The link stays in the conversation: start a new one, or rewind to before it")
 			return
 		}
 		if err != nil {

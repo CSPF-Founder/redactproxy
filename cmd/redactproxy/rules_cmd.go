@@ -205,8 +205,8 @@ var mediaKinds = map[string]struct {
 	field func(*rules.Config) *string
 }{
 	"attachments": {"File attachments (PDFs and other files the proxy cannot redact)", func(c *rules.Config) *string { return &c.Attachments }},
-	"images":      {"Images (screenshots and pictures, which can show client data)", func(c *rules.Config) *string { return &c.Images }},
-	"video":       {"Video (which can show client data)", func(c *rules.Config) *string { return &c.Video }},
+	"images":      {"Images (screenshots and pictures, which can show sensitive data)", func(c *rules.Config) *string { return &c.Images }},
+	"video":       {"Video (which can show sensitive data)", func(c *rules.Config) *string { return &c.Video }},
 	"audio":       {"Audio (recorded speech, which can name clients and hosts)", func(c *rules.Config) *string { return &c.Audio }},
 }
 

@@ -182,13 +182,13 @@ func TestTokenize_UserContentTextBlock(t *testing.T) {
 }
 
 func TestTokenize_ToolResultStringContent(t *testing.T) {
-	in := []byte(`{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_abc123","content":"Client data: real-target.example is the target"}]}]}`)
+	in := []byte(`{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_abc123","content":"Sensitive data: real-target.example is the target"}]}]}`)
 	out, err := Tokenize(in, markTransform)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := mustPretty(t, out)
-	if !strings.Contains(s, `"content":"TOK:Client data: real-target.example is the target"`) {
+	if !strings.Contains(s, `"content":"TOK:Sensitive data: real-target.example is the target"`) {
 		t.Fatalf("tool_result string content not transformed: %s", s)
 	}
 	if !strings.Contains(s, `"tool_use_id":"toolu_abc123"`) {

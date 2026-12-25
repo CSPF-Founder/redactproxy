@@ -31,7 +31,7 @@ const (
 )
 
 // Base64Warning is shown wherever the category is switched off.
-const Base64Warning = "Client data inside base64 will be sent to the provider as it is."
+const Base64Warning = "Sensitive data inside base64 will be sent to the provider as it is."
 
 // base64Detector stands for the check in the detector list, so that it is
 // a category like any other. It finds nothing itself: the check needs the
@@ -592,6 +592,6 @@ func (e *Engine) SetLogger(l *slog.Logger) { e.logger.Store(l) }
 // warnBase64Cut says, once, that a run was too long to check whole.
 func (e *Engine) warnBase64Cut() {
 	if l := e.logger.Load(); l != nil && !e.base64CutLogged.Swap(true) {
-		l.Warn("a base64 text over 1 MB was checked for client data in its first 1 MB only; the rest was sent unchecked (said once)")
+		l.Warn("a base64 text over 1 MB was checked for sensitive data in its first 1 MB only; the rest was sent unchecked (said once)")
 	}
 }

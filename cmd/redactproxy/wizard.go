@@ -174,7 +174,7 @@ func runWizard(args []string) error {
 		fmt.Println("IMPORTANT: name this folder after an engagement code, not the client. Claude")
 		fmt.Println("Code puts its folder path, and a name built from it, into the system prompt of")
 		fmt.Println("every request. It is checked but not rewritten. With Claude Code the proxy warns")
-		fmt.Println("you and sends it; other agents are refused if client data is found. So if this")
+		fmt.Println("you and sends it; other agents are refused if sensitive data is found. So if this")
 		fmt.Println("folder, or any parent of it, is named after the client, that name IS sent to the")
 		fmt.Println("provider on every request, whatever is in rules.json.")
 	}
@@ -395,7 +395,7 @@ func offerBase64Check(r *bufio.Reader, path string) *bool {
 	fmt.Println("Config files, Kubernetes secrets and PowerShell commands often carry base64.")
 	fmt.Println("When a piece is replaced, the model cannot read it directly, but it can still")
 	fmt.Println("decode it with a shell command.")
-	on := promptYesNo(r, "Check base64 text for client data, and replace it if any is found?",
+	on := promptYesNo(r, "Check base64 text for sensitive data, and replace it if any is found?",
 		!compiled.Disabled[redact.CategoryEncoded] && !compiled.Disabled[base64Category])
 	if !on {
 		fmt.Println("WARNING: " + redact.Base64Warning)

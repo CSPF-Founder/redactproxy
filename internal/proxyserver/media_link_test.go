@@ -75,9 +75,9 @@ func TestProxy_MediaLinkWithClientDataRefused(t *testing.T) {
 				t.Fatalf("status %d, want %d: %s", resp.StatusCode, c.want, answer)
 			}
 			if strings.Contains(sent, "acmecorp") || strings.Contains(sent, "10.20.30.40") {
-				t.Errorf("client data sent: %s", sent)
+				t.Errorf("sensitive data sent: %s", sent)
 			}
-			if c.want == 400 && (sent != "" || !strings.Contains(string(answer), "the link holds client data")) {
+			if c.want == 400 && (sent != "" || !strings.Contains(string(answer), "the link holds sensitive data")) {
 				t.Errorf("sent %q, answered %s", sent, answer)
 			}
 		})

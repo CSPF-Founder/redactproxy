@@ -1583,7 +1583,7 @@ func TestADMachineAccount_OrdinaryUsernameNotClaimed(t *testing.T) {
 
 // TestGPPCPassword_RoundTrip covers a real Group Policy Preferences
 // cpassword value, trivially decryptable via Microsoft's published
-// MS14-025 AES key, so treated as exactly as sensitive as a plaintext
+// AES key (MS-GPPREF), so treated as exactly as sensitive as a plaintext
 // password.
 func TestGPPCPassword_RoundTrip(t *testing.T) {
 	e := newTypesEngine(t)

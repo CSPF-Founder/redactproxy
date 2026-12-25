@@ -76,7 +76,7 @@ func (s *Server) checkSystem(w http.ResponseWriter, r *http.Request, body []byte
 		}
 		return true
 	}
-	s.logger.Warn("request blocked: its system prompt holds client data, and that part of a Messages request is not redacted. Take it out of AGENTS.md or the folder path, use Chat Completions, or start the proxy with --allow-unscanned-system", "found", fresh, "path", r.URL.Path)
-	writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: the system prompt holds client data, and the proxy does not redact that part of a Messages request. The proxy's console lists what was found; for OpenCode it comes from AGENTS.md or the folder path. Remove it, or `redactproxy rules allow` a false match, or use Chat Completions, or start the proxy with --allow-unscanned-system to send it as it is")
+	s.logger.Warn("request blocked: its system prompt holds sensitive data, and that part of a Messages request is not redacted. Take it out of AGENTS.md or the folder path, use Chat Completions, or start the proxy with --allow-unscanned-system", "found", fresh, "path", r.URL.Path)
+	writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: the system prompt holds sensitive data, and the proxy does not redact that part of a Messages request. The proxy's console lists what was found; for OpenCode it comes from AGENTS.md or the folder path. Remove it, or `redactproxy rules allow` a false match, or use Chat Completions, or start the proxy with --allow-unscanned-system to send it as it is")
 	return false
 }

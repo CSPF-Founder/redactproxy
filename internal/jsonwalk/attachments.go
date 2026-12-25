@@ -54,7 +54,7 @@ type Options struct {
 
 // ErrMediaLink is returned, wrapped, when Options.LinkHoldsData stops a
 // request.
-var ErrMediaLink = errors.New("request links to media at an address that holds client data")
+var ErrMediaLink = errors.New("request links to media at an address that holds sensitive data")
 
 // ErrAttachmentBlocked is returned, wrapped, when Options.BlockAttachments
 // stops a request.

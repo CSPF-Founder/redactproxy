@@ -313,7 +313,7 @@ func runProxy(args []string) error {
 	if debugLevel != debuglog.Off {
 		if cwd, cwdErr := os.Getwd(); cwdErr == nil {
 			if insideFolder(cwd, engagementPath) {
-				logger.Warn("debug.log will contain real client values, and --data-dir resolves inside the current working directory. If a coding agent runs from here, it may be able to read this file",
+				logger.Warn("debug.log will contain real, sensitive values, and --data-dir resolves inside the current working directory. If a coding agent runs from here, it may be able to read this file",
 					"debug_log", debugLogPath, "cwd", cwd)
 			}
 		}
@@ -335,7 +335,7 @@ func runProxy(args []string) error {
 			}
 		}()
 		debugLogger = debuglog.New(debugLevel, debugWriter)
-		logger.Info("debug logging enabled, containing real client values", "level", *debugLevelStr, "path", debugLogPath, "rotate_at_mb", *debugLogMaxMB)
+		logger.Info("debug logging enabled, containing real, sensitive values", "level", *debugLevelStr, "path", debugLogPath, "rotate_at_mb", *debugLogMaxMB)
 	}
 
 	store, err := tokenstore.Open(dbPath)
@@ -580,7 +580,7 @@ func runProxy(args []string) error {
 		}
 		if webSearch {
 			fmt.Fprintln(os.Stderr, "NOTE: OpenCode's web search is on in this folder. It sends search text, with")
-			fmt.Fprintln(os.Stderr, "real client values, straight to a search service, not through this proxy.")
+			fmt.Fprintln(os.Stderr, "real, sensitive values, straight to a search service, not through this proxy.")
 		}
 		if ids := openCodeMessagesProviders(ln.Addr().String()); len(ids) > 0 {
 			fmt.Fprintf(os.Stderr, "WARNING: this folder's OpenCode uses the Anthropic Messages API (%s). Its\n", strings.Join(ids, ", "))
@@ -588,7 +588,7 @@ func runProxy(args []string) error {
 			if *allowSystem {
 				fmt.Fprintln(os.Stderr, "with --allow-unscanned-system it is sent whatever it holds.")
 			} else {
-				fmt.Fprintln(os.Stderr, "a request with client data in it is blocked.")
+				fmt.Fprintln(os.Stderr, "a request with sensitive data in it is blocked.")
 			}
 			if slices.Equal(ids, []string{openCodeAnthropicProvider}) {
 				// Claude has no Chat Completions API to switch to.
@@ -1762,7 +1762,7 @@ func checkListenAddr(listen string, allowNonLoopback bool) (exposed bool, err er
 		return false, nil
 	}
 	if !allowNonLoopback {
-		return false, fmt.Errorf("--listen %q is not a loopback address; refusing to bind. This proxy handles real client data and has no authentication, so anyone who can reach it can read that data back. If you really need it reachable from another machine, pass --allow-non-loopback as well and read the warning it prints", listen)
+		return false, fmt.Errorf("--listen %q is not a loopback address; refusing to bind. This proxy handles real, sensitive data and has no authentication, so anyone who can reach it can read that data back. If you really need it reachable from another machine, pass --allow-non-loopback as well and read the warning it prints", listen)
 	}
 	return true, nil
 }

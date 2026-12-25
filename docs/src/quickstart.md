@@ -110,7 +110,7 @@ All default to block. After these comes the question about base64 (see
 Config files, Kubernetes secrets and PowerShell commands often carry base64.
 When a piece is replaced, the model cannot read it directly, but it can still
 decode it with a shell command.
-Check base64 text for client data, and replace it if any is found? [Y/n]
+Check base64 text for sensitive data, and replace it if any is found? [Y/n]
 ```
 
 Keep the media blocked unless you need the agent to read

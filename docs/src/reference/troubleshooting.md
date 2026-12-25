@@ -152,7 +152,7 @@ hand from [Configuring OpenCode](../opencode.md).
 ```text
 WARNING: this folder's OpenCode uses the Anthropic Messages API (zai-coding-plan). Its
 system prompt, with the working directory and the whole AGENTS.md, is not redacted;
-a request with client data in it is blocked.
+a request with sensitive data in it is blocked.
 To have it redacted, run `redactproxy wizard` here and choose Chat Completions.
 ```
 
@@ -319,7 +319,7 @@ which case it is:
   `redactproxy rules images allow`. The attachment stays in the
   conversation and is resent with every request, so start a new
   conversation (or rewind to before it) rather than retrying.
-- **`the link holds client data`**: media is allowed, but the request
+- **`the link holds sensitive data`**: media is allowed, but the request
   gives a link to it instead of the file, and the link names something
   the proxy would redact. Download the file and attach it, or
   `redactproxy rules allow` the host if it is not sensitive data. As above,
@@ -338,7 +338,7 @@ which case it is:
 - **`request body is not valid JSON`** (400): the body is labelled or
   shaped as JSON but does not parse, so it cannot be scanned.
 
-### `the system prompt holds client data`
+### `the system prompt holds sensitive data`
 
 The agent uses the Messages API and put something the proxy would redact
 into its system prompt, which the proxy never changes. The proxy's

@@ -262,7 +262,7 @@ func checkText(text string, compiled *rules.Compiled, diff bool, out, info io.Wr
 			_, _ = fmt.Fprintf(info, "  %-20s %d\n", t, counts[t])
 		}
 	}
-	_, _ = fmt.Fprintln(info, "Read the text for client data that is still there: only what a detector or a rule")
+	_, _ = fmt.Fprintln(info, "Read the text for sensitive data that is still there: only what a detector or a rule")
 	_, _ = fmt.Fprintln(info, "finds is replaced. The placeholders differ from the ones a running proxy uses.")
 	return len(types) > 0, nil
 }

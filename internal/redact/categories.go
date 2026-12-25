@@ -48,7 +48,7 @@ func DefaultCategorizedDetectors() []CategorizedDetector {
 		{hashDetector{}, "secrets", "password_hash", "Password hashes (MD5/NTLM/SHA-1/SHA-256), only when labeled by a nearby keyword, in an LM:NT pair, after a pass-the-hash flag (-H, -hashes) after DOMAIN\\user:, NetNTLMv1/v2 responses (user::DOMAIN:...), and crypt(3) hashes ($2b$, $1$, $5$, $6$, $y$, $argon2, $apr1$, $P$, $krb5tgs$, $DCC2$, MySQL, SQL Server). A cracked password written after a hash, as hashcat --show writes it (hash:password, an NT/MD5 hash alone on its line included), is replaced too."},
 		{adMachineAccountDetector, "windows_ad", "machine_account", "$-suffixed Active Directory machine/computer account names (e.g. \"WORKSTATION01$\") in a secretsdump.py/pwdump line."},
 		{windowsLoginDetector{}, "windows_ad", "login", "The domain and user name of a Windows login (ACMEBANK\\jdoe), and both on their own after that. Names that are the same everywhere (administrator, NT AUTHORITY) stay readable."},
-		{gppCPasswordDetector, "windows_ad", "gpp_cpassword", "Group Policy Preferences \"cpassword\" values, trivially decryptable via Microsoft's published MS14-025 AES key."},
+		{gppCPasswordDetector, "windows_ad", "gpp_cpassword", "Group Policy Preferences \"cpassword\" values, which anyone can decrypt: Microsoft published the AES key in its MS-GPPREF specification."},
 		{aadhaarDetector{}, "india_pii", "aadhaar", "Indian Aadhaar numbers (12-digit, Verhoeff-checksum validated)."},
 		{panDetector{}, "india_pii", "pan", "Indian PAN numbers (Permanent Account Number, 10-character alphanumeric)."},
 		{cardDetector{}, "financial", "card", "Payment card numbers: a known issuer's prefix and length, and a valid check digit (Luhn)."},
