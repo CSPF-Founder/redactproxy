@@ -85,6 +85,7 @@ type Server struct {
 	blockVideo       atomic.Bool
 	blockAudio       atomic.Bool
 	system           systemCheck
+	fields           fieldCheck
 }
 
 // SetBlockVideo sets whether a request carrying a video is refused (see
@@ -349,6 +350,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.warnThinkingLeftOut(reqBody)
 		}
 		// After the walk, so that a value learned from the messages counts.
+		if !chat {
+			s.checkFields(r, reqBody)
+		}
 		if !chat && !s.checkSystem(w, r, reqBody) {
 			return
 		}

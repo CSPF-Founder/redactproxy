@@ -259,7 +259,8 @@ Besides that:
   name.
 
 Any other top-level field, such as one from a newer API feature, has its
-text scanned.
+text scanned. An unknown field inside the parts above is sent as it is; if
+it holds something the proxy would redact, the console says so once.
 
 ### Chat Completions
 
