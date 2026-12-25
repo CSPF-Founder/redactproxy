@@ -17,6 +17,7 @@ type needKind byte
 const (
 	needDomain needKind = 'd' // a domain with this first label
 	needMail   needKind = 'm' // an email address of this name
+	needUser   needKind = 'u' // a user of this name, or an address
 )
 
 // need is the name a match needs. A match that stays without it as well has
@@ -41,6 +42,9 @@ func (o owners) add(real string, typ tokenstore.EntityType) {
 	if at := strings.LastIndexByte(real, '@'); typ == tokenstore.EntityEmailLocal && at >= 0 {
 		o.put(needMail, real[:at], real)
 	}
+	if typ == tokenstore.EntityWinUser {
+		o.put(needUser, strings.ToLower(real), real)
+	}
 }
 
 func (o owners) put(kind needKind, name, real string) {
@@ -51,6 +55,20 @@ func (o owners) put(kind needKind, name, real string) {
 
 // ownerOf returns the known value name belongs to.
 func (e *Engine) ownerOf(kind needKind, name string, inText owners) (string, bool) {
+	if kind == needUser {
+		if _, typ := e.known.current(e.store); typ[anyCase+name] == tokenstore.EntityWinUser {
+			return name, true
+		}
+		for _, spelling := range letterCases(name) {
+			if t, ok := e.store.LabelOnlyType(spelling); ok && t == tokenstore.EntityWinUser {
+				return spelling, true
+			}
+		}
+		if real, ok := inText[string(needUser)+name]; ok {
+			return real, true
+		}
+		kind = needMail
+	}
 	stored, typ := e.store.DomainsNamed, tokenstore.EntityDomain
 	if kind == needMail {
 		stored, typ = e.store.AddressesOf, tokenstore.EntityEmailLocal
@@ -141,6 +159,9 @@ func (e *Engine) needMetNow(key string) bool {
 
 // with returns d as it is once name is known, as a part of real.
 func (d Detection) with(name, real string) Detection {
+	if d.need.kind == needUser {
+		return d
+	}
 	if d.need.kind == needMail {
 		// The name of the address has the address's placeholder. In another
 		// letter case it has its own, so that it comes back as it was.
@@ -150,6 +171,37 @@ func (d Detection) with(name, real string) Detection {
 		return d
 	}
 	return d.withTenantHidden(name)
+}
+
+// --- the hash of a user -----------------------------------------------------
+
+// userBeforeRe is a name at the end of a text.
+var userBeforeRe = regexp.MustCompile(`(?:^|[^\w.$-])([A-Za-z][\w.$-]{1,63})$`)
+
+// userHashes finds what is a password's hash if the name before it is a
+// user's, and a checksum if not.
+func userHashes(text string) (out []Detection) {
+	const digits = 32
+	for from := 0; ; {
+		i := strings.IndexByte(text[from:], ':')
+		if i < 0 {
+			return out
+		}
+		start := from + i + 1
+		from = start
+		end := start + digits
+		if end > len(text) || !isHex(text[start:end]) || end < len(text) && isAlnumByte(text[end]) {
+			continue
+		}
+		before := text[max(0, start-66) : start-1]
+		m := userBeforeRe.FindStringSubmatch(before)
+		if m == nil || len(m[0]) == len(before) && len(before) < start-1 {
+			continue // no name, or one that is longer
+		}
+		d := simpleDetection(start, end, text[start:end], tokenstore.EntityPasswordHash)
+		d.need = &need{kind: needUser, names: []string{strings.ToLower(m[1])}}
+		out = append(out, d)
+	}
 }
 
 // --- the name of an email address on its own --------------------------------

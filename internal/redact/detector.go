@@ -2603,7 +2603,7 @@ var (
 type hashDetector struct{}
 
 func (hashDetector) Detect(text string) ([]Detection, error) {
-	var out []Detection
+	out := userHashes(text)
 	claim := func(start, end int) {
 		val := text[start:end]
 		if strings.HasPrefix(val, tokenstore.TokenPasswordHashPrefix) {
