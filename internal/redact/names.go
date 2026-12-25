@@ -26,6 +26,8 @@ type need struct {
 	kind   needKind
 	names  []string // in small letters; the first that is known counts
 	orElse bool
+	// address is set on a name that has a mail host behind it.
+	address bool
 }
 
 // needKey starts a kept value that is a kind and a name.
@@ -164,8 +166,9 @@ func (d Detection) with(name, real string) Detection {
 	}
 	if d.need.kind == needMail {
 		// The name of the address has the address's placeholder. In another
-		// letter case it has its own, so that it comes back as it was.
-		if d.Lookups[0].Real == name {
+		// letter case it has its own, so that it comes back as it was; an
+		// address is stored in small letters.
+		if d.need.address || d.Lookups[0].Real == name {
 			d.Lookups = []lookup{{Real: real, Type: tokenstore.EntityEmailLocal}}
 		}
 		return d
@@ -244,7 +247,7 @@ func mailNames(text string) (out []Detection) {
 			continue
 		}
 		d := simpleDetection(start, end, written, tokenstore.EntityEmailLocal)
-		d.need = &need{kind: needMail, names: []string{name}}
+		d.need = &need{kind: needMail, names: []string{name}, address: mailHostRe.MatchString(text[end:min(len(text), end+256)])}
 		out = append(out, d)
 	}
 }
@@ -263,9 +266,6 @@ func standsAsName(text string, start, end int) bool {
 	}
 	if text[end] == '.' && end+1 < len(text) && (isAlnumByte(text[end+1]) || text[end+1] == '.') {
 		return false
-	}
-	if text[end] == '@' && mailHostRe.MatchString(text[end:min(len(text), end+256)]) {
-		return false // a whole address, which is replaced as one
 	}
 	rest := strings.TrimLeft(text[end:min(len(text), end+8)], " \t")
 	return rest == "" || rest[0] != '(' && rest[0] != '='

@@ -9,7 +9,7 @@ import (
 func TestMailName_KnownAddress(t *testing.T) {
 	for _, f := range []string{
 		"/home/jane.roe/", `C:\Users\jane.roe\`, `{"p":"C:\\Users\\jane.roe\\x"}`, "user jane.roe", "login jane.roe, ok", "jane.roe", "(jane.roe)", "owner: jane.roe.", "%2Fhome%2Fjane.roe%2F", `"a\njane.roe\nb"`, "ssh jane.roe@10.20.4.11", "Jane.Roe logged in", "JANE.ROE",
-		"+jane.roe", "jane.roe's files", "jane.roe:x:1001",
+		"+jane.roe", "jane.roe's files", "jane.roe:x:1001", "<jane.roe@iki.fi>",
 	} {
 		unchanged(t, strings.ReplaceAll(f, "@10.20.4.11", "@host"))
 		for _, known := range []string{"mail jane.roe@acmebank.com now", "mail jane.roe@gmail.com now"} {
@@ -34,7 +34,7 @@ func TestMailName_KnownAddress(t *testing.T) {
 	}
 	for _, c := range [][2]string{
 		{"jane.roe", "jane.roe(x)"}, {"jane.roe", "jane.roe ()"}, {"jane.roe", "jane.roe=1"}, {"jane.roe", "jane.roe = 1"}, {"jane.roe", "x.jane.roe"}, {"jane.roe", "jane.roe.x"}, {"jane.roe", "jane.roe.example.com"}, {"jane.roe", "jane.roes"}, {"jane.roe", "xjane.roe"},
-		{"jane.roe", "jane.roe_x"}, {"jane.roe", "jane.roe-x"}, {"jane.roe", "jane.roe2"}, {"jane.roe", "$jane.roe"}, {"jane.roe", "jane.roe@example.com"},
+		{"jane.roe", "jane.roe_x"}, {"jane.roe", "jane.roe-x"}, {"jane.roe", "jane.roe2"}, {"jane.roe", "$jane.roe"},
 		{"john.doe", "john.doe"}, {"first.last", "first.last"}, {"your.name", "your.name"}, {"config.value", "config.value"}, {"open.file.name", "open.file.name"},
 		{"1234", "1234"}, {"test3", "test3"}, {"i18n", "i18n"}, {"addr2", "addr2"}, {"local_part", "local_part"}, {"jdoe", "jdoe"}, {"j.roe", "j.roe"}, {"jane.roe2", "jane.roe2"},
 	} {
