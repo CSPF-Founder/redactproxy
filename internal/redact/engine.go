@@ -589,6 +589,15 @@ func (e *Engine) domainBackstopPass(text string) (string, error) {
 	if len(dets) == 0 {
 		return text, nil
 	}
+	// A password that has the domain in it is replaced whole, by the main
+	// pass. With the domain in it replaced, the rest of it would be left.
+	all, err := e.allDetections(text)
+	if err != nil {
+		return "", err
+	}
+	all, _ = e.settle(e.filterAlreadyTokenized(all, text), nil)
+	secrets := slices.DeleteFunc(resolveOverlaps(all), func(d Detection) bool { return isHostType(d.Lookups[0].Type) })
+	dets = slices.DeleteFunc(dets, func(d Detection) bool { return overlapsAny(secrets, d.Start, d.End) })
 	return e.applyDetections(text, resolveOverlaps(dets))
 }
 

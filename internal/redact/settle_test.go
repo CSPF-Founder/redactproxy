@@ -40,3 +40,23 @@ func TestSettle_DecliningMatchHidesNothing(t *testing.T) {
 		t.Errorf("sent as %q", out)
 	}
 }
+
+// --domain values sit inside other hosts. A secret with one in it is still
+// one secret.
+func TestDomainRule_CutsNoSecret(t *testing.T) {
+	for _, tt := range []struct{ text, gone, stay string }{
+		{"password=x9-acmecorp.com-Winter2024!", "Winter2024", "password="},
+		{"password: www.acmecorp.com.Winter2024!", "Winter2024", "password: "},
+		{"https://bob:S3cretPass99@www.acmecorp.com.edgekey.net/", "S3cretPass99", "https://bob:"},
+		{"https://bob:x-acmecorp.com-9Z@www.acmecorp.com.edgekey.net/", "9Z", "https://bob:"},
+		{"dig www.acmecorp.com.edgekey.net", "acmecorp", "dig www."},
+	} {
+		e, _ := newTestEngine(t)
+		forced := map[string]bool{"acmecorp.com": true}
+		e.SetDetectors(append(FilterDetectors(DefaultCategorizedDetectorsWithForcedDomains(forced), nil), NewDomainBackstop(forced)))
+		out := hidden(t, e, tt.text)
+		if strings.Contains(out, tt.gone) || strings.Contains(out, "acmecorp") || !strings.HasPrefix(out, tt.stay) {
+			t.Errorf("%q was sent as %q", tt.text, out)
+		}
+	}
+}
