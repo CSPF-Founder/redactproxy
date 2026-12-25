@@ -690,6 +690,11 @@ func (e *engagementFlags) parseExisting(args []string, remember bool, fileFor fu
 	if err := e.fs.Parse(args); err != nil {
 		return "", "", err
 	}
+	if !remember && e.fs.NArg() > 0 {
+		// Go stops reading options at the first other word, so what comes
+		// after it would be left out without a word.
+		return "", "", fmt.Errorf("%s takes no %q; give only options", e.fs.Name(), e.fs.Arg(0))
+	}
 	engagement, err = resolveEngagementFor(*e.engagement, false)
 	if err != nil {
 		return "", "", err

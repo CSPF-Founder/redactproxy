@@ -284,7 +284,7 @@ func runWizard(args []string) error {
 		start += " --data-dir " + shellWord(*dataDir)
 	}
 	fmt.Println("  " + start)
-	fmt.Printf("(this folder now remembers engagement %s, so there's no need to pass --engagement again from here)\n", engagement)
+	fmt.Println(markerNote(engagement))
 	if client.claudeCode() {
 		if wroteSettings {
 			fmt.Println("Then just run `claude` in this folder; it'll pick up the proxy automatically.")
@@ -1489,6 +1489,19 @@ func promptLines(r *bufio.Reader, prompt, note string, isDomain bool, entries *[
 	}
 	fmt.Println()
 	return n
+}
+
+// markerNote says whether the folder's marker holds engagement, which it does
+// not if it could not be written.
+func markerNote(engagement string) string {
+	name, ok, err := engagementFromMarker()
+	switch {
+	case err == nil && ok && name == engagement:
+		return fmt.Sprintf("(this folder now remembers engagement %s, so there's no need to pass --engagement again from here)", engagement)
+	case err == nil && ok:
+		return fmt.Sprintf("WARNING: this folder still remembers engagement %q, since %s could not be written. Pass --engagement %s to every command here, or the rules you just added do not apply", name, engagementMarkerFile, engagement)
+	}
+	return fmt.Sprintf("WARNING: %s could not be written, so this folder does not remember its engagement. Pass --engagement %s to every command here", engagementMarkerFile, engagement)
 }
 
 // addNewBlockEntries appends entries to cfg's block list, skipping a

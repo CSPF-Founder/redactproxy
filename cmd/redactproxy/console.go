@@ -89,6 +89,9 @@ func stdinIsTerminal() bool {
 	if err != nil {
 		return false
 	}
+	if null, err := os.Stat(os.DevNull); err == nil && os.SameFile(info, null) {
+		return false // a character device too, with nobody at it
+	}
 	return info.Mode()&os.ModeCharDevice != 0
 }
 
@@ -138,6 +141,9 @@ func (c coloredWarnWriter) Write(p []byte) (int, error) {
 
 func handleConsoleLine(store *tokenstore.Store, engagement, dbPath, rulesPath, line string) {
 	fields := strings.Fields(line)
+	if fields[0] == "tokens" && len(fields) > 1 && (fields[1] == "remove" || fields[1] == "show") {
+		fields = fields[1:] // as it is typed in a shell
+	}
 	switch fields[0] {
 	case "show", "tokens":
 		if err := printTokens(store, engagement, dbPath); err != nil {
