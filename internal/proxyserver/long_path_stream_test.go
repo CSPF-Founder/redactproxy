@@ -1,6 +1,7 @@
 package proxyserver
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -56,6 +57,9 @@ func TestTextStream_OwnFormInLongPath(t *testing.T) {
 		{"underscores, another host", "10.1.2.61", func(s string) string { return underscores(otherHost(s)) }},
 		{"reverse zone", "10.1.2.61", reverseZone},
 		{"MAC with dashes", "00:50:56:a1:b2:c3", dashes},
+		{"MAC without leading zeros", "00:50:56:a1:b2:c3", func(s string) string {
+			return regexp.MustCompile(`(^|:)0`).ReplaceAllString(s, "$1")
+		}},
 		{"MAC in capitals", "00:50:56:a1:b2:c3", strings.ToUpper},
 		{"phone with dots", "415-732-2671", func(s string) string { return strings.ReplaceAll(s, "-", ".") }},
 		{"phone with dashes", "+91 98450 12345", func(s string) string { return strings.ReplaceAll(s, " ", "-") }},

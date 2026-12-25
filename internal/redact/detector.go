@@ -2994,6 +2994,7 @@ func (macDetector) Detect(text string) ([]Detection, error) {
 	for _, loc := range macRe.FindAllStringIndex(text, -1) {
 		add(loc[0], loc[1], false)
 	}
+	out = append(out, shortMACs(text)...)
 	for _, loc := range dashedMACRe.FindAllStringIndex(text, -1) {
 		if loc[0] > 0 && text[loc[0]-1] == '-' || loc[1] < len(text) && text[loc[1]] == '-' {
 			continue // a longer run: a fingerprint, a serial number
@@ -3008,6 +3009,51 @@ func (macDetector) Detect(text string) ([]Detection, error) {
 		add(loc[0], loc[1], true) // the shape of many numbers in tables
 	}
 	return out, nil
+}
+
+// shortMACRe is what macOS and BSD print: no leading zeros.
+var shortMACRe = regexp.MustCompile(`[0-9A-Fa-f]{1,2}(?::[0-9A-Fa-f]{1,2}){5}`)
+
+// shortMACCueRe is what stands before one in "arp -a" and ifconfig.
+var shortMACCueRe = regexp.MustCompile(`(?i)\b(?:at|ether)[ \t]+$`)
+
+func shortMACs(text string) (out []Detection) {
+	if !strings.Contains(text, ":") {
+		return nil
+	}
+	for _, loc := range shortMACRe.FindAllStringIndex(text, -1) {
+		start, end := loc[0], loc[1]
+		written := text[start:end]
+		if len(written) == 17 || !standsAsShortMAC(text, start, end) {
+			continue // macRe has the full ones
+		}
+		mac, ok := canonicalMAC(written)
+		if !ok || strings.HasPrefix(mac, tokenstore.TokenMACPrefix) {
+			continue
+		}
+		d := simpleDetection(start, end, mac, tokenstore.EntityMAC)
+		d.Format = func(tokens []string) string { return writeMACLike(tokens[0], written) }
+		if writeMACLike(mac, written) != written {
+			// Only some zeros left out: it would not come back like that.
+			d.Lookups = append(d.Lookups, lookup{Real: written, Type: tokenstore.EntityCustomBlock})
+			d.Format = func(tokens []string) string { return tokens[1] }
+		}
+		// Digits alone may be a time or a ratio, letters alone a list.
+		if strings.Trim(written, "0123456789:") == "" || strings.Trim(written, "abcdefABCDEF:") == "" {
+			d.PreserveIfUnknown = !shortMACCueRe.MatchString(text[max(0, start-12):start])
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// standsAsShortMAC reports whether nothing next to text[start:end] makes it
+// a part of something longer, an IPv6 address or a fingerprint.
+func standsAsShortMAC(text string, start, end int) bool {
+	if start > 0 && (text[start-1] == ':' || isAlnumByte(text[start-1]) && !afterEscape(text, start)) {
+		return false
+	}
+	return end == len(text) || text[end] != ':' && !isAlnumByte(text[end])
 }
 
 // dashedMACRe is Windows' form, ciscoMACRe that of Cisco's devices.
@@ -3030,6 +3076,15 @@ func lineAround(text string, start, end, n int) string {
 // canonicalMAC returns a MAC address in lower case with colons, and false
 // for the broadcast and all-zero ones, which name no device.
 func canonicalMAC(written string) (string, bool) {
+	if len(written) < 17 && strings.Count(written, ":") == 5 {
+		groups := strings.Split(written, ":")
+		for i, g := range groups {
+			if len(g) == 1 {
+				groups[i] = "0" + g
+			}
+		}
+		written = strings.Join(groups, "")
+	}
 	digits := strings.ToLower(strings.NewReplacer(":", "", "-", "", ".", "").Replace(written))
 	if len(digits) != 12 || strings.Trim(digits, "0") == "" || strings.Trim(digits, "f") == "" {
 		return "", false
@@ -3046,6 +3101,14 @@ func writeMACLike(mac, like string) string {
 	case strings.Contains(like, "."):
 		d := strings.ReplaceAll(mac, ":", "")
 		mac = d[:4] + "." + d[4:8] + "." + d[8:]
+	case len(like) < len(mac): // without leading zeros
+		groups := strings.Split(mac, ":")
+		for i, g := range groups {
+			if g[0] == '0' {
+				groups[i] = g[1:]
+			}
+		}
+		mac = strings.Join(groups, ":")
 	}
 	if like != strings.ToLower(like) && like == strings.ToUpper(like) {
 		return strings.ToUpper(mac)

@@ -132,7 +132,7 @@ func (s *allowSet) covers(d Detection, written string) bool {
 			}
 		}
 		written = addr.String()
-	case tokenstore.EntityPhone, tokenstore.EntityIntlPhone, tokenstore.EntityAadhaar, tokenstore.EntityCard, tokenstore.EntityIBAN, tokenstore.EntitySSN:
+	case tokenstore.EntityPhone, tokenstore.EntityIntlPhone, tokenstore.EntityAadhaar, tokenstore.EntityCard, tokenstore.EntityIBAN, tokenstore.EntitySSN, tokenstore.EntityMAC:
 		if s.forms[d.Lookups[0].Real] {
 			return true
 		}
@@ -1325,12 +1325,12 @@ func (e *Engine) detokenizeEscapedDots(text string) string {
 // and in either letter case.
 var macTokenCore = boundaryCore{re: regexp.MustCompile(`(?i)02(?::00:00:[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}|-00-00-[0-9a-f]{2}-[0-9a-f]{2}-[0-9a-f]{2}|00\.00[0-9a-f]{2}\.[0-9a-f]{4})`), boundary: true, end: true}
 
+// shortMACTokenRe is one without leading zeros; see shortMACs.
+var shortMACTokenRe = regexp.MustCompile(`2:0:0(?::[0-9a-fA-F]{1,2}){3}`)
+
 // detokenizeMACs restores MAC addresses, written as the placeholder is.
 func (e *Engine) detokenizeMACs(text string, dbg *debuglog.Logger) string {
-	if !strings.Contains(text, "02:00:00:") && !strings.Contains(text, "02-00-00-") && !strings.Contains(text, "0200.00") {
-		return text
-	}
-	return replaceSpans(text, coreMatches(macTokenCore, text), func(m string) string {
+	restore := func(m string) string {
 		mac, _ := canonicalMAC(m)
 		real, ok := e.store.LookupReal(mac)
 		if !ok {
@@ -1339,7 +1339,20 @@ func (e *Engine) detokenizeMACs(text string, dbg *debuglog.Logger) string {
 		real = writeMACLike(real, m)
 		dbg.Replacement("detokenize", "mac", real, m)
 		return real
-	})
+	}
+	if strings.Contains(text, "02:00:00:") || strings.Contains(text, "02-00-00-") || strings.Contains(text, "0200.00") {
+		text = replaceSpans(text, coreMatches(macTokenCore, text), restore)
+	}
+	if strings.Contains(text, "2:0:0:") {
+		var spans []tokenSpan
+		for _, loc := range shortMACTokenRe.FindAllStringIndex(text, -1) {
+			if standsAsShortMAC(text, loc[0], loc[1]) {
+				spans = append(spans, tokenSpan{from: loc[0], start: loc[0], end: loc[1]})
+			}
+		}
+		text = replaceSpans(text, spans, restore)
+	}
+	return text
 }
 
 func (e *Engine) detokenizeText(text string) string {
@@ -1413,7 +1426,7 @@ var defangedTailRe = regexp.MustCompile(`(?:` + regexp.QuoteMeta(tokenstore.Toke
 // is then on its own, as a wildcard, with dashes, for another host of a
 // known network, or a number with other separators.
 var ownFormRes = []*regexp.Regexp{
-	escapedDotRunCore.re, ipNetworkWildcardCore.re, ipNetworkDashedTokenCore.re, ipv6TokenCandidateRe, macTokenCore.re, domainTokenCore.re,
+	escapedDotRunCore.re, ipNetworkWildcardCore.re, ipNetworkDashedTokenCore.re, ipv6TokenCandidateRe, macTokenCore.re, shortMACTokenRe, domainTokenCore.re,
 	emailLocalTokenCore.re, upperEmailLocalCore.re, upperDomainTokenCore.re, ldapTokenRe, usPlaceholderRe, intlPlaceholderRe, aadhaarPlaceholderRe,
 	ipv4FormTokenRe, underscoreTokenRe, reverseZoneTokenRe, cardPlaceholderRe, ibanPlaceholderRe, ukPlaceholderRe,
 }
