@@ -61,6 +61,11 @@ func wordSet(s string) map[string]bool {
 	return m
 }
 
+var (
+	// fileEndRe is a name with the ending of a file. "john.smith" has none.
+	fileEndRe = regexp.MustCompile(`(?i)\.(?:exe|dll|sys|com|scr|msi|cpl|ocx|drv|lnk|inf|cab|cat|pdb|lib|obj|so|bin|dat|bat|cmd|ps[12]|psm1|psd1|ps1xml|vb[aes]?|vbs|wsf|hta|js[xmp]?|jse|mjs|ts[xv]?|py[cwd]?|rb|pl|pm|go|rs|lua|sh|bash|[chors]|cc|cpp|cxx|hh|hpp|hxx|inl|rc|def|asm|idl|cs|cshtml|csproj|vb(?:proj|html)|vcxproj|props|targets|sln|resx?|resources|java|jar|class|war|kt|swift|php\d?|phtml|inc|aspx?|as[hcm]x|html?|s?css|less|json|xml|xsd|xslt?|ya?ml|toml|ini|cfg|conf|config|reg|properties|env|txt|log|md|rst|csv|rtf|pdf|docx?|docm|xls[xmb]?|ppt[xm]?|msg|eml|pst|ost|vsdx?|zip|gz|tgz|tar|bz2|xz|7z|rar|iso|img|vhdx?|vmdk|vmx|png|jpe?g|gif|bmp|ico|svg|webp|tiff?|mp[34]|wav|avi|mkv|ttf|sql|db|db3|sqlite3?|mdb|accdb|mdf|ldf|bak|tmp|temp|old|orig|swp|kdbx?|pfx|p12|pem|key|crt|cer|csr|der|pub|ppk|rdp|evtx?|etl|dmp|mdmp|hiv|hive|dit|sav|save|pcap(?:ng)?|cap|nmap|gnmap|nessus|out|lst|list|dic|hash(?:es)?|ntds|yar|yara|mof|admx|adml|pol|aas|theme|manifest|mui|pf|job)$`)
+)
+
 // loginProof is how a login is shown to be one.
 type loginProof int
 
@@ -137,7 +142,7 @@ func standsAsLogin(text string, m []int) bool {
 			return false
 		}
 	}
-	return !isWrittenBreak(text, m, byForm) && !fileNameRe.MatchString(text[m[6]:m[7]])
+	return !isWrittenBreak(text, m, byForm) && !fileEndRe.MatchString(strings.TrimRight(text[m[6]:m[7]], ".-"))
 }
 
 // endsWritten reports whether rest, from a backslash on, is a written line

@@ -55,3 +55,19 @@ func TestWindowsLogin_NameLikeAnEscape(t *testing.T) {
 		`"Login: JSMITH\npassword: "`, `"-u username\nother"`, `"TITLE\ntext here"`, `"SECTION\n\tname"`, `"SELECT\n  id"`, `"HELLO\nworld"`, `"AELOG\nbarcode"`, `ACMELOG\tbarcode`,
 	)
 }
+
+func TestWindowsLogin_FirstAndLastName(t *testing.T) {
+	for text, user := range map[string]string{
+		`ACMEBANK\john.smith logged on to WS01`: "smith",
+		`ACMEBANK\jane.roe logged on`:           "roe",
+		`ACMEBANK\jane.roe.`:                    "roe",
+		`acmebank.com\john.smith added`:         "smith",
+		`User: ACMEBANK\john.smith`:             "smith",
+		`ACMEBANK\John logged on`:               "john",
+		`use ACMEBANK\jdoe to log on`:           "jdoe",
+		`ACMEBANK\JaneRoe`:                      "janeroe",
+	} {
+		loginHidden(t, text, "acmebank", user)
+	}
+	unchanged(t, `TOOLS\mimikatz.exe`, `LOOT\hashes.txt`, `see LOOT\hashes.txt.`, `SCRIPTS\run.ps1`, `BINARIES\helper.dll`, `LOOT\backup.tar.gz`, `PROJ\main.cpp`, `LOOT\traffic.pcapng`)
+}
