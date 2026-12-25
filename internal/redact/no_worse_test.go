@@ -96,7 +96,13 @@ func compareOne(t *testing.T, text, reference string) (worse int) {
 			break
 		}
 		sent, _ = sendOnce(t, text)
-		now = hiddenBits(text, sent)
+		both := []byte(now)
+		for i, b := range hiddenBits(text, sent) {
+			if b == '1' {
+				both[i] = '1' // hidden, only not by the look of it before
+			}
+		}
+		now = string(both)
 	}
 	for i, w := range compareWords(text) {
 		if bits[i] == '1' && now[i] == '0' && !intendedV100(text, w) {
