@@ -470,26 +470,28 @@ func TestOfferOpenCodeSettings_KeyAcrossSwitches(t *testing.T) {
 	}
 }
 
-func TestOpenCodeZAIThroughProxy(t *testing.T) {
-	dir := t.TempDir()
-	if openCodeZAIThroughProxy(dir, "127.0.0.1:8787") {
-		t.Fatal("no file, no match")
-	}
-	write := func(s string) {
-		if err := os.WriteFile(filepath.Join(dir, "opencode.json"), []byte(s), 0o600); err != nil {
+func TestOpenCodeFits(t *testing.T) {
+	const addr, manual = "127.0.0.1:8787", "https://llm.acmebank.com"
+	for _, tt := range []struct {
+		config           string
+		claude, zai, own bool
+	}{
+		{`{}`, true, true, true},
+		{`{"provider":{"anthropic":{"options":{"baseURL":"http://127.0.0.1:8787/v1"}}}}`, true, false, false},
+		{`{"provider":{"zai":{"options":{"baseURL":"http://127.0.0.1:8787/api/paas/v4"}}}}`, false, true, false},
+		{`{"provider":{"zai-coding-plan":{"options":{"baseURL":"http://127.0.0.1:8787/api/coding/paas/v4"}}}}`, false, true, false},
+		{`{"provider":{"acme":{"options":{"baseURL":"http://127.0.0.1:8787/v1"}}}}`, false, false, true},
+		{`{"provider":{"zai":{"options":{"baseURL":"http://127.0.0.1:9999/api/paas/v4"}}}}`, true, true, true},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "opencode.json"), []byte(tt.config), 0o600); err != nil {
 			t.Fatal(err)
 		}
-	}
-	write(`{"provider":{"anthropic":{"options":{"baseURL":"http://127.0.0.1:8787/v1"}}}}`)
-	if openCodeZAIThroughProxy(dir, "127.0.0.1:8787") {
-		t.Fatal("a hand-made Anthropic provider is not a z.ai one")
-	}
-	write(`{"provider":{"zai":{"options":{"baseURL":"http://127.0.0.1:8787/api/paas/v4"}}}}`)
-	if !openCodeZAIThroughProxy(dir, "127.0.0.1:8787") {
-		t.Fatal("expected a match")
-	}
-	if openCodeZAIThroughProxy(dir, "127.0.0.1:9000") {
-		t.Fatal("another listen address must not match")
+		for upstream, want := range map[string]bool{"": tt.claude, zaiUpstreamURL: tt.zai, manual: tt.own} {
+			if got := openCodeFits(nil, dir, addr, upstream); got != want {
+				t.Errorf("%s fits %q: %v", tt.config, upstream, got)
+			}
+		}
 	}
 }
 
@@ -882,7 +884,7 @@ func TestSaveUpstreamAfterAgents(t *testing.T) {
 	up := filepath.Join(t.TempDir(), "upstream.txt")
 	save := func(claude, oc bool) string {
 		captureStdout(t, func() {
-			if err := saveUpstreamAfterAgents(up, zaiUpstreamURL, "", dir, addr, claude, oc); err != nil {
+			if _, err := saveUpstreamAfterAgents(up, zaiUpstreamURL, "", dir, addr, claude, oc); err != nil {
 				t.Fatal(err)
 			}
 		})

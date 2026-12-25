@@ -628,29 +628,52 @@ func migrateLegacyZAIClaudeBaseURL(cwd, listen string) {
 	fmt.Printf("updated env.ANTHROPIC_BASE_URL in %s to http://%s%s, to match the new upstream\n", path, listen, zaiAnthropicPath)
 }
 
-// openCodeZAIThroughProxy reports whether cwd's OpenCode config has one of
-// the z.ai providers the wizard writes pointing at the proxy.
-func openCodeZAIThroughProxy(cwd, listen string) bool {
-	data, _ := openCodeConfigAt(cwd)
-	if data == nil {
-		return false
-	}
-	var cfg struct {
-		Provider map[string]struct {
-			Options struct {
-				BaseURL string `json:"baseURL"`
-			} `json:"options"`
-		} `json:"provider"`
-	}
-	if json.Unmarshal(data, &cfg) != nil {
-		return false
-	}
-	for _, id := range []string{openCodeZAICodingProvider, openCodeZAIGeneralProvider, openCodeOldMessagesProvider} {
-		if p, ok := cfg.Provider[id]; ok && pointsAt(p.Options.BaseURL, listen) {
-			return true
+// openCodeFile is the config file OpenCode has in cwd.
+func openCodeFile(cwd string) string {
+	for _, sub := range []string{"", ".opencode"} {
+		for _, name := range openCodeConfigFiles {
+			if path := filepath.Join(cwd, sub, name); fileExists(path) {
+				return path
+			}
 		}
 	}
-	return false
+	return "OpenCode's config"
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// openCodeFits reports whether the providers in cwd's OpenCode config that
+// go through this proxy are for upstream. Under a provider entered by hand
+// an entry called "anthropic" may be the old one or the new one; r, if it
+// is not nil, asks.
+func openCodeFits(r *bufio.Reader, cwd, listen, upstream string) bool {
+	data, _ := openCodeConfigAt(cwd)
+	providers, _ := openCodeProviders(data)
+	for id, p := range providers {
+		if !pointsAt(p.baseURL, listen) {
+			continue
+		}
+		isZAI := id == openCodeZAICodingProvider || id == openCodeZAIGeneralProvider || id == openCodeOldMessagesProvider
+		isClaude := !isZAI && (id == openCodeAnthropicProvider || p.npm == openCodeAnthropicSDK)
+		switch upstream {
+		case "":
+			if !isClaude {
+				return false
+			}
+		case zaiUpstreamURL:
+			if !isZAI {
+				return false
+			}
+		default:
+			if isZAI || id == openCodeAnthropicProvider && (r == nil || !promptYesNo(r, fmt.Sprintf("Is %q in %s already set up for %s?", id, openCodeFile(cwd), upstream), false)) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // openCodeThroughProxy reports whether cwd's OpenCode config has any

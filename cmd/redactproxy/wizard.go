@@ -194,6 +194,9 @@ func runWizard(args []string) error {
 		return err
 	}
 	newUpstream, providerEnv, removeEnvKeys, plan := offerProviderSettingsFor(reader, currentUpstream, client)
+	if stop := checkProviderSwitch(reader, cwd, *listen, currentUpstream, newUpstream, client); stop {
+		return nil
+	}
 	// Saved only after the agents' settings below: see
 	// saveUpstreamAfterAgents.
 	if newUpstream == "" {
@@ -260,16 +263,9 @@ func runWizard(args []string) error {
 		fmt.Println("instructions file it reads (AGENTS.md for many agents):")
 		fmt.Println("  redactproxy memory --write <file>")
 	}
-	if !zai && openCodeZAIThroughProxy(cwd, *listen) {
-		// Set up for z.ai on an earlier run: its provider would now reach
-		// a different API through the proxy.
-		fmt.Println()
-		fmt.Printf("WARNING: %s still sends OpenCode's requests to this proxy in z.ai's format,\n", filepath.Join(cwd, "opencode.json"))
-		fmt.Println("but the proxy now forwards to a different provider. Update or remove it there.")
-	}
-
-	if err := saveUpstreamAfterAgents(upstreamPath, currentUpstream, newUpstream, cwd, *listen,
-		client.claudeCode() && !wroteSettings && !sameZAI, client.openCode() && !wroteOpenCode); err != nil {
+	_, err = saveUpstreamAfterAgents(upstreamPath, currentUpstream, newUpstream, cwd, *listen,
+		client.claudeCode() && !wroteSettings && !sameZAI, client.openCode() && !wroteOpenCode)
+	if err != nil {
 		return err
 	}
 
@@ -1511,37 +1507,97 @@ func plural(n int) string {
 	return "ies"
 }
 
-// saveUpstreamAfterAgents saves the new upstream, unless an agent whose
-// settings the user declined to update still points at this proxy in the
-// old provider's format. Switching then would send that agent's key for
-// the old provider to the new one (a z.ai key to Anthropic, say), so the
-// old upstream is kept and the user told.
-func saveUpstreamAfterAgents(upstreamPath, current, upstream, cwd, listen string, claudeDeclined, openCodeDeclined bool) error {
+// providerName names an upstream in a message.
+func providerName(upstream string) string {
+	switch upstream {
+	case "":
+		return "Claude (api.anthropic.com)"
+	case zaiUpstreamURL, zaiLegacyUpstreamURL:
+		return "z.ai"
+	}
+	return upstream
+}
+
+// checkProviderSwitch looks, before anything is written, at what a change
+// of provider would break in this folder, and reports whether to stop. One
+// proxy talks to one provider, for every agent that uses it.
+func checkProviderSwitch(r *bufio.Reader, cwd, listen, current, upstream string, client clientChoice) (stop bool) {
+	if upstream == current || upstream == zaiUpstreamURL && current == zaiLegacyUpstreamURL {
+		return false
+	}
+	other := ""
+	if !client.claudeCode() && claudeSettingsThroughProxy(cwd, listen) && !claudeSettingsFit(cwd, upstream) {
+		other = "Claude Code"
+	} else if !client.openCode() && openCodeThroughProxy(cwd, listen) && !openCodeFits(r, cwd, listen, upstream) {
+		other = "OpenCode"
+	}
+	if other != "" {
+		fmt.Println()
+		fmt.Printf("NOT switched: %s in this folder uses this proxy too, and is set up for %s.\n", other, providerName(current))
+		fmt.Printf("One proxy talks to one provider, so its requests would go to %s as well.\n", providerName(upstream))
+		fmt.Println("Run `redactproxy wizard` again and answer 3) Both, or use another folder and")
+		fmt.Println("engagement for one of them. No agent was changed.")
+		return true
+	}
+	return false
+}
+
+// saveUpstreamAfterAgents saves the new upstream, unless an agent that was
+// not updated in this run still goes through this proxy and does not fit
+// the new provider. Switching then would send that agent's key for the old
+// provider to the new one (a z.ai key to Anthropic, say), so the old
+// upstream is kept and the user told.
+func saveUpstreamAfterAgents(upstreamPath, current, upstream, cwd, listen string, claudeNotWritten, openCodeNotWritten bool) (switched bool, err error) {
 	if upstream == current {
-		return nil
+		return false, nil
 	}
 	var stale []string
-	if claudeDeclined && claudeSettingsThroughProxy(cwd, listen) {
+	if claudeNotWritten && claudeSettingsThroughProxy(cwd, listen) && !claudeSettingsFit(cwd, upstream) {
 		stale = append(stale, filepath.Join(cwd, ".claude", "settings.local.json"))
 	}
-	if openCodeDeclined && openCodeThroughProxy(cwd, listen) {
-		stale = append(stale, filepath.Join(cwd, "opencode.json"))
+	if openCodeNotWritten && openCodeThroughProxy(cwd, listen) && !openCodeFits(nil, cwd, listen, upstream) {
+		stale = append(stale, openCodeFile(cwd))
 	}
 	if len(stale) > 0 {
-		old := current
-		if old == "" {
-			old = "real Claude (api.anthropic.com)"
+		is := "is"
+		if len(stale) > 1 {
+			is = "are"
 		}
 		fmt.Println()
-		fmt.Printf("NOT switched: the proxy keeps forwarding to %s. %s still\n", old, strings.Join(stale, " and "))
-		fmt.Println("set up for that provider, with its key, and was not updated; switching would send")
-		fmt.Println("that key to the new provider. Rerun `redactproxy wizard` and accept the settings to switch.")
-		return nil
+		fmt.Printf("NOT switched yet: the proxy keeps forwarding to %s. %s %s still\n", providerName(current), strings.Join(stale, " and "), is)
+		fmt.Println("set up for that provider, and its key would go to the new one. Update the settings, by")
+		fmt.Println("hand where the wizard printed the values, and run `redactproxy wizard` again to switch.")
+		return false, nil
 	}
 	if err := writePersistedUpstream(upstreamPath, upstream); err != nil {
-		return fmt.Errorf("save %s: %w", upstreamPath, err)
+		return false, fmt.Errorf("save %s: %w", upstreamPath, err)
 	}
-	return nil
+	return true, nil
+}
+
+// claudeSettingsFit reports whether cwd's Claude Code settings are for
+// upstream as they are. For a provider entered by hand there is no telling.
+func claudeSettingsFit(cwd, upstream string) bool {
+	data, err := os.ReadFile(filepath.Join(cwd, ".claude", "settings.local.json"))
+	var s struct {
+		Env map[string]any `json:"env"`
+	}
+	if err != nil || json.Unmarshal(data, &s) != nil {
+		return false
+	}
+	base, _ := s.Env["ANTHROPIC_BASE_URL"].(string)
+	u, err := url.Parse(base)
+	if err != nil || strings.TrimRight(u.Path, "/") != claudeBasePathFor(upstream) {
+		return false
+	}
+	token, _ := s.Env["ANTHROPIC_AUTH_TOKEN"].(string)
+	switch upstream {
+	case "":
+		return token == ""
+	case zaiUpstreamURL:
+		return token != ""
+	}
+	return false
 }
 
 // claudeSettingsThroughProxy reports whether cwd's Claude Code settings
