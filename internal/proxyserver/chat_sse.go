@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/CSPF-Founder/redactproxy/internal/jsonwalk"
@@ -582,11 +583,16 @@ func (cs *chatStream) choiceDelta(choice map[string]any) (changed bool, pre map[
 		}
 	}
 
+	if fc, ok := delta["function_call"].(map[string]any); ok && cs.holdArguments(st, functionCallAsTool(fc)) {
+		changed = true
+		if len(fc) == 0 {
+			delete(delta, "function_call")
+		}
+	}
+
 	if finishing {
-		if released := cs.releaseArguments(st); len(released) > 0 {
+		if cs.releaseInto(st, delta) {
 			changed = true
-			existing, _ := delta["tool_calls"].([]any)
-			delta["tool_calls"] = append(existing, released...)
 		}
 		cs.save(st)
 		delete(cs.choices, idx)
@@ -682,6 +688,38 @@ func (cs *chatStream) holdArguments(st *chatChoiceState, call map[string]any) bo
 	return true
 }
 
+// functionCallIndex is the index under which the arguments of a function_call
+// are held, the one call of an answer in the form before tool_calls.
+const functionCallIndex = -1
+
+// functionCallAsTool gives a function_call delta the form of a tool call.
+func functionCallAsTool(fc map[string]any) map[string]any {
+	return map[string]any{"index": json.Number(strconv.Itoa(functionCallIndex)), "function": fc}
+}
+
+// releaseInto puts all held arguments into delta, and reports whether there
+// were any.
+func (cs *chatStream) releaseInto(st *chatChoiceState, delta map[string]any) bool {
+	released := cs.releaseArguments(st)
+	if len(released) == 0 {
+		return false
+	}
+	if first, _ := released[0].(map[string]any); first["index"] == functionCallIndex {
+		held, _ := first["function"].(map[string]any)
+		if fc, ok := delta["function_call"].(map[string]any); ok {
+			maps.Copy(fc, held)
+		} else {
+			delta["function_call"] = held
+		}
+		released = released[1:]
+	}
+	if len(released) > 0 {
+		existing, _ := delta["tool_calls"].([]any)
+		delta["tool_calls"] = append(existing, released...)
+	}
+	return true
+}
+
 // releaseArguments returns a tool-call delta per held call, carrying its
 // whole arguments restored, in index order, and forgets them.
 func (cs *chatStream) releaseArguments(st *chatChoiceState) []any {
@@ -731,9 +769,7 @@ func (cs *chatStream) flushAll() {
 		if rest := cs.releaseDetails(st, nil); len(rest) > 0 {
 			delta["reasoning_details"] = rest
 		}
-		if released := cs.releaseArguments(st); len(released) > 0 {
-			delta["tool_calls"] = released
-		}
+		cs.releaseInto(st, delta)
 		cs.save(st)
 		delete(cs.choices, idx)
 		if len(delta) == 0 {
