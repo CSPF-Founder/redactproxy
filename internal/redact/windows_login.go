@@ -23,12 +23,16 @@ const (
 
 var (
 	// winLoginRes are logins shown by what is around them: the result line
-	// of netexec, a password hash behind it, a label, and whoami.
-	winLoginRes = []*regexp.Regexp{
-		regexp.MustCompile(`\[[+*-]\][ \t]+` + winDomain + winSlash + winUser + `:`),
-		regexp.MustCompile(`(?:^|[^\w\\.-])` + winDomain + winSlash + winUser + `:(?:\d+:)?[0-9a-fA-F]{32}\b`),
-		regexp.MustCompile(`(?i)(?:\b(?:user(?:[ _-]?(?:name|id))?|account(?:[ _-]?name)?|login|logon|identity|samaccountname|run[ _-]?as(?:[ _-]?user)?|owner|principal)["']?[ \t]*(?:[:=]|\bis\b)[ \t]*|/user(?:name)?:|-credential[ \t]+|-u(?:ser(?:name)?)?[ \t]+|\brunas[ \t]+)["']?` + winDomain + winSlash + winUser),
-		regexp.MustCompile(`(?i)\bwhoami(?:\.exe)?(?:[ \t][^\n]*)?\r?\n[ \t]*` + winDomain + winSlash + winUser),
+	// of netexec, a password hash behind it, a command, whoami, and a label.
+	winLoginRes = []struct {
+		re    *regexp.Regexp
+		proof loginProof
+	}{
+		{regexp.MustCompile(`\[[+*-]\][ \t]+` + winDomain + winSlash + winUser + `:`), byResult},
+		{regexp.MustCompile(`(?:^|[^\w\\.-])` + winDomain + winSlash + winUser + `:(?:\d+:)?[0-9a-fA-F]{32}\b`), byCommand},
+		{regexp.MustCompile(`(?i)(?:/user(?:name)?:|-credential[ \t]+|\brunas[ \t]+|-u(?:ser(?:name)?)?[ \t]+)["']?` + winDomain + winSlash + winUser), byCommand},
+		{regexp.MustCompile(`(?i)\bwhoami(?:\.exe)?(?:[ \t][^\n]*)?\r?\n[ \t]*` + winDomain + winSlash + winUser), byCommand},
+		{regexp.MustCompile(`(?i)\b(?:user(?:[ _-]?(?:name|id))?|account(?:[ _-]?name)?|login|logon|identity|samaccountname|run[ _-]?as(?:[ _-]?user)?|owner|principal|whoami)["']?[ \t]*(?:[:=]|\bis\b)[ \t]*["']?` + winDomain + winSlash + winUser), byLabel},
 	}
 	// netNTLMLoginRe is a captured response: user::DOMAIN:challenge:...
 	netNTLMLoginRe = regexp.MustCompile(`(?m)(?:^|[\s"'])([\w.$-]{1,64})::([A-Za-z0-9][\w.-]{0,63}):[0-9a-fA-F]{16}:`)
@@ -57,6 +61,16 @@ func wordSet(s string) map[string]bool {
 	return m
 }
 
+// loginProof is how a login is shown to be one.
+type loginProof int
+
+const (
+	byForm    loginProof = iota // by its own form
+	byLabel                     // a label: "User: "
+	byCommand                   // a command, or a hash behind it
+	byResult                    // "[+] X:"
+)
+
 type windowsLoginDetector struct{}
 
 func (windowsLoginDetector) Detect(text string) ([]Detection, error) {
@@ -82,9 +96,9 @@ func (windowsLoginDetector) Detect(text string) ([]Detection, error) {
 		}
 	}
 	if strings.Contains(text, `\`) {
-		for _, re := range winLoginRes {
-			for _, m := range re.FindAllStringSubmatchIndex(text, -1) {
-				if m[7] < len(text) && text[m[7]] == '\\' && !endsWritten(text[m[7]:]) || isWrittenBreak(text, m) {
+		for _, w := range winLoginRes {
+			for _, m := range w.re.FindAllStringSubmatchIndex(text, -1) {
+				if m[7] < len(text) && text[m[7]] == '\\' && !endsWritten(text[m[7]:]) || isWrittenBreak(text, m, w.proof) {
 					continue // a path goes on
 				}
 				if strings.ToLower(text[m[2]:m[3]]) == text[m[2]:m[3]] && fileNameRe.MatchString(text[m[6]:m[7]]) && strings.Contains(text[m[0]:m[2]], "path") {
@@ -123,7 +137,7 @@ func standsAsLogin(text string, m []int) bool {
 			return false
 		}
 	}
-	return !isWrittenBreak(text, m) && !fileNameRe.MatchString(text[m[6]:m[7]])
+	return !isWrittenBreak(text, m, byForm) && !fileNameRe.MatchString(text[m[6]:m[7]])
 }
 
 // endsWritten reports whether rest, from a backslash on, is a written line
@@ -133,12 +147,37 @@ func endsWritten(rest string) bool {
 	return rest != "" && strings.IndexByte(`nrt"'`, rest[0]) >= 0 && (len(rest) == 1 || !isAlnumByte(rest[1]) || rest[0] == '"' || rest[0] == '\'')
 }
 
-// isWrittenBreak reports whether the backslash at m may be that of a line
-// break, a tab or another character: "ERROR\nfailed". JSON doubles the one of a login.
-func isWrittenBreak(text string, m []int) bool {
-	c := text[m[6]]
-	return c == 'n' || c == 'r' || c == 't' || writtenCharRe.MatchString(text[m[6]:m[7]])
+// isWrittenBreak reports whether the backslash at m is rather that of a line
+// break, a tab or another character, as in "ERROR\nfailed", than that of
+// ACMEBANK\nwilson. How much that takes depends on what shows the login.
+func isWrittenBreak(text string, m []int, proof loginProof) bool {
+	dom, user := text[m[2]:m[3]], text[m[6]:m[7]]
+	word := commonWords()[strings.ToLower(dom)]
+	title := isASCIIUpper(dom[0]) && strings.ToUpper(dom) != dom
+	if c := user[0]; c != 'n' && c != 'r' && c != 't' {
+		return writtenCharRe.MatchString(user) && (proof <= byLabel || word)
+	}
+	rest := user[1:] // what follows the break, if it is one
+	first := rest[:len(rest)-len(strings.TrimLeft(rest, "abcdefghijklmnopqrstuvwxyz"))]
+	after := strings.TrimLeft(text[m[7]:], " \t")
+	field := after != "" && (after[0] == ':' || after[0] == '=') // "\nrole: x"
+	switch proof {
+	case byResult:
+		// The password follows at once; in "[+] Done\nresults: 5" it does not.
+		return word && (title || m[7]+1 >= len(text) || strings.IndexByte(" \t\r\n\"'`\\", text[m[7]+1]) >= 0)
+	case byCommand:
+		return word && (title || field || commonAccounts[first]) || commonAccounts[strings.ToLower(dom)]
+	}
+	if word || len(dom) < 4 || first == "" || commonAccounts[first] || field && !strings.HasPrefix(after, ":") || field && len(after) > 1 && after[1] == ' ' {
+		return true
+	}
+	if m[5]-m[4] == 2 || proof == byLabel && strings.ToUpper(dom) == dom {
+		return false // JSON doubles the one of a login
+	}
+	return proof == byForm || len(first) < 4 || commonWords()[first]
 }
+
+func isASCIIUpper(c byte) bool { return c >= 'A' && c <= 'Z' }
 
 // writtenCharRe is the rest of a "\x00" or "\u00f5".
 var writtenCharRe = regexp.MustCompile(`^(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4})`)
