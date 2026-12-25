@@ -77,6 +77,9 @@ type Detection struct {
 	// first lookup's: the Windows domain, or block entry, in front of a
 	// user name that could be something else.
 	ofDomain string
+	// loginOf is the domain of a login known by its form alone. If that is
+	// a known one, the login is proven; see settle.
+	loginOf string
 	// hostIP is set on a domain or email detection whose host carries an
 	// IPv4 address, for the allow list; see withHostIP and filterAllowed.
 	hostIP *hostIP

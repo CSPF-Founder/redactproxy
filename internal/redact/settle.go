@@ -17,44 +17,92 @@ import (
 func (e *Engine) settle(dets []Detection, known map[string]bool) (out []Detection, kept []string) {
 	certain := make([]Detection, 0, len(dets))
 	var open []Detection
+	logins := false
 	for _, d := range dets {
+		logins = logins || d.loginOf != ""
 		if d.PreserveIfUnknown {
-			token, ok := e.store.LookupToken(d.condition())
-			if proven := ok && d.provenBy(token); !proven && !known[d.condition()] {
+			_, ok := e.store.LookupToken(d.condition())
+			if d.ofDomain != "" {
+				ok = e.isKnownDomain(d.ofDomain)
+			}
+			if !ok && !known[d.condition()] {
 				open = append(open, d)
 				continue
 			}
 		}
 		certain = append(certain, d)
 	}
-	if len(open) == 0 {
+	if len(open) == 0 && !logins {
 		return dets, nil
 	}
-	// Only a match that wins its place is replaced and makes its value known.
-	winners := resolveOverlaps(slices.Clone(certain))
-	replaced := establishedBy(winners)
-	domains := establishedBy(slices.DeleteFunc(winners, func(d Detection) bool { return !isWinDomainOrBlock(d.Lookups[0].Type) }))
+	domains := map[string]bool{} // in small letters
+	for _, d := range certain {
+		if t := d.Lookups[0].Type; t == tokenstore.EntityWinDomain || t == tokenstore.EntityCustomBlock {
+			domains[strings.ToLower(d.Lookups[0].Real)] = true
+		}
+	}
 	refused := map[string]bool{}
-	for _, d := range open {
-		real := d.condition()
-		if known := replaced[real] && d.ofDomain == "" || domains[real]; !known {
-			refused[d.settleKey()] = true
-			if _, ok := e.store.LookupToken(real); !ok { // else it is known as something else, and stays that
+	if len(open) > 0 {
+		// Only a match that wins its place is replaced and makes its value known.
+		replaced := establishedBy(resolveOverlaps(slices.Clone(certain)))
+		for _, d := range open {
+			real := d.condition()
+			switch {
+			case d.ofDomain != "" && !domains[strings.ToLower(real)]:
+				refused[d.settleKey()] = true
+				kept = append(kept, d.settleKey())
+			case d.ofDomain == "" && !replaced[real]:
+				refused[real] = true
 				kept = append(kept, real)
 			}
 		}
 	}
-	if len(refused) == 0 {
+	if len(refused) == 0 && !logins {
 		return dets, nil
 	}
 	// In the order given, which decides between two equal matches.
 	out = make([]Detection, 0, len(dets))
+	unproven := map[string]bool{}
 	for _, d := range dets {
-		if !d.PreserveIfUnknown || !refused[d.settleKey()] {
-			out = append(out, d)
+		if d.PreserveIfUnknown && refused[d.settleKey()] {
+			continue
 		}
+		if d.loginOf != "" {
+			if domains[strings.ToLower(d.loginOf)] || known[d.loginOf] || e.isKnownDomain(d.loginOf) {
+				d.Lookups = []lookup{{Real: d.Lookups[0].Real, Type: provenLogin[d.Lookups[0].Type]}}
+			} else {
+				if !unproven[d.loginOf] {
+					unproven[d.loginOf] = true
+					kept = append(kept, domainKey+d.loginOf)
+				}
+			}
+		}
+		out = append(out, d)
 	}
 	return out, kept
+}
+
+// provenLogin gives the types of a login's parts once it is proven.
+var provenLogin = map[tokenstore.EntityType]tokenstore.EntityType{
+	tokenstore.EntityWinDomainForm: tokenstore.EntityWinDomain, tokenstore.EntityWinUserForm: tokenstore.EntityWinUser,
+}
+
+// domainKey marks a kept value that has to become known as a domain; see
+// isKnownDomain.
+const domainKey = `\`
+
+// isKnownDomain reports whether name is known as a Windows domain, by more
+// than the form of a login, or as a block entry.
+func (e *Engine) isKnownDomain(name string) bool {
+	for _, spelling := range append(letterCases(name), name) {
+		if t, ok := e.store.LabelOnlyType(spelling); ok && t == tokenstore.EntityWinDomain {
+			return true
+		}
+		if token, ok := e.store.LookupToken(spelling); ok && strings.HasPrefix(token, tokenstore.TokenCustomBlockPrefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // condition is the value that has to be known for d to count.
@@ -69,19 +117,9 @@ func (d Detection) condition() string {
 // value as anything.
 func (d Detection) settleKey() string {
 	if d.ofDomain != "" {
-		return `\` + d.ofDomain
+		return domainKey + d.ofDomain
 	}
 	return d.Lookups[0].Real
-}
-
-// provenBy reports whether token, which the condition of d has, makes d
-// count: for a user name, that of a Windows domain or a block entry.
-func (d Detection) provenBy(token string) bool {
-	return d.ofDomain == "" || strings.HasPrefix(token, tokenstore.TokenWinDomainPrefix) || strings.HasPrefix(token, tokenstore.TokenCustomBlockPrefix)
-}
-
-func isWinDomainOrBlock(t tokenstore.EntityType) bool {
-	return t == tokenstore.EntityWinDomain || t == tokenstore.EntityCustomBlock
 }
 
 // establishedBy returns the real values dets make known by being replaced.

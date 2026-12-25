@@ -106,6 +106,11 @@ const (
 	// Windows login, "ACMEBANK\jdoe".
 	EntityWinDomain EntityType = "windows_domain"
 	EntityWinUser   EntityType = "windows_user"
+	// EntityWinDomainForm and EntityWinUserForm are the same for a login
+	// known by its form alone. They become the types above, and keep their
+	// tokens, once the value is stored as one of those; see provenTypes.
+	EntityWinDomainForm EntityType = "windows_domain_form"
+	EntityWinUserForm   EntityType = "windows_user_form"
 	// EntityIPv6Host tokens stand for the last 64 bits of an IPv6 address,
 	// unless they are short or made from a MAC address, whose token they
 	// take then.
@@ -227,6 +232,8 @@ type Store struct {
 	// it. Guarded by mu like the maps above. See LabelOnlyValues.
 	labelOnly    map[string]EntityType
 	labelOnlyVer atomic.Uint64
+	// forms holds the values of a type yet to be proven; see provenTypes.
+	forms map[string]EntityType
 
 	// extendedIPv4 is whether new IPv4 network tokens may come from
 	// 240.x.y once 198.18.0.0/15 is full; see SetExtendedIPv4Pool.
@@ -339,6 +346,7 @@ func (s *Store) loadAll() error {
 			var meta entityMeta
 			if json.Unmarshal(v, &meta) == nil {
 				s.noteLabelOnly(realOf(tx, k, string(b.Get(k))), meta.EntityType)
+				s.noteForm(realOf(tx, k, string(b.Get(k))), meta.EntityType)
 			}
 			return nil
 		}); err != nil {
@@ -423,6 +431,7 @@ func (s *Store) GetOrCreateToken(real string, et EntityType) (string, error) {
 	s.real2token[real] = token
 	s.token2real[token] = real
 	s.noteLabelOnly(real, et)
+	s.noteForm(real, et)
 	return token, nil
 }
 
@@ -446,6 +455,65 @@ var labelOnlyTypes = map[EntityType]bool{
 	EntityWinDomain:         true,
 	EntityWinUser:           true,
 	EntityConnString:        true, // by the URL or the "Server=" around it
+}
+
+// provenTypes gives, for a type of a value that has yet to be proven, the
+// type it is stored under once it is.
+var provenTypes = map[EntityType]EntityType{EntityWinDomainForm: EntityWinDomain, EntityWinUserForm: EntityWinUser}
+
+// noteForm records real if et is such a type. Callers hold mu or are still
+// single-threaded.
+func (s *Store) noteForm(real string, et EntityType) {
+	if _, ok := provenTypes[et]; !ok {
+		return
+	}
+	if s.forms == nil {
+		s.forms = map[string]EntityType{}
+	}
+	s.forms[real] = et
+}
+
+// prove gives real the type et if it is stored as one yet to be proven.
+func (s *Store) prove(real string, et EntityType) error {
+	s.mu.RLock()
+	form, ok := s.forms[real]
+	s.mu.RUnlock()
+	if !ok || provenTypes[form] != et && !labelOnlyTypes[et] { // a password as well proves it
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.forms[real]; !ok {
+		return nil
+	}
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketMeta)
+		var meta entityMeta
+		if err := json.Unmarshal(b.Get(keyOf(real)), &meta); err != nil {
+			return err
+		}
+		meta.EntityType = et
+		data, err := json.Marshal(meta)
+		if err != nil {
+			return err
+		}
+		return b.Put(keyOf(real), data)
+	})
+	if err != nil {
+		return fmt.Errorf("mark %s as proven: %w", et, err)
+	}
+	delete(s.forms, real)
+	s.adds.Add(1)
+	s.noteLabelOnly(real, et)
+	return nil
+}
+
+// LabelOnlyType returns the type of real if it is of a label-only type.
+func (s *Store) LabelOnlyType(real string) (EntityType, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	et, ok := s.labelOnly[real]
+	return et, ok
 }
 
 // noteLabelOnly records real if et is a label-only type. Callers hold mu
@@ -556,6 +624,7 @@ func (s *Store) Delete(real string) (bool, error) {
 
 	delete(s.real2token, real)
 	delete(s.token2real, token)
+	delete(s.forms, real)
 	if _, ok := s.labelOnly[real]; ok {
 		delete(s.labelOnly, real)
 		s.labelOnlyVer.Add(1)

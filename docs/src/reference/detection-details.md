@@ -145,9 +145,13 @@ A Windows login is found in capitals (`ACMEBANK\jdoe`), with the domain's
 full name (`acmebank.com\jdoe`), and in any spelling where a tool or a
 label shows that it is one. `ACMEBANK\nwilson` could also be a line break,
 so on its own it is found once `ACMEBANK` is known as a domain or is on
-your block list. After that both names are hidden on their own
-too, unless they are everyday words (`mark`) or under four letters. Names
-that are the same everywhere (`Administrator`, `NT AUTHORITY`) stay
+your block list.
+
+Alone in a sentence, a login is hidden in that place. Both names are also
+hidden on their own once there is proof: a tool's login line, a label such
+as `User:`, a password or hash behind it, or a domain that is known or on
+your block list. Everyday words (`mark`) and names under four letters are
+not searched for. Names that are the same everywhere (`Administrator`, `NT AUTHORITY`) stay
 readable.
 
 Reserved documentation names and addresses are left alone on purpose. See

@@ -266,6 +266,9 @@ var randomTokenShapes = map[EntityType]func() string{
 	EntityIBAN:      func() string { return "GB" + TokenIBANCheck + randomDigits(18) },
 	EntityWinDomain: func() string { return TokenWinDomainPrefix + randomHex(6) },
 	EntityWinUser:   func() string { return TokenWinUserPrefix + randomHex(6) },
+
+	EntityWinDomainForm: func() string { return TokenWinDomainPrefix + randomHex(6) },
+	EntityWinUserForm:   func() string { return TokenWinUserPrefix + randomHex(6) },
 	EntityIPv6Host: func() string {
 		// No group is zero, so that it is written in one way only.
 		group := func() string { return "a" + randomHex(2)[:3] }

@@ -41,6 +41,17 @@ func TestWindowsLogin_NameLikeAnEscapeOfKnownDomain(t *testing.T) {
 			}
 		}
 	}
+	// Known in another letter case.
+	for _, c := range [][2]string{{"$ whoami\nacmebank\\jsmith", `ACMEBANK\nwilson`}, {"$ whoami\nacmebank\\jsmith", `ACMEBANK\mkumar was added`}} {
+		e, _ := newTestEngine(t)
+		hidden(t, e, c[0])
+		if out := strings.ToLower(hidden(t, e, c[1])); strings.Contains(out, "wilson") || strings.Contains(out, "acmebank") || strings.Contains(out, "mkumar") {
+			t.Errorf("%q was sent as %q", c[1], out)
+		}
+		if out := strings.ToLower(hidden(t, e, "Jsmith of ACMEBANK, JSMITH, Acmebank")); strings.Contains(out, "jsmith") || strings.Contains(out, "acmebank") {
+			t.Errorf("sent as %q", out)
+		}
+	}
 	// A domain that is an everyday word is hidden with it.
 	e, _ := newTestEngine(t)
 	hidden(t, e, `[+] ORANGE\jdoe:Harbor!Lamp42`)

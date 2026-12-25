@@ -37,9 +37,9 @@ var (
 	// netNTLMLoginRe is a captured response: user::DOMAIN:challenge:...
 	netNTLMLoginRe = regexp.MustCompile(`(?m)(?:^|[\s"'])([\w.$-]{1,64})::([A-Za-z0-9][\w.-]{0,63}):[0-9a-fA-F]{16}:`)
 	// capsLoginRe is a login by its form alone, in capitals and on its own.
-	capsLoginRe = regexp.MustCompile(`(?:^|[\s"'` + "`" + `(\[,;>|=])([A-Z][A-Z0-9-]{2,14})(\\{1,4})([A-Za-z][A-Za-z0-9._-]{1,19}\$?)`)
+	capsLoginRe = regexp.MustCompile(`(?:^|[\s"'` + "`" + `(\[,;>|=*<{])([A-Z][A-Z0-9-]{2,14})(\\{1,4})([A-Za-z][A-Za-z0-9._-]{1,19}\$?)`)
 	// fqdnLoginRe is one with the domain's full name.
-	fqdnLoginRe = regexp.MustCompile(`(?:^|[\s"'` + "`" + `(\[,;:=])((?:[A-Za-z0-9-]{1,63}\.)+[A-Za-z]{2,24})(\\{1,2})([A-Za-z][A-Za-z0-9._-]{1,19}\$?)`)
+	fqdnLoginRe = regexp.MustCompile(`(?:^|[\s"'` + "`" + `(\[,;:=*<{])((?:[A-Za-z0-9-]{1,63}\.)+[A-Za-z]{2,24})(\\{1,2})([A-Za-z][A-Za-z0-9._-]{1,19}\$?)`)
 )
 
 // noWinDomain are first parts that are no domain: Windows' own, registry
@@ -82,12 +82,90 @@ func isFolderName(user string) bool {
 	return word
 }
 
-// isWordPair reports whether both parts are everyday words, as in
-// "RIGHT\space", and the second is no person or administrator.
-func isWordPair(dom, user string) bool {
-	low := strings.ToLower(user)
-	return commonWords()[strings.ToLower(dom)] && commonWords()[low] && !personNames[low] && !strings.HasPrefix(low, "admin") && low != "guest"
+// isDeviceOrFolder reports whether dom\user is something else that Windows or
+// a program writes that way: a hardware ID, an SQL Server instance, or a
+// folder under a word or an abbreviation.
+func isDeviceOrFolder(dom, user string) bool {
+	low, d := strings.ToLower(user), strings.ToLower(dom)
+	if strings.HasSuffix(dom, "-") || deviceBuses[d] || deviceIDRe.MatchString(user) || sqlInstanceRe.MatchString(user) {
+		return true
+	}
+	if m := codeNameRe.FindStringSubmatch(user); m != nil && commonWords()[m[1]] && !personNames[m[1]] {
+		return true // "assertEquals"
+	}
+	if !techWords[d] && !commonWords()[d] && len(d) > 3 {
+		return false
+	}
+	// "RIGHT\space", "GCP\service-account": the second part has to look like
+	// an account's name.
+	if strings.HasPrefix(low, "admin") || low == "guest" || serviceNameRe.MatchString(low) {
+		return false
+	}
+	words := strings.FieldsFunc(low, func(r rune) bool { return r < 'a' || r > 'z' })
+	for _, w := range words {
+		if personNames[w] {
+			return false
+		}
+	}
+	if techWords[d] {
+		return true
+	}
+	for _, w := range words {
+		if len(w) >= 4 && !commonWords()[w] {
+			return false
+		}
+	}
+	return true
 }
+
+// inTeX reports whether the line around the login at m has TeX commands in it,
+// or the login ends in one: "ABBR\endcsname".
+func inTeX(text string, m []int) bool {
+	if teXCommands[text[m[6]:m[7]]] {
+		return true
+	}
+	start := max(0, m[2]-120)
+	start += strings.LastIndexByte(text[start:m[2]], '\n') + 1
+	end := min(len(text), m[7]+120)
+	if i := strings.IndexByte(text[m[7]:end], '\n'); i >= 0 {
+		end = m[7] + i
+	}
+	return hasTeXCommand(text, start, m[2]) || hasTeXCommand(text, m[7], end)
+}
+
+func hasTeXCommand(text string, from, end int) bool {
+	for from < end {
+		i := strings.IndexByte(text[from:end], '\\')
+		if i < 0 {
+			return false
+		}
+		i += from
+		// That of a login or a path stands behind a name.
+		if (i == 0 || !isAlnumByte(text[i-1])) && i+1 < end && (isASCIILetter(text[i+1]) || text[i+1] == '@') && teXCommandRe.MatchString(text[max(0, i-1):end]) {
+			return true
+		}
+		from = i + 1
+	}
+	return false
+}
+
+var (
+	// teXCommandRe is a command by its look: a backslash after no name, and
+	// behind it no path.
+	teXCommandRe = regexp.MustCompile(`(?:^|[\s{}\[\]$&~^=(])\\(?:[a-mo-qsv-zA-Z@][A-Za-z@]+)(?:[\s{}\[\]*]|\\[A-Za-z@]|$)`)
+	teXCommands  = wordSet(`endcsname csname expandafter noexpand or else fi relax string par space begingroup endgroup hbox vbox hfil hfill vfil vfill hskip vskip kern cr crcr noalign hline item begin end def edef gdef xdef let
+		futurelet number romannumeral the protect unexpanded detokenize ifx ifnum ifdim ifcase ifmmode ifcat advance multiply divide count dimen skip toks box copy lower raise break penalty newline linebreak pagebreak textbf textit texttt emph
+		MessageBreak TableNo Hnewline maketitle label ref cite footnote`)
+	// deviceIDRe is the second part of a hardware ID.
+	deviceIDRe    = regexp.MustCompile(`^(?i:(?:VEN|DEV|VID|PID|SUBSYS|REV|FUNC|CTLR|CC|CLASS|COL|MI)_[0-9A-F]{2,})|^[A-Z@]{3}[0-9A-F]{4}$|^(?i:SCSI|DISK|CDROM|VOLUME|PRINTENUM|DEFAULT_MONITOR)`)
+	codeNameRe    = regexp.MustCompile(`^([a-z]{4,})[A-Z][a-z]`)
+	sqlInstanceRe = regexp.MustCompile(`^(?i:(?:MS)?SQL(?:SERVER|EXPRESS|EXP|DEV)?(?:\d{0,4}|\d*_?EXPRESS)|SQLEXPRESS\d*|TCPIP)$`)
+	serviceNameRe = regexp.MustCompile(`^(?:svc|srv|sa|adm|sql|app|da|t0|t1)[._-]|[._-](?:svc|adm|admin)$`)
+	deviceBuses   = wordSet(`pci pcie usb usb4 hid acpi hdaudio display monitor swd bth bthenum bthhfenum bthle bthledevice bthport usbstor usbprint usbccgp ide scsi storage sw umb pcmcia isapnp eisa lptenum dot4 dot4prt sd sdbus mmc nvme vmbus uefi ucsi intelaudio stornvme
+		serenum fdc winusb tap tsprint wsdprintdevice deviceclasses controlset001 controlset currentcontrolset`)
+	techWords = wordSet(`sdk jdk jre jvm gcp aws azure vcpkg cmd sql sqlserver mssql mysql netbios api app apps gui cli cpu gpu msvc mfc atl atlmfc crt clr dll exe ide nuget npm java php asp iisexpress get post put head patch delete msbuild cmake mingw
+		cygwin msys git svn vsts devenv qt gtk opengl directx dx vulkan shaders fonts tools scripts loot json xml yaml html css js ts py go rust ruby perl net dotnet framework regex`)
+)
 
 var (
 	camelPartRe = regexp.MustCompile(`[A-Z][a-z]{2,}`)
@@ -167,8 +245,19 @@ func (windowsLoginDetector) Detect(text string) ([]Detection, error) {
 	add := func(start, end int, typ tokenstore.EntityType) {
 		out = append(out, simpleDetection(start, end, text[start:end], typ))
 	}
-	// login adds the parts at m: domain, backslash, user.
-	login := func(m []int) {
+	// login adds the parts at m: domain, backslash, user. One that is not
+	// proven is known by its form alone.
+	login := func(m []int, proven bool) {
+		domType, userType := tokenstore.EntityWinDomain, tokenstore.EntityWinUser
+		if !proven {
+			domType, userType = tokenstore.EntityWinDomainForm, tokenstore.EntityWinUserForm
+			n := len(out)
+			defer func() {
+				for i := n; i < len(out); i++ {
+					out[i].loginOf = text[m[2]:m[3]]
+				}
+			}()
+		}
 		dom, user := text[m[2]:m[3]], strings.TrimRight(text[m[6]:m[7]], ".-")
 		if strings.HasPrefix(dom, tokenstore.TokenWinDomainPrefix) || strings.HasPrefix(user, tokenstore.TokenWinUserPrefix) || ownDomainTokenLabelRe.MatchString(strings.ToLower(dom)) {
 			// Partly or wholly placeholders.
@@ -178,11 +267,21 @@ func (windowsLoginDetector) Detect(text string) ([]Detection, error) {
 		} else if noWinDomain[strings.ToLower(dom)] {
 			return
 		} else if !strings.Contains(dom, ".") { // domainDetector has the others
-			add(m[2], m[3], tokenstore.EntityWinDomain)
+			add(m[2], m[3], domType)
 		}
 		if user != "" && !commonAccounts[strings.ToLower(user)] {
-			add(m[6], m[6]+len(user), tokenstore.EntityWinUser)
+			add(m[6], m[6]+len(user), userType)
 		}
+	}
+	// The same names come up again and again in a log.
+	others := map[[2]string]bool{}
+	isOther := func(dom, user string) bool {
+		other, ok := others[[2]string{dom, user}]
+		if !ok {
+			other = isFolderName(user) || isDeviceOrFolder(dom, user)
+			others[[2]string{dom, user}] = other
+		}
+		return other
 	}
 	if strings.Contains(text, `\`) {
 		for _, w := range winLoginRes {
@@ -193,16 +292,16 @@ func (windowsLoginDetector) Detect(text string) ([]Detection, error) {
 				if strings.ToLower(text[m[2]:m[3]]) == text[m[2]:m[3]] && fileNameRe.MatchString(text[m[6]:m[7]]) && strings.Contains(text[m[0]:m[2]], "path") {
 					continue
 				}
-				login(m)
+				login(m, true)
 			}
 		}
 		for _, m := range loginLines(text) {
-			login(m)
+			login(m, true)
 		}
 		for _, m := range capsLoginRe.FindAllStringSubmatchIndex(text, -1) {
-			if user := text[m[6]:m[7]]; standsAsLogin(text, m) && !isFolderName(user) && !isWordPair(text[m[2]:m[3]], user) &&
+			if user := text[m[6]:m[7]]; standsAsLogin(text, m) && !isOther(text[m[2]:m[3]], user) && !inTeX(text, m) &&
 				(!isASCIIUpper(user[0]) || personNames[strings.ToLower(user)] || !codeNamespaceRe.MatchString(text[max(0, m[2]-16):m[2]])) {
-				login(m)
+				login(m, false)
 			} else if user := breakOrUser(text, m); user != "" {
 				// "ACMEBANK\nwilson": a login if the domain is a known one.
 				dom := text[m[2]:m[3]]
@@ -223,12 +322,12 @@ func (windowsLoginDetector) Detect(text string) ([]Detection, error) {
 			if _, parts, ok := domainReplacement(dom); !ok || filenameCollisionTLDs[parts.suffix] || isBuiltinHost(dom) || !standsAsLogin(text, m) || commonWords()[strings.ToLower(text[m[6]:m[7]])] {
 				continue
 			}
-			login(m)
+			login(m, false)
 		}
 	}
 	if strings.Contains(text, "::") {
 		for _, m := range netNTLMLoginRe.FindAllStringSubmatchIndex(text, -1) {
-			login([]int{m[0], m[1], m[4], m[5], m[3], m[4], m[2], m[3]})
+			login([]int{m[0], m[1], m[4], m[5], m[3], m[4], m[2], m[3]}, true)
 		}
 	}
 	return out, nil
@@ -242,7 +341,7 @@ func standsAsLogin(text string, m []int) bool {
 
 // endsAsLogin reports whether a login may end at i.
 func endsAsLogin(text string, i int) bool {
-	return i == len(text) || strings.IndexByte(" \t\r\n\"'`)],;:<|&\\", text[i]) >= 0 && (text[i] != '\\' || endsWritten(text[i:]))
+	return i == len(text) || strings.IndexByte(" \t\r\n\"'`)],;:<|&\\*}!?", text[i]) >= 0 && (text[i] != '\\' || endsWritten(text[i:]))
 }
 
 // breakOrUser returns the user name of a login at m that is a written line

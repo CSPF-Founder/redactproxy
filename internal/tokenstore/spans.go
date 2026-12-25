@@ -295,6 +295,11 @@ func (s *Store) AlreadyTokenizedSpans(text string) []Span {
 // another goroutine only ever waits for one write, not two.
 func (s *Store) MintAndRegisterSpan(reals []string, types []EntityType, buildSpan func(tokens []string) string) ([]string, error) {
 	tokens := make([]string, len(reals))
+	for i, real := range reals {
+		if err := s.prove(real, types[i]); err != nil {
+			return nil, err
+		}
+	}
 
 	allKnown := true
 	for i, real := range reals {
@@ -360,6 +365,9 @@ func (s *Store) MintAndRegisterSpan(reals []string, types []EntityType, buildSpa
 		s.real2token[real] = tokens[i]
 		s.token2real[tokens[i]] = real
 		s.noteLabelOnly(real, types[i])
+		if s.labelOnly[real] == "" {
+			s.noteForm(real, types[i])
+		}
 	}
 	s.mu.Unlock()
 

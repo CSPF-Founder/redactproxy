@@ -103,6 +103,11 @@ func (k *knownValues) current(store *tokenstore.Store) (*regexp.Regexp, map[stri
 				add(other, t)
 			}
 		}
+		if t == tokenstore.EntityWinDomain || t == tokenstore.EntityWinUser {
+			for _, other := range letterCases(v) { // Windows takes any
+				add(other, t)
+			}
+		}
 		if t == tokenstore.EntityPasswordHash && len(v) >= 32 && isHex(v) {
 			// Tools write a hash in either letter case. The other one gets a
 			// placeholder of its own, so that it comes back as it was.
@@ -204,6 +209,15 @@ func (e *Engine) knownValueDetections(text string) []Detection {
 		out = append(out, simpleDetection(start, end, val, typ[val]))
 	}
 	return out
+}
+
+// letterCases returns name in small letters, in capitals and with a capital.
+func letterCases(name string) []string {
+	low := strings.ToLower(name)
+	if low == "" {
+		return nil
+	}
+	return []string{low, strings.ToUpper(name), strings.ToUpper(low[:1]) + low[1:]}
 }
 
 // urlSpellings returns the other ways to write a password: decoded, if it is
