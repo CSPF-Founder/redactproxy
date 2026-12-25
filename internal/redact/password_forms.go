@@ -95,6 +95,8 @@ var passwordForms = []passwordForm{
 	{[]string{"SSHPASS"}, re(`\bSSHPASS=` + formValue), isOptionValue, false},
 	{[]string{"REDIS", "redis"}, re(`(?i)\bredis_?auth["']?[ \t]*[:=][ \t]*` + formValue), isOptionValue, false},
 	{[]string{"redis-cli"}, re(`\bredis-cli\b[^\r\n|;]{0,100}?[ \t](?:-a|--pass)[ \t]+` + formValue), isOptionValue, false},
+	// Letters alone behind a variable of the shell or a .env file.
+	{[]string{"PASSWORD=", "PASSWD=", "PASS=", "PWD="}, re(`(?:^|[^A-Za-z0-9_])[A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|PASS|PWD)=([A-Za-z]{8,64})(?:[^\w.(\[]|$)`), isMixedLetters, false},
 	{[]string{"requirepass", "masterauth"}, re(`(?m)(?:^[ \t]*|--)(?:requirepass|masterauth)[ \t]+` + formValue), isOptionValue, false},
 	{[]string{`"pass"`, "'pass'"}, re(`["']pass["'][ \t]*(?:=>|:)[ \t]*(?:"([^"\r\n]{4,200})"|'([^'\r\n]{4,200})')`), isLikelyQuoted, false},
 	// secretsdump's LSA secrets.
@@ -177,6 +179,21 @@ func formPasswords(text string) (out [][2]int) {
 func isLikelyPassword(val string) bool { return looksLikePassword(val, false, inSentence) }
 
 func isLikelyQuoted(val string) bool { return looksLikePassword(val, true, inSentence) }
+
+// longWordRe is a stretch of small letters that random ones hardly have, and
+// names in code do: "getUserPassword".
+var longWordRe = regexp.MustCompile(`[a-z]{4}`)
+
+// isMixedLetters reports whether letters are random ones, not a name.
+func isMixedLetters(val string) bool {
+	capitals := len(val) - len(strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return -1
+		}
+		return r
+	}, val))
+	return capitals >= 3 && len(val)-capitals >= 3 && !longWordRe.MatchString(val)
+}
 
 // isOptionValue leaves out a variable, and the next option.
 func isOptionValue(val string) bool {
