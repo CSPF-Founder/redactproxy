@@ -56,7 +56,8 @@ printed it; [Detector categories](./categories.md) lists both.
 
 An unquoted password (`password=...`) may be missed or only partly found:
 
-- one that starts with `$` or `/` is taken for a variable or a path;
+- one that starts with `$` is taken for a variable, and one that starts
+  with `/` for a path, unless it has a digit, a symbol and no second `/`;
 - one that contains `;`, `&`, `,`, `<`, `>`, a space, or a `)`, `]` or
   `}` without its opening bracket, is taken to end there;
 - one made only of letters (`changeme`) is taken for a name in code.
@@ -125,7 +126,13 @@ A domain joined to a `_`, as in a tool's output file
 (`scan_portal.acmebank.com_80.txt`), is redacted on `.com` and on
 two-part endings such as `.co.uk`. Other endings are also names of
 members in code (`self.org_id`), so there it is redacted once the domain
-has been seen elsewhere.
+has been seen elsewhere. So is one with a `-` behind it
+(`acmebank.com-backup.sql`).
+
+At providers such as SharePoint, Slack and Microsoft 365 the client's name
+is in the address (`acmebank.sharepoint.com`). It is redacted once
+`acmebank.com`, or another ending, has been seen. Everyday words and names
+under four letters are left alone: use a block rule for those.
 
 ### Cloud host names
 
@@ -177,8 +184,8 @@ DNS zone (`2.1.10.in-addr.arpa`) are replaced once the network is known,
 from an ordinary address anywhere in the engagement. In a longer row of
 numbers (`2024_10_1_2_3`) the first stays as it is.
 
-An address joined to a letter (`host10.1.2.3`) or written with dashes
-(`scan_10-1-2-3.xml`) is not recognized.
+The same goes for an address joined to a word (`host10.1.2.3`) or written
+with dashes (`scan_10-1-2-3.xml`).
 
 ## Spelling variants of blocked names
 
@@ -193,10 +200,10 @@ Add these as entries of their own if your data has them:
 - lookalike letters from another alphabet;
 - a multi-word name written joined up (`AcmeCorp`).
 
-The name in an email address is recognized as part of the address. The
-agent can use it alone, for example in a `grep` pattern made from
-`jane.roe@acmecorp.com`, and `jane.roe` is then sent as it is. The
-placeholder note asks the agent not to. Block the name if it matters.
+The name in an email address is redacted with the address. Once the
+address has been seen, a name such as `jane.roe` is also redacted on its
+own, as in `/home/jane.roe/`. A name without a dot (`jroe`) is not. Block
+it if it matters.
 
 ## The folder path, by agent
 

@@ -50,10 +50,9 @@ Block the main word of the name on its own: `Acme` also covers `AcmeCorp`,
 `Acme Corporation` and a misspelled `Acme Corportation`. If it is an
 everyday word that would hide ordinary text, add the full names instead.
 
-Block the name as well as the domain. The domain `acmecorp.com` does not
-cover `acmecorp.sharepoint.com`, a Slack workspace or a storage bucket:
-subdomain labels are kept, and there the label is the client. The name
-`acmecorp` covers them all.
+Block the name as well as the domain. The domain `acmecorp.com` covers
+`acmecorp.sharepoint.com` and a Slack workspace of that name, but not
+`acmecorp-files` or `acmecorpbackup`. The name `acmecorp` covers them all.
 
 Also add host names without a dot (`fileserver`); see
 [Host names and accounts](../reference/detection-details.md#host-names-and-accounts-without-a-dot).
@@ -205,8 +204,8 @@ Try `redactproxy check` on sample data first and see what it does with
 your kind of data. See also how it is [tested](./threat-model.md#how-it-is-tested).
 
 - **Missed:** some [passwords](../reference/detection-details.md#passwords),
-  and [addresses](../reference/detection-details.md#addresses-in-file-names-and-version-numbers)
-  joined to a letter or written with dashes. Add what you know with
+  and some [addresses in file names](../reference/detection-details.md#addresses-in-file-names-and-version-numbers)
+  until their network has been seen. Add what you know with
   `rules block`.
 - **Not detected:** national ID numbers other than Aadhaar, PAN and US
   social security numbers. Add a pattern with `rules block --regex` if your

@@ -65,8 +65,7 @@ structure-preserving domain treatment described in
 
 The wizard then offers the other forms of what you typed: a multi-word
 name as one word, and the name inside a domain, which otherwise stays
-readable in places such as `acmecorp.sharepoint.com`, a bucket name or a
-login:
+readable in places such as a bucket name or a login:
 
 ```text
 Other forms of these names. An entry also matches inside longer words.
