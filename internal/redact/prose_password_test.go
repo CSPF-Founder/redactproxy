@@ -49,3 +49,34 @@ func TestProsePasswords(t *testing.T) {
 		}
 	}
 }
+
+func TestMoreSecretForms(t *testing.T) {
+	const sess = "IQoJb3JpZ2luX2VjEJr//////////wEaCXVzLWVhc3QtMSJHMEUCIQDk3Zb7l0x8WQvN2h5m1u4T9y6r3s0p7K2v5c8J1f4g7QIgB3n6M9b2V5c8X1z4L7k0J3h6G9f2D5s8A1p4O7i0U3y6T9r2E5w8Q1"
+	const sha1 = "5baa61e4c9b93f3f0682250b6cf8331b7ee68fd8"
+	for _, tt := range [][2]string{
+		{"aws_session_token = " + sess, sess},
+		{"export AWS_SESSION_TOKEN=" + sess, sess},
+		{`"SessionToken": "` + sess + `"`, sess},
+		{"X-Amz-Security-Token: " + sess, sess},
+		{`{"passwordHash":"Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MA=="}`, "Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MA=="},
+		{"password_hash: pbkdf2_sha256$600000$abcDEF123$Zm9vYmFyYmF6cXV4MTIz", "Zm9vYmFyYmF6cXV4MTIz"},
+		{"password_hash = '" + sha1 + "'", sha1},
+		{sha1 + ":Winter2024x\n", "Winter2024x"},
+		{sha1 + ":Winter2024x\n", sha1},
+	} {
+		e, _ := newTestEngine(t)
+		if out := hidden(t, e, tt[0]); strings.Contains(out, tt[1]) {
+			t.Errorf("%q was sent as %q", tt[0], out)
+		}
+	}
+	for _, text := range []string{
+		`password_hash = db.Column(db.String(128), nullable=False)`, "passwordHash: string", "password_hash = hash_password(password1)", `"passwordHash": null`,
+		"password_hash($password, PASSWORD_DEFAULT)", "passwordHash := computeHash(input, salt16)", "password_hash VARCHAR(255) NOT NULL",
+		sha1 + ":README.md", sha1 + ":src/main1.go", sha1 + ":refs/heads/v1", sha1 + ":main.go:12:x", "aws_session_token = None", "AWS_SESSION_TOKEN=${TOKEN}", "aws_session_token=os.environ['AWS_SESSION_TOKEN']",
+	} {
+		e, _ := newTestEngine(t)
+		if out := hidden(t, e, text); out != text {
+			t.Errorf("%q was sent as %q", text, out)
+		}
+	}
+}

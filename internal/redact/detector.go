@@ -2191,6 +2191,11 @@ func (bearerDetector) Detect(text string) ([]Detection, error) {
 			claim(m[2], m[3])
 		}
 	}
+	if containsAny(text, "ession_", "ESSION_", "ecurity_", "ECURITY_", "ecurity-", "essionT") {
+		for _, m := range awsSessionTokenRe.FindAllStringSubmatchIndex(text, -1) {
+			claim(m[2], m[3])
+		}
+	}
 	for _, m := range djangoSecretKeyRe.FindAllStringSubmatchIndex(text, -1) {
 		start, end := m[2], m[3]
 		if start < 0 {
@@ -2202,6 +2207,11 @@ func (bearerDetector) Detect(text string) ([]Detection, error) {
 	}
 	return out, nil
 }
+
+// awsSessionTokenRe is the token of temporary AWS credentials, by the
+// names the CLI, the SDKs and requests use. It is hundreds of characters
+// of base64.
+var awsSessionTokenRe = regexp.MustCompile(`(?i)\b(?:aws_session_token|aws_security_token|sessiontoken|x-amz-security-token)["']?[ \t]*(?:=>|[:=])[ \t]*["']?([A-Za-z0-9+/_=-]{80,})`)
 
 // djangoSecretKeyRe is Django's SECRET_KEY, whose generated value
 // (django-admin startproject) draws on "!@#$%^&*(-_=+)" as well as
@@ -2508,6 +2518,13 @@ func (hashDetector) Detect(text string) ([]Detection, error) {
 	for _, m := range hashKeywordRe.FindAllStringSubmatchIndex(text, -1) {
 		claim(m[2], m[3])
 	}
+	if containsAny(text, "hash", "Hash", "HASH") {
+		for _, m := range passwordHashKeyRe.FindAllStringSubmatchIndex(text, -1) {
+			if isHashValue(text[m[2]:m[3]]) {
+				claim(m[2], m[3])
+			}
+		}
+	}
 	for _, m := range secretsdumpPairRe.FindAllStringSubmatchIndex(text, -1) {
 		claim(m[2], m[3]) // LM hash
 		claim(m[4], m[5]) // NT hash
@@ -2563,6 +2580,14 @@ func (hashDetector) Detect(text string) ([]Detection, error) {
 			cracked(m[3])
 		}
 	}
+	if len(text) > 44 {
+		for _, m := range crackedSHA1Re.FindAllStringSubmatchIndex(text, -1) {
+			if v := text[m[4]:m[5]]; knownValueEligible(v) && !fileNameRe.MatchString(v) {
+				claim(m[2], m[3])
+				cracked(m[3])
+			}
+		}
+	}
 	return out, nil
 }
 
@@ -2571,6 +2596,34 @@ func (hashDetector) Detect(text string) ([]Detection, error) {
 // 32 hex digits alone could be anything; the line shape is what marks
 // them as a hash.
 var crackedHexHashRe = regexp.MustCompile(`(?m)^([0-9a-fA-F]{32}):[^\r\n]`)
+
+// crackedSHA1Re is the same for a SHA-1 hash. Forty hex digits are a git
+// commit too, and "<commit>:<file>" is how git names a file in one, so what
+// follows has to look like a password.
+var crackedSHA1Re = regexp.MustCompile(`(?m)^([0-9a-fA-F]{40}):([^\s:/]{4,128})\r?$`)
+
+var fileNameRe = regexp.MustCompile(`^[\w-]+(?:\.[A-Za-z][A-Za-z0-9]{0,9})+$`)
+
+// passwordHashKeyRe is a field that holds a password's hash.
+var passwordHashKeyRe = regexp.MustCompile(`(?i)(?:password|passwd|pwd)_?hash["']?[ \t]*(?:=>|[:=])[ \t]*["']?([^\s"'` + "`" + `,;(){}\[\]<>]{16,300})`)
+
+// isHashValue reports whether the value of such a field is a hash, not a
+// name in code.
+func isHashValue(v string) bool {
+	if strings.HasPrefix(v, "$") && strings.Count(v, "$") < 3 {
+		return false // a variable
+	}
+	digits := strings.Count(strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return '0'
+		}
+		return r
+	}, v), "0")
+	if digits < 3 {
+		return false
+	}
+	return strings.ContainsAny(v, "$+/=") || strings.Trim(v, "0123456789abcdefABCDEF") == "" || len(v) >= 24 && digits >= 4
+}
 
 // --- AD machine account name (secretsdump.py/pwdump line shape) --------
 
