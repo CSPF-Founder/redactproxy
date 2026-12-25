@@ -144,11 +144,11 @@ func handleConsoleLine(store *tokenstore.Store, engagement, dbPath, rulesPath, l
 			fmt.Fprintln(os.Stderr, "error:", err)
 		}
 	case "remove":
-		if len(fields) != 2 {
+		if len(fields) < 2 {
 			fmt.Println(`usage: remove <real-value>`)
 			return
 		}
-		if err := removeToken(store, fields[1], "show"); err != nil {
+		if err := removeToken(store, unquote(strings.Join(fields[1:], " ")), "show"); err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 		}
 	case "rules":
@@ -220,7 +220,7 @@ func handleRulesConsoleLine(engagement, rulesPath string, args []string) {
 }
 
 // isRuleFlag reports whether s is one of the standalone rules command's
-// flags (--regex, --domain, --note, --engagement, --data-dir, with any
+// flags (--regex, --domain, --note, --force, --engagement, --data-dir, with any
 // number of dashes, any letter case, with or without "=value") or a bare
 // "--", none of which the console takes. Other values that start with
 // "-" stay allowed: Claude Code's project folder names look like
@@ -233,7 +233,7 @@ func isRuleFlag(s string) bool {
 	switch strings.ToLower(name) {
 	case "":
 		return len(s) > 1 // "--", but a lone "-" is ordinary text
-	case "regex", "domain", "note", "engagement", "data-dir":
+	case "regex", "domain", "note", "engagement", "data-dir", "force":
 		return true
 	}
 	return false

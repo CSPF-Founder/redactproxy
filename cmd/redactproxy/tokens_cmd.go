@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/CSPF-Founder/redactproxy/internal/redact"
 	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
 )
 
@@ -160,6 +161,8 @@ func removeToken(store *tokenstore.Store, real, showHint string) error {
 	if _, ok := store.LookupToken(real); !ok {
 		if behind, ok := store.LookupReal(real); ok {
 			real = behind
+		} else if i := slices.IndexFunc(redact.StoredForms(real), func(f string) bool { _, ok := store.LookupToken(f); return ok }); i >= 0 {
+			real = redact.StoredForms(real)[i] // a phone number written another way
 		}
 	}
 	removed, err := store.Delete(real)

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/CSPF-Founder/redactproxy/internal/rules"
 )
 
 // wizardIn runs the wizard in dir with the given answers and returns what
@@ -63,5 +65,26 @@ func TestWizard_NextStepNamesTheDataDir(t *testing.T) {
 	out, err = wizardIn(t, t.TempDir(), "\n\n", "--engagement", "e1", "--data-dir", data, "--listen", "127.0.0.1:8899")
 	if err != nil || !strings.Contains(out, "redactproxy --listen 127.0.0.1:8899 --data-dir ") {
 		t.Errorf("%v\n%s", err, out)
+	}
+}
+
+func TestConsole_FlagsAndSpaces(t *testing.T) {
+	store, dir := openConsoleTestStore(t), t.TempDir()
+	rulesPath := filepath.Join(dir, "rules.json")
+	out := captureStdout(t, func() { handleConsoleLine(store, "e", "", rulesPath, "rules block --force NAME") })
+	if cfg, err := rules.Load(rulesPath); err != nil || len(cfg.Block) != 0 || !strings.Contains(out, "--force") {
+		t.Errorf("saved %+v, %v, said %q", cfg, err, out)
+	}
+	if _, err := store.GetOrCreateToken("Wayne Corp", "custom_block"); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"remove Wayne Corp", `remove "Wayne Corp"`} {
+		if _, err := store.GetOrCreateToken("Wayne Corp", "custom_block"); err != nil {
+			t.Fatal(err)
+		}
+		captureStdout(t, func() { handleConsoleLine(store, "e", "", rulesPath, line) })
+		if _, ok := store.LookupToken("Wayne Corp"); ok {
+			t.Errorf("%q removed nothing", line)
+		}
 	}
 }
