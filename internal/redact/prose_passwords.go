@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 )
 
-// This file finds passwords in sentences and in "pass=" parameters. There
+// This file finds passwords in sentences and in "pass=" and "pw=" parameters. There
 // is no label right before the value there, and a password found once is
 // hidden everywhere after, so the value has to look like a password: a
 // word, a name or an algorithm ("Base64", "OAuth2") never counts.
@@ -19,7 +19,7 @@ var (
 	proseOfRe = regexp.MustCompile(`(?i)\b(?:password|passphrase)[ \t]+of[ \t]+` + proseValue)
 	// "logged in with X", "logged in with user:X".
 	proseWithRe = regexp.MustCompile(`(?i)\b(?:log(?:ged|s|ging)?[ -]?(?:in|on)|login|authenticate[ds]?|authenticating|signed in|sign in|credentials?)[ \t]+(?:with|using|as)[ \t]+(?:[\w.\\-]{1,64}:)?` + proseValue)
-	passParamRe = regexp.MustCompile(`(?i)(?:^|[\s"'?&;,{(]|(?:^|[\s"'])--)pass=([^\s"'&;,<>` + "`" + `]{6,200})`)
+	passParamRe = regexp.MustCompile(`(?im)(?:^[+-]?|[\s"'?&;,{(]|(?:^|[\s"'])--)(?:pass|pw)=([^\s"'&;,<>` + "`" + `]{6,200})`)
 )
 
 // strongRe is a symbol that stands in passwords and hardly ever in names.
@@ -136,6 +136,6 @@ func prosePasswords(text string) (out [][2]int) {
 	scan(proseIsRe, inSentence, "assword", "ASSWORD", "assphrase", "asswd")
 	scan(proseOfRe, afterWith, "assword", "assphrase")
 	scan(proseWithRe, afterWith, " with ", " using ", " as ")
-	scan(passParamRe, inParam, "pass=", "PASS=", "Pass=")
+	scan(passParamRe, inParam, "pass=", "PASS=", "Pass=", "pw=", "PW=", "Pw=")
 	return out
 }
