@@ -61,10 +61,61 @@ func wordSet(s string) map[string]bool {
 	return m
 }
 
+// isFolderName reports whether a second part with a capital is a folder or
+// a namespace of code: an everyday word, but no person's name.
+func isFolderName(user string) bool {
+	low := strings.ToLower(user)
+	if user[0] < 'A' || user[0] > 'Z' || low[1:] == user[1:] && (commonAccounts[low] || personNames[low]) {
+		return false
+	}
+	if low[1:] == user[1:] {
+		return commonWords()[low]
+	}
+	// "InvoiceMailer", but not "JohnSmith".
+	parts, word := camelPartRe.FindAllString(user, -1), false
+	if strings.Join(parts, "") != user || personNames[strings.ToLower(parts[0])] {
+		return false
+	}
+	for _, part := range parts {
+		word = word || commonWords()[strings.ToLower(part)]
+	}
+	return word
+}
+
+// isWordPair reports whether both parts are everyday words, as in
+// "RIGHT\space", and the second is no person or administrator.
+func isWordPair(dom, user string) bool {
+	low := strings.ToLower(user)
+	return commonWords()[strings.ToLower(dom)] && commonWords()[low] && !personNames[low] && !strings.HasPrefix(low, "admin") && low != "guest"
+}
+
 var (
+	camelPartRe = regexp.MustCompile(`[A-Z][a-z]{2,}`)
+	// codeNamespaceRe is what stands in front of a namespace in code.
+	codeNamespaceRe = regexp.MustCompile(`(?:^|\W)(?:namespace|use|new|extends|implements|instanceof)[ \t]+$`)
 	// fileEndRe is a name with the ending of a file. "john.smith" has none.
 	fileEndRe = regexp.MustCompile(`(?i)\.(?:exe|dll|sys|com|scr|msi|cpl|ocx|drv|lnk|inf|cab|cat|pdb|lib|obj|so|bin|dat|bat|cmd|ps[12]|psm1|psd1|ps1xml|vb[aes]?|vbs|wsf|hta|js[xmp]?|jse|mjs|ts[xv]?|py[cwd]?|rb|pl|pm|go|rs|lua|sh|bash|[chors]|cc|cpp|cxx|hh|hpp|hxx|inl|rc|def|asm|idl|cs|cshtml|csproj|vb(?:proj|html)|vcxproj|props|targets|sln|resx?|resources|java|jar|class|war|kt|swift|php\d?|phtml|inc|aspx?|as[hcm]x|html?|s?css|less|json|xml|xsd|xslt?|ya?ml|toml|ini|cfg|conf|config|reg|properties|env|txt|log|md|rst|csv|rtf|pdf|docx?|docm|xls[xmb]?|ppt[xm]?|msg|eml|pst|ost|vsdx?|zip|gz|tgz|tar|bz2|xz|7z|rar|iso|img|vhdx?|vmdk|vmx|png|jpe?g|gif|bmp|ico|svg|webp|tiff?|mp[34]|wav|avi|mkv|ttf|sql|db|db3|sqlite3?|mdb|accdb|mdf|ldf|bak|tmp|temp|old|orig|swp|kdbx?|pfx|p12|pem|key|crt|cer|csr|der|pub|ppk|rdp|evtx?|etl|dmp|mdmp|hiv|hive|dit|sav|save|pcap(?:ng)?|cap|nmap|gnmap|nessus|out|lst|list|dic|hash(?:es)?|ntds|yar|yara|mof|admx|adml|pol|aas|theme|manifest|mui|pf|job)$`)
 )
+
+// personNames are first and last names that are also in commonWords.
+var personNames = wordSet(`aaron abby abe abel ada adam adams adrian agnes alan albert alex alexander alexis alfred ali alice allen allison alma amanda amber amy ana anderson andre andrea andrew andy angel angela
+	anita ann anna anne anthony april arnold arthur ash ashley audrey austin baker barbara barry ben benjamin bennett bernard beth betty bill billy blake bob bobby brad bradley brandon brenda brent brett brian brooke
+	brooks brown bruce bryan burns butler calvin cameron campbell carl carla carlos carmen carol caroline carter casey catherine cecil chad charles charlie charlotte chase chester chris christian christina christine
+	christopher clara clark claude clay clayton clifford clinton cody cole colin collins connor cook cooper corey craig crystal curtis cynthia dale dan dana daniel danny darren dave david davis dawn dean deborah dennis
+	derek diana diane diego dominic don donald donna doris dorothy doug douglas drew duncan dustin dwight dylan earl eddie edgar edith edward edwards edwin elaine eleanor elena eli elizabeth ellen elliott ellis emily
+	emma eric erica erik erin ernest ethan eugene eva evan evans eve evelyn faith felix fernando fiona fisher florence floyd ford foster frances francis francisco frank franklin fred frederick gabriel gail garcia gary
+	gavin gene geoffrey george gerald gilbert gina glen glenn gloria gordon grace graham grant gray green greg gregory guy hall hannah hans harold harper harris harry harvey hazel heather hector heidi helen henry herbert
+	herman hill holly hope howard hugh hughes hugo hunter ian ida igor ingrid irene iris isaac isabel ivan ivy jack jackie jackson jacob jade jake james jamie jan jane janet janice jared jasmine jason jasper jay jean jeff
+	jeffrey jennifer jenny jeremy jerome jerry jesse jessica jesus jill jim jimmy joan joe joel john johnny johnson jon jonathan jones jordan jorge jose joseph josh joshua joy joyce juan judith judy julia julian julie june
+	justin karen karl kate katherine kathleen kathy katie keith kelly ken kennedy kenneth kent kevin kim king kirk klaus kurt kyle lance larry laura lauren laurie lawrence lee leo leon leonard leroy leslie lester lewis liam
+	lily linda lisa lloyd logan lois long lopez louis louise lucas lucy luis luke lydia lynn mabel madison marc marcus margaret maria marie marilyn mario marion marjorie mark marshall martha martin martinez marvin mary mason
+	matt matthew maurice max maxwell may megan melissa melvin mercedes meredith michael michelle miguel mike mildred miles miller milton miranda mitchell molly monica moore morgan morris moses murphy murray myers nancy
+	naomi natalie nathan neil nelson nicholas nick nicole nigel nina noah nora norman oliver olivia omar oscar otto owen page pamela parker pat patricia patrick paul paula pearl pedro peggy penny perry peter peters peterson
+	phil philip phillip phillips phoebe phyllis pierre porter powell price rachel ralph ramon randall randy ray raymond rebecca reed regina rex reynolds richard richardson rick ricky riley rita rob robert roberts robertson
+	robin robinson rod rodney roger rogers roland roman ron ronald rose ross roy ruby russell ruth ryan sally sam samantha samuel sandra sandy sanders sara sarah scott sean sebastian sergio seth shane shannon sharon shaw
+	shawn sheila shelby sherry shirley sidney simon smith sofia sonia sophia sophie spencer stan stanley stella stephanie stephen steve steven stewart stone stuart sue summer susan sylvia tamara tara taylor ted teresa
+	terry theodore theresa thomas thompson tiffany tim timothy tina todd tom tommy tony tracy travis trevor troy tyler valerie vera vernon veronica victor victoria vincent viola violet virginia vivian wade walker wallace
+	walter wanda ward warren watson wayne wendy wesley white wilbur will william williams willie wilson winston wood woods wright young yvonne zoe`)
 
 // loginProof is how a login is shown to be one.
 type loginProof int
@@ -113,12 +164,16 @@ func (windowsLoginDetector) Detect(text string) ([]Detection, error) {
 			}
 		}
 		for _, m := range capsLoginRe.FindAllStringSubmatchIndex(text, -1) {
-			if standsAsLogin(text, m) {
+			if user := text[m[6]:m[7]]; standsAsLogin(text, m) && !isFolderName(user) && !isWordPair(text[m[2]:m[3]], user) &&
+				(!isASCIIUpper(user[0]) || personNames[strings.ToLower(user)] || !codeNamespaceRe.MatchString(text[max(0, m[2]-16):m[2]])) {
 				login(m)
 			}
 		}
 		for _, m := range fqdnLoginRe.FindAllStringSubmatchIndex(text, -1) {
 			dom := strings.ToLower(text[m[2]:m[3]])
+			if name, tld, _ := cutLast(text[m[2]:m[3]], '.'); strings.ToUpper(tld) == tld && strings.ToUpper(name) != name {
+				continue // "Microsoft.NET", a name and no host
+			}
 			if _, parts, ok := domainReplacement(dom); !ok || filenameCollisionTLDs[parts.suffix] || isBuiltinHost(dom) || !standsAsLogin(text, m) || commonWords()[strings.ToLower(text[m[6]:m[7]])] {
 				continue
 			}
@@ -183,6 +238,15 @@ func isWrittenBreak(text string, m []int, proof loginProof) bool {
 }
 
 func isASCIIUpper(c byte) bool { return c >= 'A' && c <= 'Z' }
+
+// cutLast cuts s around the last sep.
+func cutLast(s string, sep byte) (before, after string, ok bool) {
+	i := strings.LastIndexByte(s, sep)
+	if i < 0 {
+		return s, "", false
+	}
+	return s[:i], s[i+1:], true
+}
 
 // writtenCharRe is the rest of a "\x00" or "\u00f5".
 var writtenCharRe = regexp.MustCompile(`^(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4})`)

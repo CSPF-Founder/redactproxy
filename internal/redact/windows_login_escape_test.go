@@ -71,3 +71,10 @@ func TestWindowsLogin_FirstAndLastName(t *testing.T) {
 	}
 	unchanged(t, `TOOLS\mimikatz.exe`, `LOOT\hashes.txt`, `see LOOT\hashes.txt.`, `SCRIPTS\run.ps1`, `BINARIES\helper.dll`, `LOOT\backup.tar.gz`, `PROJ\main.cpp`, `LOOT\traffic.pcapng`)
 }
+
+func TestWindowsLogin_FolderOrNamespace(t *testing.T) {
+	unchanged(t,
+		`cd Microsoft.NET\Framework64 && dir C:\Windows\Microsoft.NET\Framework64`, `Microsoft.NET\Framework64`,
+		`ATLMFC\Include`, `VSTSDB\Deploy`, `POLICY\Secrets`, `namespace ACME\Billing`, `namespace ACME\Billing;`, `use ACME\InvoiceMailer;`, `new ACME\Invoicer()`, `ACME\InvoiceMailer`, `RIGHT\space`, `TRUE\else`,
+	)
+}
