@@ -1,0 +1,2 @@
+go test fuzz v1
+string("row:AABAA.AAA@widgetcorp-fix\nr\x01\x00: ops@WidgetCorp-fixtu")

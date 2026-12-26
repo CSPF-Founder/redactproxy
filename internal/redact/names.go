@@ -264,7 +264,7 @@ func mailNames(text string) (out []Detection) {
 
 // needMailOf is the need of name, which ends at end.
 func needMailOf(text string, end int, name string) *need {
-	return &need{kind: needMail, names: []string{name}, address: mailHostRe.MatchString(text[end:min(len(text), end+256)])}
+	return &need{kind: needMail, names: []string{name}, address: mailHostStartRe.MatchString(text[end:min(len(text), end+16)])}
 }
 
 // standsAsName reports whether text[start:end] is no part of a longer name,
@@ -286,8 +286,9 @@ func standsAsName(text string, start, end int) bool {
 	return rest == "" || rest[0] != '(' && rest[0] != '='
 }
 
-// mailHostRe is the rest of an address after its name.
-var mailHostRe = regexp.MustCompile(`^@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`)
+// mailHostStartRe is the "@" of an address behind its name, also of one whose
+// host has no ending: "jane.roe@widgetcorp".
+var mailHostStartRe = regexp.MustCompile(mailRestRe.String() + `[A-Za-z0-9\[]`)
 
 // isPersonsName reports whether the parts of name have two letters or more,
 // and are not all everyday words.
