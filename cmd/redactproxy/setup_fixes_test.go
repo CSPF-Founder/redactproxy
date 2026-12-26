@@ -213,3 +213,27 @@ func TestStartupChecks_EnvValues(t *testing.T) {
 		t.Errorf("reported missing: %v", missing)
 	}
 }
+
+// Told to run the wizard again, one has to reach the same engagement and
+// the same proxy.
+func TestWizard_RerunNamesTheOptions(t *testing.T) {
+	data := filepath.Join(t.TempDir(), "my data")
+	options := []string{"--engagement", "e1", "--data-dir", data, "--listen", "127.0.0.1:8899"}
+	want := "`redactproxy wizard --listen 127.0.0.1:8899 --data-dir \"" + data + "\"`"
+	dir := t.TempDir()
+	out, err := wizardIn(t, dir, upTo("2")+"1\n\n"+yes, options...)
+	if err != nil || !strings.Contains(out, "rerun "+want) {
+		t.Errorf("no key yet: %v\n%s", err, out)
+	}
+	// Both other messages that say it: an agent left on the old provider,
+	// and settings the user has to change by hand.
+	if out, err = wizardIn(t, dir, upTo("1")+"2\n1\n1\nkey-1\n"+yes, options...); err != nil || !strings.Contains(out, "NOT switched") || !strings.Contains(out, "Run "+want+" again") {
+		t.Errorf("not switched: %v\n%s", err, out)
+	}
+	if out, err = wizardIn(t, dir, upTo("2")+"3\nhttps://llm.acmebank.com\n"+yes, options...); err != nil || !strings.Contains(out, "run "+want+" again") {
+		t.Errorf("not switched yet: %v\n%s", err, out)
+	}
+	if out, err = wizardIn(t, t.TempDir(), upTo("2")+"1\n\n"+yes, "--engagement", "e1", "--data-dir", data); err != nil || !strings.Contains(out, "rerun `redactproxy wizard --data-dir \"") {
+		t.Errorf("the usual address: %v\n%s", err, out)
+	}
+}

@@ -884,7 +884,7 @@ func TestSaveUpstreamAfterAgents(t *testing.T) {
 	up := filepath.Join(t.TempDir(), "upstream.txt")
 	save := func(claude, oc bool) string {
 		captureStdout(t, func() {
-			if _, err := saveUpstreamAfterAgents(up, zaiUpstreamURL, "", dir, addr, claude, oc); err != nil {
+			if _, err := saveUpstreamAfterAgents(up, zaiUpstreamURL, "", dir, addr, "redactproxy wizard", claude, oc); err != nil {
 				t.Fatal(err)
 			}
 		})

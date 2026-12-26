@@ -194,7 +194,8 @@ func runWizard(args []string) error {
 		return err
 	}
 	newUpstream, providerEnv, removeEnvKeys, plan := offerProviderSettingsFor(reader, currentUpstream, client)
-	if stop := checkProviderSwitch(reader, cwd, *listen, currentUpstream, newUpstream, client); stop {
+	rerun := withOptions("redactproxy wizard", *listen, *dataDir)
+	if stop := checkProviderSwitch(reader, cwd, *listen, rerun, currentUpstream, newUpstream, client); stop {
 		return nil
 	}
 	inUse := claudeSettingsThroughProxy(cwd, *listen) || openCodeThroughProxy(cwd, *listen)
@@ -264,7 +265,7 @@ func runWizard(args []string) error {
 		fmt.Println("instructions file it reads (AGENTS.md for many agents):")
 		fmt.Println("  redactproxy memory --write <file>")
 	}
-	switched, err := saveUpstreamAfterAgents(upstreamPath, currentUpstream, newUpstream, cwd, *listen,
+	switched, err := saveUpstreamAfterAgents(upstreamPath, currentUpstream, newUpstream, cwd, *listen, rerun,
 		client.claudeCode() && !wroteSettings && !sameZAI, client.openCode() && !wroteOpenCode)
 	if err != nil {
 		return err
@@ -276,14 +277,7 @@ func runWizard(args []string) error {
 
 	fmt.Println()
 	fmt.Println("Next: start the proxy:")
-	start := "redactproxy"
-	if *listen != defaultListenAddr {
-		start += " --listen " + *listen
-	}
-	if *dataDir != "" {
-		start += " --data-dir " + shellWord(*dataDir)
-	}
-	fmt.Println("  " + start)
+	fmt.Println("  " + withOptions("redactproxy", *listen, *dataDir))
 	fmt.Println(markerNote(engagement))
 	if client.claudeCode() {
 		if wroteSettings {
@@ -302,7 +296,7 @@ func runWizard(args []string) error {
 	}
 	if client.openCode() && wroteOpenCode {
 		if !openCodeKeySaved && !zai {
-			fmt.Println("OpenCode has no Anthropic API key in opencode.json yet: rerun `redactproxy wizard`")
+			fmt.Printf("OpenCode has no Anthropic API key in opencode.json yet: rerun `%s`\n", rerun)
 			fmt.Println("and enter one before running `opencode` in this folder.")
 		} else if !openCodeKeySaved {
 			fmt.Println("For OpenCode, save your z.ai key once if you haven't (it stays in OpenCode's own store):")
@@ -1529,6 +1523,18 @@ func addNewBlockEntries(out io.Writer, cfg *rules.Config, entries []rules.Entry)
 	return added
 }
 
+// withOptions is a command with the options it needs to reach this
+// engagement and this proxy.
+func withOptions(command, listen, dataDir string) string {
+	if listen != defaultListenAddr {
+		command += " --listen " + listen
+	}
+	if dataDir != "" {
+		command += " --data-dir " + shellWord(dataDir)
+	}
+	return command
+}
+
 // shellWord is s as it can be typed in a shell.
 func shellWord(s string) string {
 	if strings.ContainsAny(s, " \t'\"$&;|<>()*?`\\") {
@@ -1558,7 +1564,7 @@ func providerName(upstream string) string {
 // checkProviderSwitch looks, before anything is written, at what a change
 // of provider would break in this folder, and reports whether to stop. One
 // proxy talks to one provider, for every agent that uses it.
-func checkProviderSwitch(r *bufio.Reader, cwd, listen, current, upstream string, client clientChoice) (stop bool) {
+func checkProviderSwitch(r *bufio.Reader, cwd, listen, rerun, current, upstream string, client clientChoice) (stop bool) {
 	if upstream == current || upstream == zaiUpstreamURL && current == zaiLegacyUpstreamURL {
 		return false
 	}
@@ -1572,7 +1578,7 @@ func checkProviderSwitch(r *bufio.Reader, cwd, listen, current, upstream string,
 		fmt.Println()
 		fmt.Printf("NOT switched: %s in this folder uses this proxy too, and is set up for %s.\n", other, providerName(current))
 		fmt.Printf("One proxy talks to one provider, so its requests would go to %s as well.\n", providerName(upstream))
-		fmt.Println("Run `redactproxy wizard` again and answer 3) Both, or use another folder and")
+		fmt.Printf("Run `%s` again and answer 3) Both, or use another folder and\n", rerun)
 		fmt.Println("engagement for one of them. No agent was changed.")
 		return true
 	}
@@ -1593,7 +1599,7 @@ func checkProviderSwitch(r *bufio.Reader, cwd, listen, current, upstream string,
 // the new provider. Switching then would send that agent's key for the old
 // provider to the new one (a z.ai key to Anthropic, say), so the old
 // upstream is kept and the user told.
-func saveUpstreamAfterAgents(upstreamPath, current, upstream, cwd, listen string, claudeNotWritten, openCodeNotWritten bool) (switched bool, err error) {
+func saveUpstreamAfterAgents(upstreamPath, current, upstream, cwd, listen, rerun string, claudeNotWritten, openCodeNotWritten bool) (switched bool, err error) {
 	if upstream == current {
 		return false, nil
 	}
@@ -1612,7 +1618,7 @@ func saveUpstreamAfterAgents(upstreamPath, current, upstream, cwd, listen string
 		fmt.Println()
 		fmt.Printf("NOT switched yet: the proxy keeps forwarding to %s. %s %s still\n", providerName(current), strings.Join(stale, " and "), is)
 		fmt.Println("set up for that provider, and its key would go to the new one. Update the settings, by")
-		fmt.Println("hand where the wizard printed the values, and run `redactproxy wizard` again to switch.")
+		fmt.Printf("hand where the wizard printed the values, and run `%s` again to switch.\n", rerun)
 		return false, nil
 	}
 	if err := writePersistedUpstream(upstreamPath, upstream); err != nil {

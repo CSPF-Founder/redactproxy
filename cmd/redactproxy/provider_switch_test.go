@@ -86,7 +86,7 @@ func TestSwitch_OpenCodeByHand(t *testing.T) {
 	f := newFolder(t)
 	f.wizard(upTo("2") + "2\n1\n1\nkey-1\n" + yes)
 	out := f.wizard(upTo("2") + "3\n" + manual + "\n" + yes)
-	if f.upstream() != zaiUpstreamURL || !strings.Contains(out, "run `redactproxy wizard` again") {
+	if f.upstream() != zaiUpstreamURL || !strings.Contains(out, "run `redactproxy wizard --data-dir ") {
 		t.Errorf("upstream %q:\n%s", f.upstream(), out)
 	}
 	// The values are in now.
