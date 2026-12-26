@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -37,12 +38,21 @@ func isProductName(name string) bool {
 	return productNames[name] || productNames[strings.TrimRight(name, "0123456789")]
 }
 
+var (
+	// codeValueRe is a number in hex, or a member of an object.
+	codeValueRe = regexp.MustCompile(`^0x[0-9a-fA-F]{1,16}[uUlL]*$|^\$?(?:self|this|args|opts|config|cfg|settings|env)(?:\.|->)\w+$`)
+	// codeSnakeRe and codeCamelRe are names of letters: "user_password",
+	// "challengePassword".
+	codeSnakeRe = regexp.MustCompile(`^_{0,2}(?:[A-Za-z]+_)*(?i:pass|passwd|password|pwd|secret|token|key|user|name|hash)(?:_[A-Za-z]+)*$`)
+	codeCamelRe = regexp.MustCompile(`^[a-z]+(?:[A-Z]+[a-z]*)+$`)
+)
+
 // isEverydayValue reports whether a value that stood behind the label of a
 // secret is still not searched for in other text: a word of a language, the
-// name of a product or of a user every system has, or that of a type in code. It stays hidden next to
+// name of a product or of a user every system has, or a name or a number in code. It stays hidden next to
 // its label.
 func isEverydayValue(val string) bool {
-	if isTypeName(val) || systemUsers[strings.ToLower(val)] {
+	if isTypeName(val) || codeValueRe.MatchString(val) || codeSnakeRe.MatchString(val) || codeCamelRe.MatchString(val) && !isMixedLetters(val) || systemUsers[strings.ToLower(val)] {
 		return true
 	}
 	if strings.ContainsFunc(val, func(r rune) bool { return !unicode.IsLetter(r) }) {

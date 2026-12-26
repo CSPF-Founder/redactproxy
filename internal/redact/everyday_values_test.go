@@ -14,6 +14,7 @@ func TestKnownValues_NoEverydayValues(t *testing.T) {
 	products := []string{"veeam", "splunk", "zabbix", "jira", "sharepoint", "kubernetes", "jenkins", "gitlab", "grafana", "nagios", "oracle", "docker", "ansible", "terraform", "Veeam", "SPLUNK", "Kubernetes", "VMware", "Citrix", "Splunk2"}
 	users := []string{"root", "daemon", "nobody", "www-data", "systemd-network", "postgres", "mysql", "sshd", "syslog", "messagebus", "administrator", "Administrator", "Guest", "krbtgt"}
 	code := []string{"Ed25519PrivateKey", "X509Certificate2", "AES256Key", "generateAES256Key"}
+	behindALabel := []string{"challengePassword", "sAMAccountName", "user_password", "0x0003", "0xc000018a"} // a user may be called janeRoe
 	hash := "8846f7eaee8fb117ad06bdd830b7586c"
 	forms := map[string][]string{
 		"password": {`tool -u bob --password "%"`, "evil-winrm -i 10.20.4.11 -u bob -p %", `"password": "%"`, "password: %", "mysql -u root -p% erp", "<password>%</password>", "sshpass -p % ssh x", "net user bob % /add", "https://bob:%@portal.acmebank.com/", "psexec.py ACMEBANK/bob:%@10.20.4.11", "DB_PASSWORD=%",
@@ -25,8 +26,8 @@ func TestKnownValues_NoEverydayValues(t *testing.T) {
 	}
 	for kind, templates := range forms {
 		for _, form := range templates {
-			for _, word := range slices.Concat(words, products, users, code) {
-				if word == "Splunk2" && kind == "password" || kind == "tenant" && slices.Contains(code, word) {
+			for _, word := range slices.Concat(words, products, users, code, behindALabel) {
+				if word == "Splunk2" && kind == "password" || kind == "tenant" && slices.Contains(code, word) || kind != "password" && kind != "token" && slices.Contains(behindALabel, word) {
 					continue // one with a digit can well be a password, and hosts are no code
 				}
 				e, _ := newTestEngine(t)
