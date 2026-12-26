@@ -2308,6 +2308,9 @@ func (bearerDetector) Detect(text string) ([]Detection, error) {
 		if !strings.ContainsAny(text[start:end], "0123456789") {
 			continue // no digit at all -- an ordinary identifier/slug/name, not a generated secret
 		}
+		if isCodeName(text, start, end) {
+			continue
+		}
 		claim(start, end)
 	}
 	for _, m := range bareCredentialAdjacentRe.FindAllStringSubmatchIndex(text, -1) {

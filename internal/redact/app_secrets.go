@@ -21,6 +21,48 @@ var (
 // codeNumberedRe is a name in code: "encryptionKey1024".
 var codeNumberedRe = regexp.MustCompile(`^[a-z]{2,}(?:[A-Z][a-z]{2,})+\d{0,4}$`)
 
+// codeAlgorithmRe is an algorithm or a format with its number, as it stands
+// in the name of a type: "Ed25519PrivateKey", "X509Certificate2".
+var codeAlgorithmRe = regexp.MustCompile(`(?i)(?:ed|x|aes|rsa|dsa|sha|ecdsap?|ecdhp?|p|secp|sect|curve|chacha|salsa|poly|md|des|rc|argon|pbkdf|base|utf|pkcs|blake|sm|hs|rs|es|ps|oauth|bip|ntlmv|v|u?int|bytes)\d+(?:k1|r1|[bs]p?\d+)?`)
+
+// typeNameRe is a name of words, one after the other, and maybe a digit.
+var typeNameRe = regexp.MustCompile(`^(?:[A-Z]?[a-z]{2,}|[A-Z]{2,}| )*\d?$`)
+
+// isTypeName reports whether val is the name of a type or a function with an
+// algorithm's number in it. All the rest of it has to be words.
+func isTypeName(val string) bool {
+	val = strings.TrimLeft(val, "&*")
+	if !codeAlgorithmRe.MatchString(val) {
+		return false
+	}
+	rest := codeAlgorithmRe.ReplaceAllString(val, " ")
+	if !typeNameRe.MatchString(rest) {
+		return false
+	}
+	found := false
+	for _, part := range namePartRe.FindAllString(rest, -1) {
+		word := strings.ToLower(part)
+		if !codeWords[word] && !commonWords()[word] && !techWords[word] {
+			return false
+		}
+		found = found || codeWords[word]
+	}
+	return found
+}
+
+// isCodeName reports whether text[start:end] is a name in code: that of a
+// type, or of a function that is called there.
+func isCodeName(text string, start, end int) bool {
+	return end < len(text) && text[end] == '(' && calledRe.MatchString(text[start:end]) || isTypeName(text[start:end])
+}
+
+// codeWords are words in the names of types that hold keys.
+var codeWords = wordSet(`key keys secret secrets token tokens private public shared signing signature signer verifying verifier certificate cert cipher crypto encryption encrypted encrypt decrypt
+	hash hmac digest url uri gcm rsa ec aes cbc ctr aead string bytes buffer parameters params provider generator factory encoder decoder encode decode pair keypair seed value type spec handle data`)
+
+// calledRe is a name that is called: "generateAES256Key" before "(".
+var calledRe = regexp.MustCompile(`^[&*]?[A-Za-z_][\w.]*$`)
+
 // nextFieldRe is the next field of a query.
 var nextFieldRe = regexp.MustCompile(`&[A-Za-z_][\w.-]*=`)
 
@@ -34,7 +76,7 @@ func appSecrets(text string) (out [][2]int) {
 			for end > m[2] && text[end-1] == '.' {
 				end-- // of the sentence
 			}
-			if isGenerated(text[m[2]:end]) {
+			if isGenerated(text[m[2]:end]) && !isCodeName(text, m[2], end) {
 				out = append(out, [2]int{m[2], end})
 			}
 		}
