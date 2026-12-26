@@ -132,8 +132,9 @@ has been seen elsewhere. So is one with a `-` behind it
 
 At providers such as SharePoint, Slack and Microsoft 365 the client's name
 is in the address (`acmebank.sharepoint.com`). It is redacted once
-`acmebank.com`, or another ending, has been seen. Everyday words and names
-under four letters are left alone: use a block rule for those.
+`acmebank.com`, or another ending, has been seen, and from then on also
+where it stands on its own. Everyday words and names under four letters
+are left alone: use a block rule for those.
 
 A OneDrive link has the person's address in its path
 (`acmebank-my.sharepoint.com/personal/jane_roe_acmebank_com/`). That part

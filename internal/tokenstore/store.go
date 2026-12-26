@@ -111,6 +111,9 @@ const (
 	// tokens, once the value is stored as one of those; see provenTypes.
 	EntityWinDomainForm EntityType = "windows_domain_form"
 	EntityWinUserForm   EntityType = "windows_user_form"
+	// EntityTenant tokens stand for the client's name in its address at a
+	// provider ("acmebank.sharepoint.com"). They look like a block entry's.
+	EntityTenant EntityType = "tenant"
 	// EntityIPv6Host tokens stand for the last 64 bits of an IPv6 address,
 	// unless they are short or made from a MAC address, whose token they
 	// take then.
@@ -472,6 +475,7 @@ var labelOnlyTypes = map[EntityType]bool{
 	EntitySSN:               true,
 	EntityWinDomain:         true,
 	EntityWinUser:           true,
+	EntityTenant:            true,
 	EntityConnString:        true, // by the URL or the "Server=" around it
 }
 

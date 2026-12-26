@@ -92,6 +92,10 @@ func (k *knownValues) current(store *tokenstore.Store) (*regexp.Regexp, map[stri
 			eligible = isRareName(v)
 			v = anyCase + strings.ToLower(v)
 		}
+		if t == tokenstore.EntityTenant { // no everyday word; see withTenant
+			eligible = true
+			v = anyCase + strings.ToLower(v)
+		}
 		if _, ok := typ[v]; !ok && eligible {
 			typ[v] = t
 			alts = append(alts, v)

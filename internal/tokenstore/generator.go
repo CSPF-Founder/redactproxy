@@ -303,6 +303,7 @@ var randomTokenShapes = map[EntityType]func() string{
 	EntityRazorpay:          func() string { return TokenRazorpayPrefix + randomHex(5) },
 	EntityItsdangerousToken: func() string { return TokenItsdangerousPrefix + randomHex(16) },
 	EntityCustomBlock:       func() string { return TokenCustomBlockPrefix + randomHex(16) },
+	EntityTenant:            func() string { return TokenCustomBlockPrefix + randomHex(16) },
 	EntityADMachineAccount:  func() string { return TokenADMachineAccountPrefix + randomHex(6) + "$" },
 	EntityGPPCPassword:      func() string { return TokenGPPCPasswordPrefix + randomHex(24) },
 	EntityPassword:          func() string { return TokenPasswordPrefix + randomHex(12) },

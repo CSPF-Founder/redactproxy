@@ -35,3 +35,54 @@ func TestTenantName_KnownDomain(t *testing.T) {
 		}
 	}
 }
+
+// Once the name has a placeholder, it has it everywhere: a model writes the
+// placeholder on its own, it is restored, and the agent sends the name back
+// as history.
+func TestTenantName_OnItsOwn(t *testing.T) {
+	const seen = "vpn.acmebank.com and https://acmebank-my.sharepoint.com/x"
+	bare := []string{
+		"the tenant is acmebank.", "`acmebank`-my is the site", "acmebank-my", "/opt/acmebank/x", "ACMEBANK and AcmeBank", `{"name":"acmebank"}`, "acmebank_backup", `on\nacmebank`,
+	}
+	for _, text := range bare {
+		for _, in := range []string{seen + "\n" + text, text + "\n" + seen} {
+			if sent, back := sendOnce(t, in); strings.Contains(strings.ToLower(sent), "acmebank") || back != in {
+				t.Errorf("%q was sent as %q and came back as %q", in, sent, back)
+			}
+		}
+		e, _ := newTestEngine(t)
+		_, _ = e.Tokenize("vpn.acmebank.com")
+		if sent, _ := e.Tokenize(text); sent != text {
+			t.Errorf("%q was sent as %q before the name had a placeholder", text, sent)
+		}
+		first, _ := e.Tokenize(seen)
+		sent, _ := e.Tokenize(text)
+		if strings.Contains(strings.ToLower(sent), "acmebank") || e.Detokenize(sent) != text {
+			t.Errorf("%q was sent as %q, back as %q", text, sent, e.Detokenize(sent))
+		}
+		if again, _ := e.Tokenize(seen); again != first {
+			t.Errorf("%q was sent first as %q, then as %q", seen, first, again)
+		}
+	}
+	// Restored, and sent back.
+	e, store := newTestEngine(t)
+	_, _ = e.Tokenize(seen)
+	token, ok := store.LookupToken("acmebank")
+	if !ok {
+		t.Fatal("no placeholder")
+	}
+	reply := "is the token `" + token + "` and then -my?"
+	if sent, _ := e.Tokenize(e.Detokenize(reply)); sent != reply {
+		t.Errorf("%q was sent back as %q", reply, sent)
+	}
+	for _, other := range []string{"myacmebank", "acmebanking", "acmebank2"} {
+		if sent, _ := e.Tokenize(other); sent != other {
+			t.Errorf("%q was sent as %q", other, sent)
+		}
+	}
+	for _, in := range []string{"portal.acmebank.com", "jane.roe@acmebank.com", `ACMEBANK\jdoe`} {
+		if sent, _ := e.Tokenize(in); strings.Contains(strings.ToLower(sent), "acmebank") || e.Detokenize(sent) != in {
+			t.Errorf("%q was sent as %q", in, sent)
+		}
+	}
+}
