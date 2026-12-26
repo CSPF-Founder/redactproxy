@@ -78,8 +78,7 @@ placeholders carry over. Then, in each engagement folder:
 1. Run `redactproxy memory --update ./CLAUDE.md` (or `./AGENTS.md`) to
    refresh the placeholder note.
 2. Run `redactproxy rules validate`.
-3. Restart the proxy and start a new conversation. Do the same if you go
-   back to an older version.
+3. Restart the proxy.
 
 ## For a team
 
