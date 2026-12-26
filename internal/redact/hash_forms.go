@@ -37,10 +37,10 @@ var hashForms = []hashForm{
 // more: hashcat --username --show, and john --show on a dump of Windows
 // hashes, a shadow file and a passwd file.
 var (
-	crackedNameRe   = regexp.MustCompile(`(?m)^([^\s:/]{1,100}):([0-9a-fA-F]{32}):([^\r\n]{4,128}?)[ \t]*\r?$`)
-	crackedPwdumpRe = regexp.MustCompile(`(?m)^[^\s:/]{1,100}:([^\r\n]{1,128}?):\d{1,10}:[0-9a-fA-F]{32}:[0-9a-fA-F]{32}:::`)
-	crackedShadowRe = regexp.MustCompile(`(?m)^[\w.$-]{1,64}:([^\r\n]{4,128}?):\d{4,5}:\d*:\d*:\d*:\d*:\d*:[ \t]*\r?$`)
-	crackedPasswdRe = regexp.MustCompile(`(?m)^[\w.$-]{1,64}:([^\r\n]{4,128}?):\d{1,10}:\d{1,10}:[^:\r\n]*:/[^:\r\n]*:/[^:\s]*[ \t]*\r?$`)
+	crackedNameRe   = regexp.MustCompile(`(?m)^(?:[^\s:]{1,200}:){0,2}?([^\s:/]{1,100}):([0-9a-fA-F]{32}):([^\r\n]{4,128}?)[ \t]*\r?$`)
+	crackedPwdumpRe = regexp.MustCompile(`(?m)^([^\s:]{1,200}):([^\r\n]{1,128}?):\d{1,10}:[0-9a-fA-F]{32}:[0-9a-fA-F]{32}:::`)
+	crackedShadowRe = regexp.MustCompile(`(?m)^([^\s:]{1,200}):([^\r\n]{4,128}?):\d{4,5}:\d*:\d*:\d*:\d*:\d*:[ \t]*\r?$`)
+	crackedPasswdRe = regexp.MustCompile(`(?m)^([^\s:]{1,200}):([^\r\n]{4,128}?):\d{1,10}:\d{1,10}:[^:\r\n]*:/[^:\r\n]*:/[^:\s]*[ \t]*\r?$`)
 	johnGuessRe     = regexp.MustCompile(`(?m)^(\S{4,128})[ \t]+\(([\w.@\\$-]{1,64})\)[ \t]*\r?$`)
 	johnRunningRe   = regexp.MustCompile(`Loaded \d+ password hash|guesses?:|\bjohn\b`)
 	shadowNoLoginRe = regexp.MustCompile(`^(?:[*!x]+|[*!]+LK[*!]+|NP|\$.*|_.{19})$`)
@@ -77,15 +77,49 @@ func crackedNames(text string) (out [][]int) {
 	return out
 }
 
+// linePrefixRe is what stands in front of a line of a dump: the number of the
+// line, a file, a path, an address, a host.
+var linePrefixRe = regexp.MustCompile(`(?i)^(?:\d+|.*/.*|\d{1,3}(?:\.\d{1,3}){3}|(?:etc-?)?(?:passwd|shadow|sam|ntds|system|security|dump|hashes|secrets|lsass)(?:[-_.]\w+)*|(?:web|db|dc|srv|fs|ws|pc|host|server|sql|mail|app|file|win|vm|node|desktop|laptop)-?\w*\d+)$`)
+
+// crackedStart returns where the password starts in a line "name:password:"
+// that matched as m, with the name as group 1 and the rest as group 2. The
+// name may be no name but a prefix of the line, and the user what follows;
+// ok is false if there is no password then. first counts the names.
+func crackedStart(text string, m []int, first map[string]int) (start int, ok bool) {
+	name, start := text[m[2]:m[3]], m[4]
+	for range 2 {
+		rest := text[start:m[5]]
+		user, last, more := strings.Cut(rest, ":")
+		if more && shadowNoLoginRe.MatchString(last[strings.LastIndexByte(last, ':')+1:]) {
+			return 0, false // "label:root:x"
+		}
+		if !linePrefixRe.MatchString(name) && !fileEndRe.MatchString(name) && first[name] < 2 {
+			break
+		}
+		if !more {
+			return 0, false // "12:root", and no password
+		}
+		name, start = user, start+len(user)+1
+		first = nil
+	}
+	return start, !commonAccounts[strings.ToLower(text[start:m[5]])]
+}
+
 func crackedPasswords(text string) (out [][2]int) {
 	for _, m := range crackedNames(text) {
 		out = append(out, [2]int{m[6], m[7]})
 	}
 	if strings.Count(text, ":") >= 6 {
 		for _, re := range []*regexp.Regexp{crackedPwdumpRe, crackedShadowRe, crackedPasswdRe} {
-			for _, m := range re.FindAllStringSubmatchIndex(text, -1) {
-				if val := text[m[2]:m[3]]; !shadowNoLoginRe.MatchString(val) && isLiteralPassword(val) {
-					out = append(out, [2]int{m[2], m[3]})
+			matches := re.FindAllStringSubmatchIndex(text, -1)
+			first := map[string]int{}
+			for _, m := range matches {
+				first[text[m[2]:m[3]]]++
+			}
+			for _, m := range matches {
+				start, ok := crackedStart(text, m, first)
+				if val := text[start:m[5]]; ok && !shadowNoLoginRe.MatchString(val) && isLiteralPassword(val) {
+					out = append(out, [2]int{start, m[5]})
 				}
 			}
 		}

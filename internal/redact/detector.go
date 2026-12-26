@@ -2868,6 +2868,9 @@ func isPasswordCode(val string) bool {
 	return true
 }
 
+// passwdLineRe is the start of a line of a passwd file or a dump.
+var passwdLineRe = regexp.MustCompile(`^(?:\d+:)?[^\s:]{1,100}:(?:[^\s:]*:)?\d{1,10}:(?:\d*:|[0-9a-fA-F]{32}:)`)
+
 type passwordDetector struct{}
 
 func (passwordDetector) Detect(text string) ([]Detection, error) {
@@ -2876,6 +2879,9 @@ func (passwordDetector) Detect(text string) ([]Detection, error) {
 		start, end, ok := passwordValueSpan(text, m[1])
 		if !ok || strings.HasPrefix(text[start:end], `{\"`) {
 			continue // the second is JSON in a string: LAPS; see passwordForms
+		}
+		if strings.HasSuffix(text[m[0]:m[1]], "passwd:") && passwdLineRe.MatchString(text[start:end]) {
+			continue // a line grep found in the file of that name; see crackedPasswords
 		}
 		out = append(out, simpleDetection(start, end, text[start:end], tokenstore.EntityPassword))
 	}
