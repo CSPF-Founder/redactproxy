@@ -198,6 +198,37 @@ func intlPhoneEnd(text string, start, end int) int {
 	}
 }
 
+// intlWrappedRe is a "+" and digits with a line break between them.
+var intlWrappedRe = regexp.MustCompile(`\+[1-9](?:[ \t().-]{0,2}\d){1,13}[ \t().-]{0,2}\r?\n[ \t]*\(?\d(?:[ \t().-]{0,2}\d){1,12}`)
+
+// wrappedIntlPhones finds the numbers cut in two by a line break: what is
+// before it is no number, and with what is behind it, it is one. The next
+// line of a diff has a sign or a space of its own.
+func wrappedIntlPhones(text string) (out [][]int) {
+	if !strings.Contains(text, "\n") || !strings.Contains(text, "+") {
+		return nil
+	}
+	for _, loc := range intlWrappedRe.FindAllStringIndex(text, -1) {
+		lineEnd := loc[0] + strings.IndexByte(text[loc[0]:loc[1]], '\n')
+		if _, _, ok := parseIntlPhone(text[loc[0]:lineEnd]); ok || loc[0] > 0 && text[loc[0]-1] == '\n' && text[lineEnd+1] == ' ' {
+			continue
+		}
+		for end := loc[1]; end > lineEnd+1; {
+			cc, _, ok := parseIntlPhone(text[loc[0]:end])
+			if ok && nationalLen[cc][1] > 0 && (end == len(text) || !isAlnumByte(text[end]) || end == loc[1] && !isDigitByte(text[end])) {
+				out = append(out, []int{loc[0], end})
+				break
+			}
+			cut := strings.LastIndexAny(text[lineEnd+1:end], " \t().-")
+			if cut < 0 {
+				break
+			}
+			end = lineEnd + 1 + len(strings.TrimRight(text[lineEnd+1:lineEnd+1+cut], " \t().-"))
+		}
+	}
+	return out
+}
+
 // parseIntlPhone validates a "+"-prefixed candidate and, if it's a
 // plausible non-NANP international number, returns the real calling code
 // and the subscriber digits separately (never combined; the caller

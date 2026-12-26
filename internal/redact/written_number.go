@@ -135,7 +135,7 @@ func isNumberList(text string, start, end int) bool {
 }
 
 // usPlaceholderRe is a US placeholder in any spelling.
-var usPlaceholderRe = regexp.MustCompile(`\(?\d{3}\)?(?:[-. \t]|\r?\n[ \t]*)?555(?:[-. \t]|\r?\n[ \t]*)?01\d{2}`)
+var usPlaceholderRe = regexp.MustCompile(`\(?\d{3}\)?(?:[-. \t]?\r?\n[ \t]*|[-. \t])?555(?:[-. \t]?\r?\n[ \t]*|[-. \t])?01\d{2}`)
 
 var usCodeEndRe = regexp.MustCompile(`(?i)(?:\+|%2B)1\.?$`)
 
@@ -163,7 +163,7 @@ func (e *Engine) detokenizeUSPhones(text string, dbg *debuglog.Logger) string {
 			if !usCodeEndRe.MatchString(before) {
 				continue
 			}
-		} else if m[0] > 0 && isDigitByte(text[m[0]-1]) && !afterEscape(text, m[0]) && (written[0] != '(' || !codeBeforeBracketRe.MatchString(before)) {
+		} else if m[0] > 0 && isDigitByte(text[m[0]-1]) && !afterEscape(text, m[0]) && (written[0] != '(' || !codeBeforeBracketRe.MatchString(before)) && !usCodeEndRe.MatchString(before) {
 			continue
 		}
 		d := stripNonDigits(written)
@@ -209,7 +209,7 @@ func (e *Engine) detokenizeIntlPhones(text string, dbg *debuglog.Logger) string 
 	if !strings.Contains(text, "+") || !strings.Contains(text, "5") {
 		return text
 	}
-	return intlPlaceholderRe.ReplaceAllStringFunc(text, func(m string) string {
+	restore := func(m string) string {
 		for end := len(m); end > 0; {
 			cc, national, ok := splitCallingCode(stripNonDigits(strings.Replace(m[:end], "(0)", "", 1)))
 			if i := strings.Index(national, "555"); i > 0 {
@@ -224,11 +224,19 @@ func (e *Engine) detokenizeIntlPhones(text string, dbg *debuglog.Logger) string 
 				return real + m[end:]
 			}
 			// Without the last group: it may be other digits.
-			end = len(strings.TrimRight(m[:max(0, strings.LastIndexAny(m[:end], " \t().-"))], " \t().-"))
+			end = len(strings.TrimRight(m[:max(0, strings.LastIndexAny(m[:end], " \t\r\n().-"))], " \t\r\n().-"))
 		}
 		return m
-	})
+	}
+	text = intlPlaceholderRe.ReplaceAllStringFunc(text, restore)
+	if strings.Contains(text, "\n") {
+		text = intlWrappedPlaceholderRe.ReplaceAllStringFunc(text, restore)
+	}
+	return text
 }
+
+// intlWrappedPlaceholderRe is one with a line break in it.
+var intlWrappedPlaceholderRe = regexp.MustCompile(`\+\d(?:[ \t().-]{0,2}\d){0,14}[ \t().-]{0,2}\r?\n[ \t]*\(?\d(?:[ \t().-]{0,2}\d){0,14}`)
 
 // --- Aadhaar --------------------------------------------------------------
 

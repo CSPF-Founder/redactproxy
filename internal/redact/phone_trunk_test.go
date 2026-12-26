@@ -81,3 +81,21 @@ func TestUSPhone_WrappedOverALine(t *testing.T) {
 	}
 	runLeakCases(t, same("445\n593\n3389", "ports 445\n593\n3389", "open 389\n445-3389", "443\n512-1024", "300\n400-5000", "200 300\n8080", "ports: 389-443\n8080", "[389]\n[636]\n[3268]"))
 }
+
+func TestIntlPhone_WrappedOverALine(t *testing.T) {
+	for _, in := range []string{"Call +91 98450\n12345 now", "+91 98450 \r\n  12345", "+44 20 7946\n0958", "+353\n087 123 4567", "+52 1 55 1234 \n5678", "Call +91 9845-012-\n345.", "+33 1 42 68\n53 00", "+971\n050 123 4567"} {
+		e, _ := newTestEngine(t)
+		out := mustTokenize(t, e, in)
+		if d := stripNonDigits(out); !strings.Contains(d, "555") || strings.Contains(d, stripNonDigits(in)[len(stripNonDigits(in))-6:]) {
+			t.Errorf("%q -> %q", in, out)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("%q -> %q restored to %q", in, out, back)
+		}
+		if again := mustTokenize(t, e, out); again != out {
+			t.Errorf("%q changes to %q when sent again", out, again)
+		}
+	}
+	runLeakCases(t, same("+100\n+200\n+300 400", "@@ -1,2 +34 @@\n56 78 90 12 34", "+33 100\n200", "\n+91 98450\n 12345 x", "a +20\n30 40 50"))
+	runLeakCases(t, []leakCase{{"a list", "+91-9845012345\n3. Jane", []string{"9845012345"}, []string{"\n3. Jane"}}, {"two numbers", "+91 98450 12345\n98450 67890", []string{"98450 12345"}, nil}})
+}

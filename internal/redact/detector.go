@@ -1871,7 +1871,7 @@ var phoneExtensionRe = regexp.MustCompile(`(?:\b(?:\+1[-. \t]?)?\(?(?:\d{3}\)[-.
 
 // phoneWrappedRe is one that a line break cuts in two: with its area code in
 // brackets (group 1), or written another way.
-var phoneWrappedRe = regexp.MustCompile(`((?:\+1[-. \t]?)?\(\d{3}\)|\+1[-. \t]?\d{3}[-. \t]?)(?:\r?\n[ \t]*\d{3}[-. \t]|[-. \t]?\d{3}[-.]?\r?\n[ \t]*)\d{4}\b|\b\d{3}(?:-?\r?\n[ \t]*\d{3}[-.]|[-.]\d{3}-?\r?\n[ \t]*)\d{4}\b`)
+var phoneWrappedRe = regexp.MustCompile(`((?:\+1[-. \t]?)?\(\d{3}\)|\+1[-. \t]?\d{3}[-. \t]?)(?:[-. ]?\r?\n[ \t]*\d{3}[-. \t]|[-. \t]?\d{3}[-. ]?\r?\n[ \t]*)\d{4}\b|\b\d{3}(?:[-. ]?\r?\n[ \t]*\d{3}[-. ]|[-. ]\d{3}[-. ]?\r?\n[ \t]*)\d{4}\b`)
 
 // wrappedPhones finds the numbers cut in two by a line break. Lists of ports
 // look alike, so one without brackets or "+1" needs a word before it on its
@@ -1993,8 +1993,11 @@ type intlPhoneDetector struct{}
 
 func (intlPhoneDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
-	for _, loc := range intlPhoneCandidateRe.FindAllStringIndex(text, -1) {
+	locs := intlPhoneCandidateRe.FindAllStringIndex(text, -1)
+	for _, loc := range locs {
 		loc[1] = intlPhoneEnd(text, loc[0], loc[1])
+	}
+	for _, loc := range append(locs, wrappedIntlPhones(text)...) {
 		val := text[loc[0]:loc[1]]
 
 		if ownIntlPhoneTokenRe.MatchString(val) {
