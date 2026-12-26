@@ -326,5 +326,4 @@ remembered, so long conversations stay fast: a new message in a 200 KB
 conversation takes about 18 ms. A new tool output of 1 MB, far more than
 agents normally send in one go, takes a few seconds, once.
 
-These are medians from a mid-range laptop (6-core AMD Ryzen 5, SSD, Linux),
-plugged in, with nothing else heavy running. A faster machine takes less.
+Medians from a mid-range laptop (6-core AMD Ryzen 5, SSD, Linux).
