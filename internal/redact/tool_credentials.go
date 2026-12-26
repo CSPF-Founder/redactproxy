@@ -31,6 +31,7 @@ var unlabelledPasswords = []func(text string) [][2]int{
 	crackedPasswords,
 	impacketQuotedPasswords,
 	ldapToolPasswords,
+	passwordOptions,
 }
 
 // isLiteralPassword reports whether val, found by position, is a password
