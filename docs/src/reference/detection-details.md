@@ -135,6 +135,10 @@ is in the address (`acmebank.sharepoint.com`). It is redacted once
 `acmebank.com`, or another ending, has been seen. Everyday words and names
 under four letters are left alone: use a block rule for those.
 
+A OneDrive link has the person's address in its path
+(`acmebank-my.sharepoint.com/personal/jane_roe_acmebank_com/`). That part
+is always redacted, and once it has been seen, also on its own.
+
 ### Cloud host names
 
 The client's address written in a cloud host name is replaced, the same as

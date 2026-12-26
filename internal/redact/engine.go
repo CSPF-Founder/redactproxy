@@ -136,6 +136,8 @@ func (s *allowSet) covers(d Detection, written string) bool {
 		if s.forms[d.Lookups[0].Real] {
 			return true
 		}
+	case tokenstore.EntityEmailLocal: // see personalPaths
+		return d.written != "" && s.matches(d.written, tokenstore.EntityDomain)
 	default:
 		return false
 	}

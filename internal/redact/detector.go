@@ -89,8 +89,8 @@ type Detection struct {
 	exact bool
 	// need, if set, is a name that has to be known; see settleNames.
 	need *need
-	// written is the address the match stands for, where the text does not
-	// show it as one; for the allow list.
+	// written is the address, or the domain, the match stands for, where the
+	// text does not show it as one; for the allow list.
 	written string
 }
 
@@ -233,7 +233,7 @@ func afterWrittenRune(name string) int {
 // an email local part is very often a real person's name, and preserving
 // it would buy nothing.
 func (emailDetector) Detect(text string) ([]Detection, error) {
-	out := mailNames(text)
+	out := append(mailNames(text), personalPaths(text)...)
 	for _, cand := range findEmailCandidates(text) {
 		// Validate against Clean (invisible/format characters stripped):
 		// the domain-part split below, and domainReplacement's own
