@@ -7,10 +7,13 @@ import (
 
 func TestPassword_InTheNextString(t *testing.T) {
 	var cases []leakCase
-	for _, in := range []string{`x = 'password=' + 'Harbor!Lamp42'`, `print('password:', 'Harbor!Lamp42')`, `log("password: ", "Harbor!Lamp42", 1)`, `$q = "password=" . 'Harbor!Lamp42';`, `12:  x = 'password=' + "Harbor!Lamp42"`} {
+	for _, in := range []string{`x = 'password=' + 'Harbor!Lamp42'`, `print('password:', 'Harbor!Lamp42')`, `log("password: ", "Harbor!Lamp42", 1)`, `$q = "password=" . 'Harbor!Lamp42';`, `12:  x = 'password=' + "Harbor!Lamp42"`,
+		`"password=" & "Harbor!Lamp42"`, `f"password={'Harbor!Lamp42'}"`, `f'password: {"Harbor!Lamp42"} x'`, `"password=" "Harbor!Lamp42"`, `s = "x;password=" & "Harbor!Lamp42" & ";y"`} {
 		cases = append(cases, leakCase{in, in, []string{"Harbor!Lamp42"}, nil})
 	}
 	runLeakCases(t, cases)
+	runLeakCases(t, same(`case "password=" "user=")`, `["password=" "username="]`, `"password: " "please enter"`, `f"password={'yes'}"`, `f"password={os.environ['DB_PASS2']}"`,
+		`f"password={cfg['db']}"`, `<Input type="password" password={"text"} />`, `password={'type': 'string'}`, `echo "password=" "$PW1"`, `"password=" & "&user="`, `printf("password: " "%s\n", p);`, `"password=" "SHA256"`, `"password=" "x=1&y=2"`))
 }
 
 // Whatever may be a password stays hidden, however much it looks like code.
