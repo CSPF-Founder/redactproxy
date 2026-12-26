@@ -19,6 +19,7 @@ const (
 	needDomain needKind = 'd' // a domain with this first label
 	needMail   needKind = 'm' // an email address of this name
 	needUser   needKind = 'u' // a user of this name, or an address
+	needHost   needKind = 'h' // this very domain
 )
 
 // need is the name a match needs. A match that stays without it as well has
@@ -41,6 +42,7 @@ func (o owners) add(real string, typ tokenstore.EntityType) {
 	if typ == tokenstore.EntityDomain {
 		name, _, _ := strings.Cut(real, ".")
 		o.put(needDomain, name, real)
+		o.put(needHost, real, real)
 	}
 	if at := strings.LastIndexByte(real, '@'); typ == tokenstore.EntityEmailLocal && at >= 0 {
 		o.put(needMail, real[:at], real)
@@ -73,6 +75,10 @@ func (e *Engine) ownerOf(kind needKind, name string, inText owners) (string, boo
 		kind = needMail
 	}
 	allowed := e.allowPatterns.Load()
+	if kind == needHost {
+		_, ok := e.store.LookupToken(name)
+		return name, (ok || inText[string(needHost)+name] != "") && !allowed.matches(name, tokenstore.EntityDomain)
+	}
 	if kind == needDomain && e.isAllowedTenant(name) {
 		return "", false
 	}
@@ -165,7 +171,7 @@ func (e *Engine) needMetNow(key string) bool {
 
 // with returns d as it is once name is known, as a part of real.
 func (d Detection) with(name, real string) Detection {
-	if d.need.kind == needUser {
+	if d.need.kind == needUser || d.need.kind == needHost {
 		return d
 	}
 	if d.need.kind == needMail {

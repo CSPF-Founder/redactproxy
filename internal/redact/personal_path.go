@@ -13,8 +13,8 @@ import (
 const personalHost = "sharepoint.com"
 
 // personalPaths finds such names. Behind "/personal/" at the host they are
-// certain. Anywhere else the same shape is a name in code, so it counts
-// once that very name is known.
+// certain, and without the host once the domain is known. Anywhere else the
+// same shape is a name in code, so it counts once that very name is known.
 func personalPaths(text string) (out []Detection) {
 	for from := 0; ; {
 		i := strings.IndexByte(text[from:], '_')
@@ -38,7 +38,13 @@ func personalPaths(text string) (out []Detection) {
 		}
 		d := simpleDetection(start, end, text[start:end], tokenstore.EntityEmailLocal)
 		d.written = domain
-		d.PreserveIfUnknown = !isPersonalPath(text[:start])
+		inPath, atHost := personalPath(text[:start])
+		if inPath && !atHost { // SharePoint's own output has it without the host
+			byDomain := d
+			byDomain.need = &need{kind: needHost, names: []string{domain}}
+			out = append(out, byDomain)
+		}
+		d.PreserveIfUnknown = !atHost
 		out = append(out, d)
 	}
 }
@@ -62,17 +68,17 @@ func personalDomain(name string) (string, bool) {
 	return parts.registrable, true
 }
 
-// isPersonalPath reports whether before ends in the "/personal/" of a link
-// to the host.
-func isPersonalPath(before string) bool {
+// personalPath reports whether before ends in "/personal/", and whether that
+// is in a link to the host.
+func personalPath(before string) (inPath, atHost bool) {
 	before = strings.ToLower(before[max(0, len(before)-512):])
 	if !strings.HasSuffix(before, "/personal/") && !strings.HasSuffix(before, `\personal\`) {
-		return false
+		return false, false
 	}
 	link := before[strings.LastIndexAny(before, " \t\r\n\"'`<>|")+1:]
 	i := strings.LastIndex(link, personalHost)
 	if i < 0 || i > 0 && strings.IndexByte("./\\@", link[i-1]) < 0 {
-		return false
+		return true, false
 	}
-	return strings.IndexByte("/\\:@", link[i+len(personalHost)]) >= 0
+	return true, strings.IndexByte("/\\:@", link[i+len(personalHost)]) >= 0
 }

@@ -92,3 +92,37 @@ func TestPersonalPath_Allowed(t *testing.T) {
 		t.Errorf("sent as %q with the domain allowed", sent)
 	}
 }
+
+// Without the host, as SharePoint's own output has it, once the domain at
+// the end is known.
+func TestPersonalPath_KnownDomain(t *testing.T) {
+	for _, path := range []string{
+		`"ServerRelativeUrl":"/personal/tina_falk_globexco_com/Documents"`, "/personal/tina_falk_globexco_com", "id=%2Fpersonal%2Ftina_falk_globexco_com%2FDocuments", "id=%2Fpersonal%2Ftina%5Ffalk%5Fglobexco%5Fcom",
+		`\\files\personal\tina_falk_globexco_com\x`, `{"u":"\/personal\/tina_falk_globexco_com\/x"}`,
+	} {
+		for _, known := range []string{"vpn.globexco.com", "bob@globexco.com"} {
+			for _, in := range []string{known + "\n" + path, path + "\n" + known} {
+				if sent, back := sendOnce(t, in); strings.Contains(sent, "falk") || strings.Contains(sent, "globexco") || back != in {
+					t.Errorf("%q was sent as %q, back as %q", in, sent, back)
+				}
+			}
+			e, _ := newTestEngine(t)
+			if sent, _ := e.Tokenize(path); sent != path {
+				t.Errorf("%q was sent as %q with the domain unknown", path, sent)
+			}
+			_, _ = e.Tokenize(known)
+			if sent, _ := e.Tokenize(path); strings.Contains(sent, "falk") || e.Detokenize(sent) != path {
+				t.Errorf("%q was sent later as %q", path, sent)
+			}
+			e.SetAllowPatterns(allowed("globexco.com"))
+			if sent, _ := e.Tokenize(path); sent != path {
+				t.Errorf("%q was sent as %q with the domain allowed", path, sent)
+			}
+		}
+	}
+	for _, in := range []string{"vpn.globexco.com and tina_falk_globexco_com", "vpn.globexco.com /src/tina_falk_globexco_com/x", "vpn.globexco.com /personal/my_other_com/x"} {
+		if sent, _ := sendOnce(t, in); !strings.HasSuffix(sent, in[strings.Index(in, " "):]) {
+			t.Errorf("%q was sent as %q", in, sent)
+		}
+	}
+}

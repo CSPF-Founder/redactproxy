@@ -138,7 +138,9 @@ are left alone: use a block rule for those.
 
 A OneDrive link has the person's address in its path
 (`acmebank-my.sharepoint.com/personal/jane_roe_acmebank_com/`). That part
-is always redacted, and once it has been seen, also on its own.
+is always redacted, and once it has been seen, also on its own. Without
+the host (`/personal/jane_roe_acmebank_com/`) it is redacted once the
+domain is known.
 
 ### Cloud host names
 
