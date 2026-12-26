@@ -188,9 +188,9 @@ It also covers several failure modes worth knowing about yourself:
   and show only what it needs, so that the decoded text gets a normal
   pass through redaction. Base64 is also checked by the proxy itself; see
   [Encoded data](./security/gaps.md#encoded-data).
-- **Keep an email address whole.** The name in front of the `@` is only
-  recognized as part of the address, so the note asks Claude not to use
-  it alone.
+- **The name of an email address works on its own.** `user-<hex>` without
+  the `@` and the domain is restored too, for example as the name of a
+  home folder.
 
 OpenCode and most other agents get the same note in `AGENTS.md` instead.
 
