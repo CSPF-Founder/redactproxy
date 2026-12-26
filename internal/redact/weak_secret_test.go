@@ -14,7 +14,7 @@ func TestWeakSecret_BehindANameInCapitals(t *testing.T) {
 		}
 	}
 	runLeakCases(t, cases)
-	runLeakCases(t, same("JWT_SECRET=changeme", "JWT_SECRET=required", "JWT_SECRET=changeme123", "JWT_SECRET=change-me-1", "JWT_SECRET=your-jwt-secret-1", "JWT_SECRET=process.env.JWT2", "JWT_SECRET=${JWT_SECRET2}", "JWT_SECRET=JWT_SECRET_V2", "JWT_SECRET=config.jwtSecret2",
+	runLeakCases(t, same("JWT_SECRET=changeme", "NT_STATUS_NO_TRUST_LSA_SECRET = 0xc000018a", "NO_LSA_SECRET=0xC000018AL", "JWT_SECRET=required", "JWT_SECRET=changeme123", "JWT_SECRET=change-me-1", "JWT_SECRET=your-jwt-secret-1", "JWT_SECRET=process.env.JWT2", "JWT_SECRET=${JWT_SECRET2}", "JWT_SECRET=JWT_SECRET_V2", "JWT_SECRET=config.jwtSecret2",
 		"JWT_SECRET = getSecretV2()", "JWT_SECRET=/run/secrets/jwt2", "JWT_SECRET: str2 = x", "JWT_SECRET=<secret-1>", "JWT_SECRET=example-secret-1", "TLS_SECRET=ingress-tls-2024", "JWT_SECRET=vault:secret/data/jwt2", "JWT_SECRET=Ed25519PrivateKey", "JWT_SECRET_NAME=my-secret-2", "JWT_SECRET=xxxxxxxx1", "JWT_SECRET=placeholder1", "JWT_SECRET=random32chars", "JWT_SECRET=secretKeyV2"))
 }
 

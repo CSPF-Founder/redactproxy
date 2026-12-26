@@ -87,7 +87,7 @@ var passwordForms = []passwordForm{
 	{[]string{" user ", " USER ", " User "}, re(`(?i)\bnet1?(?:\.exe)?[ \t]+user[ \t]+(?:"[^"\r\n]+"|[^\s/"]\S*)[ \t]+(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s/"'*][^\s"]*))[ \t]+/(?:add|domain|active|y\b|expires|comment)`), nil, false},
 	{[]string{" user ", " USER ", " User "}, re(`(?i)\bnet1?(?:\.exe)?[ \t]+user(?:[ \t]+/[a-z]+(?::\S+)?)+[ \t]+(?:"[^"\r\n]+"|[^\s/"]\S*)[ \t]+(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s/"'*][^\s";&|]*))`), nil, false},
 	{[]string{" user "}, re(`(?im)\bnet1?(?:\.exe)?[ \t]+user[ \t]+[^\s/"]\S*[ \t]+([^\s/"*]\S*)[ \t]*\r?$`), isLikelyPassword, true},
-	{[]string{"-newpass", "-new-pass", "-computer-pass", "-machine-pass"}, re(`(?:^|\s)--?(?:new-?pass(?:word)?|computer-pass|machine-pass)(?:[ \t]+|=)` + formValue), isOptionValue, false},
+	{[]string{"-newpass", "-new-pass", "-computer-pass", "-machine-pass"}, re(`(?:^|\s)--?(?:new-?pass(?:word)?|computer-pass|machine-pass)(?:[ \t]+|=)` + formValue), isNewPassword, false},
 	{[]string{"bloodyAD"}, re(`\bbloodyAD(?:\.py)?\b[^\r\n|;]{0,150}?[ \t]set password[ \t]+(?:'[^'\r\n]*'|"[^"\r\n]*"|\S+)[ \t]+` + formValue), nil, false},
 	{[]string{"net rpc"}, re(`\bnet rpc (?:user )?password[ \t]+(?:'[^'\r\n]*'|"[^"\r\n]*"|[^\s-]\S*)[ \t]+` + formValue), isOptionValue, false},
 	{[]string{"sexec", "SEXEC", "sExec"}, re(`(?i)\bpsexec(?:64)?(?:\.exe)?[ \t][^\r\n|]{0,150}?[ \t]-p[ \t]+` + formValue), isOptionValue, false},
@@ -236,6 +236,9 @@ func hasWords(letters string) bool {
 func isOptionValue(val string) bool {
 	return isLiteralPassword(val) && val[0] != '-' && !variableRe.MatchString(val)
 }
+
+// isNewPassword leaves out what people write about the option.
+func isNewPassword(val string) bool { return isOptionValue(val) && !optionWords[strings.ToLower(val)] }
 
 // withoutBracket returns the end of the unquoted value text[start:end]
 // without a ")" that closes what the command stands in: "Bash(x -p y)".

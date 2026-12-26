@@ -28,8 +28,8 @@ var secretNameRe = regexp.MustCompile(`(?:^|_)(?:TLS|SSL|K8S|KUBE|KUBERNETES|IMA
 // sampleSecretRe is what stands for a secret until one is filled in.
 var sampleSecretRe = regexp.MustCompile(`(?i)change[-_]?(?:me|this|it)|your[-_]|^your|example|sample|placeholder|replace|insert|todo|fixme|dummy|x{4}|^random|generate|_here$|-here$`)
 
-// callRe is a call in code: "getSecretV2()".
-var callRe = regexp.MustCompile(`^[A-Za-z_][\w.:]*\(.*\)[.;,]?$`)
+// callRe is a call or a number in code: "getSecretV2()", "0xc000018a".
+var callRe = regexp.MustCompile(`^[A-Za-z_][\w.:]*\(.*\)[.;,]?$|^0x[0-9a-fA-F]+[uUlL]*$`)
 
 // isWeakSecret reports whether val, behind such a name, is a secret: it has a
 // digit or a symbol, and is no sample, no path and no name in code.
