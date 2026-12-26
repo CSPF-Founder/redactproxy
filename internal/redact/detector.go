@@ -905,10 +905,12 @@ func DomainRegistrablePart(value string) (registrable string, isBare bool, ok bo
 //   - cab: a 2014 new-gTLD (taxi firms) vs. Windows cabinet files, the
 //     form Windows updates and language packs ship in ("en.cab",
 //     "kb5005565-x64.cab"); seen by the dozen in real sessions.
+//   - pm: Saint Pierre and Miquelon's ccTLD vs. Perl modules
+//     ("Shell.pm"), which would come back in small letters.
 var filenameCollisionTLDs = map[string]bool{
 	"md": true, "sh": true, "style": true, "do": true,
 	"so": true, "pl": true, "cc": true, "rs": true, "ai": true, "mov": true,
-	"in": true, "gs": true, "py": true, "cab": true,
+	"in": true, "gs": true, "py": true, "cab": true, "pm": true,
 }
 
 // looksLikeBareFilename reports whether a domain candidate whose suffix is

@@ -85,7 +85,7 @@ every spelling.
 
 ### Endings that are also file types
 
-Add the client's domain if it ends in `.do`, `.ai`, `.rs`, `.sh`, `.py`
+Add the client's domain if it ends in `.do`, `.ai`, `.rs`, `.sh`, `.py`, `.pm`
 or another file type. On its own such a name is not detected, because
 `main.rs` and `logo.ai` are far more often file names.
 
