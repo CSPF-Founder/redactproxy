@@ -2948,6 +2948,8 @@ func (passwordDetector) Detect(text string) ([]Detection, error) {
 // characters a password may have, each of up to 4 bytes and a backslash.
 const maxPasswordBytes = 1000
 
+var escapedEntityRe = regexp.MustCompile(`^` + viewEntity)
+
 // passwordValueSpan returns the value that starts at pos (right after a
 // passwordKeyRe match), or ok=false when what's there isn't a literal
 // password (see passwordNonValues, passwordCodeIdentRe and the
@@ -2955,6 +2957,9 @@ const maxPasswordBytes = 1000
 func passwordValueSpan(text string, pos int) (start, end int, ok bool) {
 	if pos >= len(text) {
 		return 0, 0, false
+	}
+	if escapedEntityRe.MatchString(text[pos:min(len(text), pos+24)]) {
+		return 0, 0, false // a quote; the unescaped view has the value behind it
 	}
 	quoted := false
 	switch q := text[pos]; q {

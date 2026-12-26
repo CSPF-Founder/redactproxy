@@ -22,10 +22,13 @@ import (
 // viewEscapeRe matches what an encoder writes in place of one ASCII
 // character, or a whole terminal color code. A backslash may be doubled
 // once per level of quoting.
-var viewEscapeRe = regexp.MustCompile(`(?:\x1b|\\{1,4}(?:u001[bB]|x1[bB]|033|e))\[[0-9;]*m` +
+var viewEscapeRe = regexp.MustCompile(viewEntity + `|(?:\x1b|\\{1,4}(?:u001[bB]|x1[bB]|033|e))\[[0-9;]*m` +
 	`|\\{1,4}(?:u00[0-7][0-9a-fA-F]|x[0-7][0-9a-fA-F]|["'/nrt])` +
-	`|%(?:25)?(?:0[9aAdD]|[2-7][0-9a-fA-F])` +
-	`|\\{0,4}&(?:quot|apos|lt|gt|amp|nbsp|#0*(?:34|39|47|60|62)|#[xX]0*(?:22|27|2[fF]|3[cCeE]));`)
+	`|%(?:25)?(?:0[9aAdD]|[2-7][0-9a-fA-F])`)
+
+// viewEntity is an HTML entity. The & of an HTML entity may itself be
+// escaped, in a page's script: \x26#39;.
+const viewEntity = `(?:\\{0,4}&|\\{1,4}(?:x26|u0026))(?:quot|apos|lt|gt|amp|nbsp|#0*(?:34|39|47|60|62)|#[xX]0*(?:22|27|2[fF]|3[cCeE]));`
 
 var viewEntities = map[string]byte{
 	"quot": '"', "34": '"', "22": '"', "apos": '\'', "39": '\'', "27": '\'',
@@ -39,7 +42,10 @@ func decodeViewEscape(m string) byte {
 	switch {
 	case last == ';':
 		m = strings.TrimLeft(m, `\`) // \&quot; is an escaped quote, then encoded
-		c = viewEntities[strings.TrimLeft(strings.ToLower(m[1:len(m)-1]), "#x0")]
+		for _, amp := range []string{"&", "x26", "u0026"} {
+			m = strings.TrimPrefix(m, amp)
+		}
+		c = viewEntities[strings.TrimLeft(strings.ToLower(m[:len(m)-1]), "#x0")]
 	case m[0] == '\x1b' || last == 'm':
 		return ' '
 	case strings.IndexByte(`"'/`, last) >= 0:
