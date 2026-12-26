@@ -115,6 +115,7 @@ func (e *Engine) scan(text string) (s scanned, err error) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		defer panicAsError(&viewErr)
 		if s.view, s.at, s.hasView = unescapedView(text); s.hasView {
 			s.viewDets, viewErr = e.collectDetections(s.view)
 		}

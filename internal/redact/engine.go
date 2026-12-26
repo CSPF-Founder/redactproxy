@@ -868,6 +868,7 @@ func (e *Engine) collectDetections(text string) ([]Detection, error) {
 	for i, d := range detectors {
 		go func(i int, d Detector) {
 			defer wg.Done()
+			defer panicAsError(&errs[i])
 			results[i], errs[i] = d.Detect(text)
 		}(i, d)
 	}
@@ -886,6 +887,14 @@ func (e *Engine) collectDetections(text string) ([]Detection, error) {
 		all = append(all, found...)
 	}
 	return all, nil
+}
+
+// panicAsError makes a panic in a goroutine of the scan its error. Nothing
+// else catches it there: it would end the process, not the one request.
+func panicAsError(err *error) {
+	if r := recover(); r != nil {
+		*err = fmt.Errorf("panic: %v", r)
+	}
 }
 
 // filterAllowed drops every Detection with at least one Lookup whose
