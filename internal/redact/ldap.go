@@ -17,9 +17,10 @@ import (
 
 const (
 	// OpenSSL writes "DC = acme, DC = com", and in its old form
-	// "/DC=com/DC=acme". With spaces only in capitals: "dc = x, dc = y" is
+	// "/DC=com/DC=acme". Other tools, nmap's among them, write the name in
+	// full: "/domainComponent=acme/domainComponent=com". With spaces only in capitals: "dc = x, dc = y" is
 	// code.
-	ldapDC    = `(?:[Dd][Cc](?:\\{0,2}=|%3[Dd])|DC = )`
+	ldapDC    = `(?:[Dd][Cc](?:\\{0,2}=|%3[Dd])|DC = |[Dd]omainComponent(?: = |=))`
 	ldapComma = `[ \t]*(?:\\{0,2}[,/+]|%2[Cc])(?:[ \t]*|%20)`
 )
 
@@ -31,7 +32,7 @@ var (
 )
 
 func hasLDAPName(text string) bool {
-	return containsAny(text, "DC=", "dc=", "Dc=", `DC\`, `dc\`, "DC%3", "dc%3", "DC = ")
+	return containsAny(text, "DC=", "dc=", "Dc=", `DC\`, `dc\`, "DC%3", "dc%3", "DC = ", "omainComponent")
 }
 
 // ldapNames returns the labels of an LDAP domain name and where they stand
