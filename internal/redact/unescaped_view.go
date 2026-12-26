@@ -98,10 +98,26 @@ func unescapedView(text string) (view string, at []int, ok bool) {
 		}
 	}
 	for _, l := range locs {
+		if l[0] < last {
+			continue
+		}
 		copyTo(l[0])
-		b.WriteByte(decodeViewEscape(text[l[0]:l[1]]))
+		c := decodeViewEscape(text[l[0]:l[1]])
+		b.WriteByte(c)
 		at = append(at, l[0])
 		last = l[1]
+		if text[l[0]] != '%' || c != '+' && c != '(' && c != ')' {
+			continue
+		}
+		// Encoded as a form: a "+" in the number that follows is a space.
+		for ; last < len(text) && (isDigitByte(text[last]) || strings.IndexByte("+-.", text[last]) >= 0); last++ {
+			if c := text[last]; c == '+' {
+				b.WriteByte(' ')
+			} else {
+				b.WriteByte(c)
+			}
+			at = append(at, last)
+		}
 	}
 	copyTo(len(text))
 	return b.String(), append(at, len(text)), true

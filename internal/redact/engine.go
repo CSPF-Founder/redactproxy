@@ -1446,6 +1446,7 @@ func (e *Engine) detokenizeText(text string) string {
 	text = e.detokenizeDashedIPv4Tokens(text, dbg)
 	text = e.detokenizeKnownForms(text, dbg)
 	text = e.detokenizeIPv6Tokens(text, dbg)
+	text = e.detokenizeEscapedNumbers(text, dbg)
 	text = e.detokenizeIntlPhones(text, dbg)
 	text = e.detokenizeIntlPhoneTokens(text, dbg)
 	text = e.detokenizeUSPhones(text, dbg)
@@ -1545,6 +1546,9 @@ func (e *Engine) KeepWholeSpans(buf []byte, n int) int {
 		for _, loc := range re.FindAllIndex(buf, -1) {
 			spans = append(spans, [2]int{loc[0], loc[1]})
 		}
+	}
+	for _, n := range e.escapedPlaceholders(string(buf), nil) {
+		spans = append(spans, [2]int{n.start, n.end})
 	}
 	// Again after each move: it can lead into the one before.
 	for moved := true; moved; {
