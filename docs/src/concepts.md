@@ -311,6 +311,19 @@ blocked by the local proxy: chat completions request has an unrecognized top-lev
 field "metadata"; blocking rather than risking unredacted content reaching the model
 ```
 
+## Speed
+
+You will not notice redactproxy in normal work. With real Claude Code it
+added about 11 ms before the first word of a reply, while the model
+itself took about 2 seconds.
+
+Each text is checked once and then remembered, so long conversations
+stay fast: a new message in a 200 KB conversation adds about 14 ms.
+
+Even a single new tool output of 1 MB, far more than agents normally send
+in one go, is checked in about 4 seconds, and only once. The model needs
+time to read that much as well.
+
 ## Cost
 
 Scanning a body is the expensive part, so results are cached by content
