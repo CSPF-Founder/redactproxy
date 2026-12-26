@@ -48,10 +48,7 @@ func isWeakSecret(val string) bool {
 }
 
 func weakSecrets(text string) (out [][2]int) {
-	if !containsAny(text, "SECRET", "_KEY") {
-		return nil
-	}
-	for _, m := range weakSecretRe.FindAllStringSubmatchIndex(text, -1) {
+	for _, m := range matchLines(weakSecretRe, text, linesWith(text, "SECRET", "_KEY")) {
 		if secretNameRe.MatchString(text[m[2]:m[3]]) {
 			continue
 		}
@@ -122,9 +119,14 @@ var calledRe = regexp.MustCompile(`^[&*]?[A-Za-z_][\w.]*$`)
 // nextFieldRe is the next field of a query.
 var nextFieldRe = regexp.MustCompile(`&[A-Za-z_][\w.-]*=`)
 
+// appSecretWords are in every line appSecretRe and machineKeyRe match in, in
+// small letters.
+var appSecretWords = []string{"secret", "_key", "_token", "refreshtoken", "encryptionkey", "signingkey", "masterkey", "jwtkey", "validationkey", "decryptionkey"}
+
 func appSecrets(text string) (out [][2]int) {
 	if containsAny(text, "ecret", "ECRET", "_key", "_KEY", "Key", "_token", "_TOKEN", "Token") {
-		for _, m := range appSecretRe.FindAllStringSubmatchIndex(text, -1) {
+		lines := linesWith(lowerASCII(text), appSecretWords...)
+		for _, m := range matchLines(appSecretRe, text, lines) {
 			end := m[3]
 			if loc := nextFieldRe.FindStringIndex(text[m[2]:end]); loc != nil {
 				end = m[2] + loc[0] // "client_secret=x&grant_type=y"
@@ -137,7 +139,7 @@ func appSecrets(text string) (out [][2]int) {
 			}
 		}
 		out = append(out, weakSecrets(text)...)
-		for _, m := range machineKeyRe.FindAllStringSubmatchIndex(text, -1) {
+		for _, m := range matchLines(machineKeyRe, text, lines) {
 			out = append(out, [2]int{m[2], m[3]})
 		}
 	}

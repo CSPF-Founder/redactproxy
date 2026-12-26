@@ -20,6 +20,13 @@ const noteValue = `(?:'([^'\n]{4,200})'|"([^"\n]{4,200})"|([^\s'"]\S*))`
 // submatches finds a pattern as FindAllStringSubmatchIndex does.
 type submatches func(text string) [][]int
 
+// inLine is re for a pattern that matches within one line, on one with a word
+// of needles in it, in small letters.
+func inLine(expr string, needles ...string) submatches {
+	r := regexp.MustCompile(expr)
+	return func(text string) [][]int { return matchLines(r, text, linesWith(lowerASCII(text), needles...)) }
+}
+
 func re(expr string) submatches {
 	r := regexp.MustCompile(expr)
 	return func(text string) [][]int { return r.FindAllStringSubmatchIndex(text, -1) }
@@ -93,8 +100,8 @@ var passwordForms = []passwordForm{
 	{[]string{"sexec", "SEXEC", "sExec"}, re(`(?i)\bpsexec(?:64)?(?:\.exe)?[ \t][^\r\n|]{0,150}?[ \t]-p[ \t]+` + formValue), isOptionValue, false},
 	{[]string{"/rp", "/RP"}, re(`(?i)\bschtasks(?:\.exe)?\b[^\r\n|]{0,200}?[ \t]/rp[ \t]+` + formValue), nil, false},
 	// What people write in descriptions and notes.
-	{[]string{"ass", "PASS", "pw", "PW"}, re(`(?im)(?:^|[,;(/"'])[ \t]*(?:pass|pw)[ \t]*:[ \t]*` + noteValue), isLikelyPassword, true},
-	{[]string{"ass", "PASS", "pw", "PW"}, re(`(?i)\b(?:default|temp|temporary|initial|new|old|current|domain|admin|local)[ \t]+(?:pass|password|pw|pwd)[ \t:=]+` + noteValue), isLikelyPassword, true},
+	{[]string{"ass", "PASS", "pw", "PW"}, inLine(`(?im)(?:^|[,;(/"'])[ \t]*(?:pass|pw)[ \t]*:[ \t]*`+noteValue, "pass", "pw"), isLikelyPassword, true},
+	{[]string{"ass", "PASS", "pw", "PW"}, inLine(`(?i)\b(?:default|temp|temporary|initial|new|old|current|domain|admin|local)[ \t]+(?:pass|password|pw|pwd)[ \t:=]+`+noteValue, "pass", "pw"), isLikelyPassword, true},
 	// Redis, sshpass.
 	{[]string{"SSHPASS"}, re(`\bSSHPASS=` + formValue), isOptionValue, false},
 	{[]string{"REDIS", "redis"}, re(`(?i)\bredis_?auth["']?[ \t]*[:=][ \t]*` + formValue), isOptionValue, false},
@@ -103,7 +110,7 @@ var passwordForms = []passwordForm{
 	{[]string{"PASSWORD=", "PASSWD=", "PASS=", "PWD="}, re(`(?:^|[^A-Za-z0-9_])[A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|PASS|PWD)=([A-Za-z]{8,64})(?:[^\w.(\[]|$)`), isMixedLetters, false},
 	// The same in YAML, where names are written small as well. In code more
 	// follows on the line: "password: XYZType;".
-	{[]string{"assword:", "ASSWORD:", "asswd:", "ASSWD:", "ass:", "ASS:", "wd:", "WD:"}, re(`(?m)(?:^|[^A-Za-z0-9])(?:(?:[A-Za-z0-9]+[_-])*(?i:password|passwd|pwd)|(?:[A-Za-z0-9]+[_-])+(?i:pass)|[a-z0-9]+(?:Password|Passwd|Pwd|Pass)|[A-Z0-9]+(?:PASSWORD|PASSWD|PWD)|[a-z0-9]+(?:password|passwd)):[ \t]+([A-Za-z]{8,64})[ \t]*(?:\r?$|[ \t]#)`), isMixedLetters, false},
+	{[]string{"assword:", "ASSWORD:", "asswd:", "ASSWD:", "ass:", "ASS:", "wd:", "WD:"}, inLine(`(?m)(?:^|[^A-Za-z0-9])(?:(?:[A-Za-z0-9]+[_-])*(?i:password|passwd|pwd)|(?:[A-Za-z0-9]+[_-])+(?i:pass)|[a-z0-9]+(?:Password|Passwd|Pwd|Pass)|[A-Z0-9]+(?:PASSWORD|PASSWD|PWD)|[a-z0-9]+(?:password|passwd)):[ \t]+([A-Za-z]{8,64})[ \t]*(?:\r?$|[ \t]#)`, "pass", "passwd", "pwd"), isMixedLetters, false},
 	{[]string{"requirepass", "masterauth"}, re(`(?m)(?:^[ \t]*|--)(?:requirepass|masterauth)[ \t]+` + formValue), isOptionValue, false},
 	{[]string{`"pass"`, "'pass'"}, re(`["']pass["'][ \t]*(?:=>|:)[ \t]*(?:"([^"\r\n]{4,200})"|'([^'\r\n]{4,200})')`), isLikelyQuoted, false},
 	{[]string{"--pass="}, re(`(?:^|\s)--pass=(?:'([^'\n]{4,200})'|"([^"\n]{4,200})")`), isLikelyQuoted, false},

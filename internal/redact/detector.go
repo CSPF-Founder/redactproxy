@@ -1876,14 +1876,31 @@ var phoneExtensionRe = regexp.MustCompile(`(?:\b(?:\+1[-. \t]?)?\(?(?:\d{3}\)[-.
 // brackets (group 1), or written another way.
 var phoneWrappedRe = regexp.MustCompile(`((?:\+1[-. \t]?)?\(\d{3}\)|\+1[-. \t]?\d{3}[-. \t]?)(?:[-. ]?\r?\n[ \t]*\d{3}[-. \t]|[-. \t]?\d{3}[-. ]?\r?\n[ \t]*)\d{4}\b|\b\d{3}(?:[-. ]?\r?\n[ \t]*\d{3}[-. ]|[-. ]\d{3}[-. ]?\r?\n[ \t]*)\d{4}\b`)
 
+// digitBreaks returns the pairs of lines with a digit or a ")" at the end of
+// the first and a digit at the start of the second.
+func digitBreaks(text string) (out [][2]int) {
+	for pos := 0; ; {
+		i := strings.IndexByte(text[pos:], '\n')
+		if i < 0 {
+			return out
+		}
+		i += pos
+		pos = i + 1
+		before, after := strings.TrimRight(text[max(0, i-4):i], " \t\r.-"), strings.TrimLeft(text[i+1:min(len(text), i+200)], " \t(")
+		if before == "" || after == "" || !isDigitByte(after[0]) || !isDigitByte(before[len(before)-1]) && before[len(before)-1] != ')' {
+			continue
+		}
+		start, _ := lineAt(text, i)
+		_, end := lineAt(text, i+1)
+		out = append(out, [2]int{start, end})
+	}
+}
+
 // wrappedPhones finds the numbers cut in two by a line break. Lists of ports
 // look alike, so one without brackets or "+1" needs a word before it on its
 // line, and no usual port in it.
 func wrappedPhones(text string) (out [][]int) {
-	if !strings.Contains(text, "\n") {
-		return nil
-	}
-	for _, m := range phoneWrappedRe.FindAllStringSubmatchIndex(text, -1) {
+	for _, m := range matchLines(phoneWrappedRe, text, digitBreaks(text)) {
 		if m[2] < 0 {
 			line := text[max(strings.LastIndexByte(text[:m[0]], '\n')+1, m[0]-200):m[0]]
 			groups := strings.FieldsFunc(text[m[0]:m[1]], func(r rune) bool { return r < '0' || r > '9' })
@@ -1896,12 +1913,30 @@ func wrappedPhones(text string) (out [][]int) {
 	return out
 }
 
+// hasExtension reports whether an "x" or an "e" stands right behind four
+// digits somewhere.
+func hasExtension(text string) bool {
+	digits := 0
+	for i := range len(text) {
+		c := text[i]
+		if isDigitByte(c) {
+			digits++
+			continue
+		}
+		if digits >= 4 && (c|0x20 == 'x' || c|0x20 == 'e') {
+			return true
+		}
+		digits = 0
+	}
+	return false
+}
+
 type phoneDetector struct{}
 
 func (phoneDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
 	locs := append(phoneRe.FindAllStringIndex(text, -1), wrappedPhones(text)...)
-	if containsAny(text, "x", "X") {
+	if hasExtension(text) {
 		for _, m := range phoneExtensionRe.FindAllStringSubmatchIndex(text, -1) {
 			locs = append(locs, []int{m[0], m[2]})
 		}
@@ -2648,31 +2683,34 @@ func (hashDetector) Detect(text string) ([]Detection, error) {
 		}
 		out = append(out, simpleDetection(start, end, val, tokenstore.EntityPasswordHash))
 	}
+	hexes := hexLines(text, 32) // where most of these can match
 	for _, re := range []*regexp.Regexp{dcc2HashRe, mysqlHashRe, mssqlHashRe} {
-		for _, m := range re.FindAllStringSubmatchIndex(text, -1) {
+		for _, m := range matchLines(re, text, hexes) {
 			claim(m[2], m[3])
 		}
 	}
-	for _, m := range hashKeywordRe.FindAllStringSubmatchIndex(text, -1) {
-		claim(m[2], m[3])
+	if len(hexes) > 0 {
+		for _, m := range hashKeywordRe.FindAllStringSubmatchIndex(text, -1) { // over more lines
+			claim(m[2], m[3])
+		}
 	}
 	if containsAny(text, "hash", "Hash", "HASH") {
-		for _, m := range passwordHashKeyRe.FindAllStringSubmatchIndex(text, -1) {
+		for _, m := range matchLines(passwordHashKeyRe, text, linesWith(lowerASCII(text), "hash")) {
 			if isHashValue(text[m[2]:m[3]]) {
 				claim(m[2], m[3])
 			}
 		}
 	}
-	for _, m := range secretsdumpPairRe.FindAllStringSubmatchIndex(text, -1) {
+	for _, m := range matchLines(secretsdumpPairRe, text, hexes) {
 		claim(m[2], m[3]) // LM hash
 		claim(m[4], m[5]) // NT hash
 	}
-	for _, m := range lmNTPairRe.FindAllStringSubmatchIndex(text, -1) {
+	for _, m := range matchLines(lmNTPairRe, text, hexes) {
 		claim(m[2], m[3])
 		claim(m[4], m[5])
 	}
 	for _, re := range []*regexp.Regexp{hashFlagRe, domainUserHashRe} {
-		for _, m := range re.FindAllStringSubmatchIndex(text, -1) {
+		for _, m := range matchLines(re, text, hexes) {
 			claim(m[2], m[3])
 		}
 	}
@@ -2884,7 +2922,7 @@ type passwordDetector struct{}
 
 func (passwordDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
-	for _, m := range passwordKeyRe.FindAllStringIndex(text, -1) {
+	for _, m := range matchLines(passwordKeyRe, text, linesWith(lowerASCII(text), "pass", "pwd")) {
 		start, end, ok := passwordValueSpan(text, m[1])
 		if !ok || strings.HasPrefix(text[start:end], `{\"`) {
 			continue // the second is JSON in a string: LAPS; see passwordForms

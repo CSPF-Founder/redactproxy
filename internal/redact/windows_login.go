@@ -27,12 +27,13 @@ var (
 	winLoginRes = []struct {
 		re    *regexp.Regexp
 		proof loginProof
+		lines bool // the login stands on another line than what shows it
 	}{
-		{regexp.MustCompile(`\[[+*-]\][ \t]+` + winDomain + winSlash + winUser + `:`), byResult},
-		{regexp.MustCompile(`(?:^|[^\w\\.-])` + winDomain + winSlash + winUser + `:(?:\d+:)?[0-9a-fA-F]{32}\b`), byCommand},
-		{regexp.MustCompile(`(?i)(?:/user(?:name)?:|-credential[ \t]+|\brunas[ \t]+|-u(?:ser(?:name)?)?[ \t]+)["']?` + winDomain + winSlash + winUser), byCommand},
-		{regexp.MustCompile(`(?i)\bwhoami(?:\.exe)?(?:[ \t][^\n]*)?\r?\n[ \t]*` + winDomain + winSlash + winUser), byCommand},
-		{regexp.MustCompile(`(?i)\b(?:user(?:[ _-]?(?:name|id))?|account(?:[ _-]?name)?|login|logon|identity|samaccountname|run[ _-]?as(?:[ _-]?user)?|owner|principal|whoami)["']?[ \t]*(?:[:=]|\bis\b)[ \t]*["']?` + winDomain + winSlash + winUser), byLabel},
+		{regexp.MustCompile(`\[[+*-]\][ \t]+` + winDomain + winSlash + winUser + `:`), byResult, false},
+		{regexp.MustCompile(`(?:^|[^\w\\.-])` + winDomain + winSlash + winUser + `:(?:\d+:)?[0-9a-fA-F]{32}\b`), byCommand, false},
+		{regexp.MustCompile(`(?i)(?:/user(?:name)?:|-credential[ \t]+|\brunas[ \t]+|-u(?:ser(?:name)?)?[ \t]+)["']?` + winDomain + winSlash + winUser), byCommand, false},
+		{regexp.MustCompile(`(?i)\bwhoami(?:\.exe)?(?:[ \t][^\n]*)?\r?\n[ \t]*` + winDomain + winSlash + winUser), byCommand, true},
+		{regexp.MustCompile(`(?i)\b(?:user(?:[ _-]?(?:name|id))?|account(?:[ _-]?name)?|login|logon|identity|samaccountname|run[ _-]?as(?:[ _-]?user)?|owner|principal|whoami)["']?[ \t]*(?:[:=]|\bis\b)[ \t]*["']?` + winDomain + winSlash + winUser), byLabel, false},
 	}
 	// netNTLMLoginRe is a captured response: user::DOMAIN:challenge:...
 	netNTLMLoginRe = regexp.MustCompile(`(?m)(?:^|[\s"'])([\w.$-]{1,64})::([A-Za-z0-9][\w.-]{0,63}):[0-9a-fA-F]{16}:`)
@@ -215,7 +216,7 @@ func loginLines(text string) (out [][]int) {
 	if !strings.Contains(text, `\`) {
 		return nil
 	}
-	for _, m := range winLoginLineRe.FindAllStringSubmatchIndex(text, -1) {
+	for _, m := range matchLines(winLoginLineRe, text, linesWith(text, `\`)) {
 		dom, user := strings.ToLower(text[m[2]:m[3]]), text[m[6]:m[7]]
 		if noWinDomain[dom] || commonWords()[dom] || fileEndRe.MatchString(user) || isFolderName(user) || isWrittenBreak(text, m, byCommand) ||
 			!looksLikePassword(text[m[8]:m[9]], false, inSentence) {
@@ -284,8 +285,13 @@ func (windowsLoginDetector) Detect(text string) ([]Detection, error) {
 		return other
 	}
 	if strings.Contains(text, `\`) {
+		lines := linesWith(text, `\`)
 		for _, w := range winLoginRes {
-			for _, m := range w.re.FindAllStringSubmatchIndex(text, -1) {
+			find := func() [][]int { return matchLines(w.re, text, lines) }
+			if w.lines {
+				find = func() [][]int { return w.re.FindAllStringSubmatchIndex(text, -1) }
+			}
+			for _, m := range find() {
 				if m[7] < len(text) && text[m[7]] == '\\' && !endsWritten(text[m[7]:]) || isWrittenBreak(text, m, w.proof) {
 					continue // a path goes on
 				}
@@ -298,7 +304,7 @@ func (windowsLoginDetector) Detect(text string) ([]Detection, error) {
 		for _, m := range loginLines(text) {
 			login(m, true)
 		}
-		for _, m := range capsLoginRe.FindAllStringSubmatchIndex(text, -1) {
+		for _, m := range matchLines(capsLoginRe, text, lines) {
 			if user := text[m[6]:m[7]]; standsAsLogin(text, m) && !isOther(text[m[2]:m[3]], user) && !inTeX(text, m) &&
 				(!isASCIIUpper(user[0]) || personNames[strings.ToLower(user)] || !codeNamespaceRe.MatchString(text[max(0, m[2]-16):m[2]])) {
 				login(m, false)
@@ -314,7 +320,7 @@ func (windowsLoginDetector) Detect(text string) ([]Detection, error) {
 				}
 			}
 		}
-		for _, m := range fqdnLoginRe.FindAllStringSubmatchIndex(text, -1) {
+		for _, m := range matchLines(fqdnLoginRe, text, lines) {
 			dom := strings.ToLower(text[m[2]:m[3]])
 			if name, tld, _ := cutLast(text[m[2]:m[3]], '.'); strings.ToUpper(tld) == tld && strings.ToUpper(name) != name {
 				continue // "Microsoft.NET", a name and no host

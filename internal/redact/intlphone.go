@@ -205,10 +205,10 @@ var intlWrappedRe = regexp.MustCompile(`\+[1-9](?:[ \t().-]{0,2}\d){1,13}[ \t().
 // before it is no number, and with what is behind it, it is one. The next
 // line of a diff has a sign or a space of its own.
 func wrappedIntlPhones(text string) (out [][]int) {
-	if !strings.Contains(text, "\n") || !strings.Contains(text, "+") {
+	if !strings.Contains(text, "+") {
 		return nil
 	}
-	for _, loc := range intlWrappedRe.FindAllStringIndex(text, -1) {
+	for _, loc := range matchLines(intlWrappedRe, text, digitBreaks(text)) {
 		lineEnd := loc[0] + strings.IndexByte(text[loc[0]:loc[1]], '\n')
 		if _, _, ok := parseIntlPhone(text[loc[0]:lineEnd]); ok || loc[0] > 0 && text[loc[0]-1] == '\n' && text[lineEnd+1] == ' ' {
 			continue

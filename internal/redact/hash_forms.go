@@ -47,11 +47,15 @@ var (
 )
 
 func hashFormSpans(text string) (out [][2]int) {
+	lines := hexLines(text, 16)
+	if len(lines) == 0 {
+		return nil
+	}
 	for _, f := range hashForms {
 		if !containsAny(text, f.needles...) {
 			continue
 		}
-		for _, m := range f.re.FindAllStringSubmatchIndex(text, -1) {
+		for _, m := range matchLines(f.re, text, lines) {
 			out = append(out, [2]int{m[2], m[3]})
 		}
 	}
@@ -64,10 +68,7 @@ func hashFormSpans(text string) (out [][2]int) {
 // crackedNames returns the matches of crackedNameRe whose last part is a
 // password: "setup.exe:<md5>:1024" is a checksum.
 func crackedNames(text string) (out [][]int) {
-	if strings.Count(text, ":") < 2 {
-		return nil
-	}
-	for _, m := range crackedNameRe.FindAllStringSubmatchIndex(text, -1) {
+	for _, m := range matchLines(crackedNameRe, text, hexLines(text, 32)) {
 		name := text[m[2]:m[3]]
 		if fileEndRe.MatchString(name) && !strings.Contains(name, "@") || !looksLikePassword(text[m[6]:m[7]], false, inSentence) {
 			continue
@@ -109,9 +110,9 @@ func crackedPasswords(text string) (out [][2]int) {
 	for _, m := range crackedNames(text) {
 		out = append(out, [2]int{m[6], m[7]})
 	}
-	if strings.Count(text, ":") >= 6 {
+	if lines := colonLines(text, 6); len(lines) > 0 {
 		for _, re := range []*regexp.Regexp{crackedPwdumpRe, crackedShadowRe, crackedPasswdRe} {
-			matches := re.FindAllStringSubmatchIndex(text, -1)
+			matches := matchLines(re, text, lines)
 			first := map[string]int{}
 			for _, m := range matches {
 				first[text[m[2]:m[3]]]++
