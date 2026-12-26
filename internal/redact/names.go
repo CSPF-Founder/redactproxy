@@ -257,9 +257,14 @@ func mailNames(text string) (out []Detection) {
 			continue
 		}
 		d := simpleDetection(start, end, written, tokenstore.EntityEmailLocal)
-		d.need = &need{kind: needMail, names: []string{name}, address: mailHostRe.MatchString(text[end:min(len(text), end+256)])}
+		d.need = needMailOf(text, end, name)
 		out = append(out, d)
 	}
+}
+
+// needMailOf is the need of name, which ends at end.
+func needMailOf(text string, end int, name string) *need {
+	return &need{kind: needMail, names: []string{name}, address: mailHostRe.MatchString(text[end:min(len(text), end+256)])}
 }
 
 // standsAsName reports whether text[start:end] is no part of a longer name,

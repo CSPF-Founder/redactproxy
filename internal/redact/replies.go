@@ -1,6 +1,11 @@
 package redact
 
-import "github.com/CSPF-Founder/redactproxy/internal/tokenstore"
+import (
+	"regexp"
+	"strings"
+
+	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
+)
 
 // The agent gets the model's replies with the real values in them and
 // sends them back as history. For most text, hiding the values again gives
@@ -17,6 +22,9 @@ import "github.com/CSPF-Founder/redactproxy/internal/tokenstore"
 // saved before the agent gets the signature: without the original, a block
 // with a value in it can only be sent back empty.
 func (e *Engine) SaveThinking(signature, restored, original string) error {
+	if err := e.noteNamesAlone(original); err != nil {
+		return err
+	}
 	hidden, err := e.Tokenize(original)
 	if err != nil {
 		return err
@@ -36,6 +44,9 @@ func (e *Engine) SaveReply(restored, original string) error {
 	if restored == original {
 		return nil
 	}
+	if err := e.noteNamesAlone(original); err != nil {
+		return err
+	}
 	hidden, err := e.Tokenize(restored)
 	if err != nil || hidden == original {
 		return err
@@ -43,6 +54,30 @@ func (e *Engine) SaveReply(restored, original string) error {
 	return e.store.SaveReply("", restored, tokenstore.Reply{Original: original}, func(old tokenstore.Reply) bool {
 		return e.Detokenize(old.Original) != restored
 	})
+}
+
+// mailRestRe is what stands for the "@" behind the name of an address, as
+// text, a link or code write it.
+var mailRestRe = regexp.MustCompile(`^(?:\\*@|%(?:25)?40|\\+(?:u0040|x40)|&#0*64;|&#[xX]0*40;|&commat;| ?[\[(](?:at|@)[\])])`)
+
+// noteNamesAlone notes the addresses of which original, a part of a reply,
+// has the placeholder's first half alone: "ls /home/user-<hex>". The agent
+// gets the name, and a tool's output brings it back.
+func (e *Engine) noteNamesAlone(original string) error {
+	cands := emailLocalTokenCore.candidates(original, 0, nil)
+	if strings.Contains(original, "USER-") {
+		cands = upperEmailLocalCore.candidates(original, 1, cands)
+	}
+	for _, c := range pickMatches(cands) {
+		real, ok := e.store.LookupReal(strings.ToLower(original[c.start:c.end]))
+		if !ok || !strings.Contains(real, "@") || mailRestRe.MatchString(original[c.end:]) {
+			continue
+		}
+		if err := e.store.NoteNameAlone(real); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Reply returns what the model wrote for text, a part of one of its

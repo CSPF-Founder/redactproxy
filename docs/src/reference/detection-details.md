@@ -210,8 +210,10 @@ Add these as entries of their own if your data has them:
 
 The name in an email address is redacted with the address. Once the
 address has been seen, a name such as `jane.roe` is also redacted on its
-own, as in `/home/jane.roe/`. A name without a dot (`jroe`) is not. Block
-it if it matters.
+own, as in `/home/jane.roe/`. A name without a dot (`jroe`) is, once the
+model has used it on its own, as in `ls /home/jroe`. Everyday words, common
+names such as `admin` and names under four letters are left alone. Block
+a name if it matters.
 
 ## The folder path, by agent
 

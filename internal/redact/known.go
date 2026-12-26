@@ -117,6 +117,12 @@ func (k *knownValues) current(store *tokenstore.Store) (*regexp.Regexp, map[stri
 			add(strings.ToUpper(v), t)
 		}
 	}
+	for _, name := range store.NamesAlone() {
+		if _, ok := typ[anyCase+name]; !ok && isRareName(name) && !roleNames[name] {
+			typ[anyCase+name] = tokenstore.EntityEmailLocal
+			alts = append(alts, anyCase+name)
+		}
+	}
 	// A connection string is stored as "user:pass@host", and its password
 	// is repeated without the rest. The whole login is looked for only when
 	// the password is too weak for that ("root:root"): with both, a text
@@ -233,13 +239,17 @@ func (e *Engine) knownValueDetections(text string) []Detection {
 		if t == tokenstore.EntityTenant && e.isAllowedTenant(strings.ToLower(val)) {
 			continue
 		}
-		if t == tokenstore.EntityWinDomain || t == tokenstore.EntityWinUser {
+		if t == tokenstore.EntityWinDomain || t == tokenstore.EntityWinUser || t == tokenstore.EntityEmailLocal {
 			// "jdoe" is not in "jdoe_x" or "x-jdoe".
 			if start > 0 && strings.IndexByte("_-", text[start-1]) >= 0 || end < len(text) && strings.IndexByte("_-", text[end]) >= 0 {
 				continue
 			}
 		}
-		out = append(out, simpleDetection(start, end, val, t))
+		d := simpleDetection(start, end, val, t)
+		if t == tokenstore.EntityEmailLocal {
+			d.need = needMailOf(text, end, strings.ToLower(val))
+		}
+		out = append(out, d)
 	}
 	return out
 }

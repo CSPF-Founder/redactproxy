@@ -214,6 +214,9 @@ var (
 type entityMeta struct {
 	EntityType EntityType `json:"entity_type"`
 	FirstSeen  time.Time  `json:"first_seen"`
+	// NameAlone is set on an email address whose name was given to the
+	// agent without the rest; see NoteNameAlone.
+	NameAlone bool `json:"name_alone,omitempty"`
 }
 
 // Store is the bidirectional real<->token mapping. A Store owns its bbolt
@@ -242,6 +245,7 @@ type Store struct {
 	// were seen; hostNames and mailNames find them by name. See names.go.
 	owners               []owner
 	hostNames, mailNames map[string][]string
+	namesAlone           map[string]bool // by address; see NoteNameAlone
 
 	// extendedIPv4 is whether new IPv4 network tokens may come from
 	// 240.x.y once 198.18.0.0/15 is full; see SetExtendedIPv4Pool.
@@ -360,6 +364,9 @@ func (s *Store) loadAll() error {
 			if json.Unmarshal(v, &meta) == nil {
 				s.noteLabelOnly(realOf(tx, k, string(b.Get(k))), meta.EntityType)
 				s.noteForm(realOf(tx, k, string(b.Get(k))), meta.EntityType)
+				if meta.NameAlone {
+					s.keepNameAlone(string(k))
+				}
 				if meta.EntityType == EntityDomain || meta.EntityType == EntityEmailLocal {
 					owners = append(owners, seenOwner{owner{realOf(tx, k, string(b.Get(k))), meta.EntityType}, meta.FirstSeen})
 				}
@@ -648,6 +655,10 @@ func (s *Store) Delete(real string) (bool, error) {
 	delete(s.token2real, token)
 	delete(s.forms, real)
 	s.forgetOwner(real)
+	if s.namesAlone[real] {
+		delete(s.namesAlone, real)
+		s.labelOnlyVer.Add(1)
+	}
 	if _, ok := s.labelOnly[real]; ok {
 		delete(s.labelOnly, real)
 		s.labelOnlyVer.Add(1)
