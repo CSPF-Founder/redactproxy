@@ -434,8 +434,11 @@ func isBuiltinHost(host string) bool {
 }
 
 // isRareName reports whether a domain or user name can be searched for in
-// any text: no word of a language, and not too short.
+// any text: no word of a language, no product or system user, and not too short.
 func isRareName(name string) bool {
+	if isProductName(name) || isTypeName(name) || systemUsers[strings.ToLower(name)] {
+		return false
+	}
 	letters := strings.Trim(name, "$")
 	return len(letters) >= 4 && !commonWords()[strings.ToLower(letters)] && !commonAccounts[strings.ToLower(letters)] && !noWinDomain[strings.ToLower(letters)] &&
 		strings.ContainsFunc(letters, func(r rune) bool { return r < 0x80 && isASCIILetter(byte(r)) })

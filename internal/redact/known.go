@@ -85,7 +85,7 @@ func (k *knownValues) current(store *tokenstore.Store) (*regexp.Regexp, map[stri
 	typ := make(map[string]tokenstore.EntityType, len(values))
 	var alts []string
 	add := func(v string, t tokenstore.EntityType) {
-		eligible := knownValueEligible(v)
+		eligible := knownValueEligible(v) && !isEverydayValue(v)
 		if t == tokenstore.EntityWinDomain || t == tokenstore.EntityWinUser {
 			// Windows takes any letter case. Each spelling that turns up has a
 			// placeholder of its own, so that it comes back as it was.
@@ -134,7 +134,7 @@ func (k *knownValues) current(store *tokenstore.Store) (*regexp.Regexp, map[stri
 		}
 		login := v[:max(0, strings.LastIndexByte(v, '@'))]
 		if _, pass, ok := strings.Cut(login, ":"); ok {
-			if knownValueEligible(pass) {
+			if knownValueEligible(pass) && !isEverydayValue(pass) {
 				add(pass, tokenstore.EntityPassword)
 			} else {
 				add(login, t)

@@ -350,7 +350,7 @@ func withTenant(d Detection, parts domainParts) Detection {
 	}
 	var may []string
 	for _, name := range names {
-		if len(name) >= 4 && !commonWords()[name] && !techWords[name] {
+		if isRareName(name) && !techWords[name] {
 			may = append(may, name)
 		}
 	}
