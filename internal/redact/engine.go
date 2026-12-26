@@ -808,7 +808,7 @@ func (e *Engine) cutEmailLocalPass(text string) (string, error) {
 			}
 			local = orig
 		} else {
-			local = strings.ToLower(local)
+			local = lowerAddress(local)
 		}
 		real, ok := e.store.LookupReal(text[m[4]:m[5]])
 		if !ok {
@@ -1292,13 +1292,55 @@ func (e *Engine) Detokenize(text string) string {
 // such a name went out as written.
 var escapedDotsRe = regexp.MustCompile(`[A-Za-z0-9-]+(?:` + dotForms + `[A-Za-z0-9-]+)+`)
 
-const dotForms = `(?:\\{0,2}\.|\[\.\]|\[dot\])`
+const dotForms = `(?:\\{0,2}\.|` + encodedDot + `|\[\.\]|\[dot\])`
+
+// encodedDot is a dot as in a link, or in a string of JSON or code.
+const encodedDot = `%(?:25)?2[eE]|\\{1,2}(?:u002|x2)[eE]`
 
 var dotFormRe = regexp.MustCompile(dotForms)
 
 // hasDotForm reports whether text may hold a name for this pass.
 func hasDotForm(text string) bool {
-	return strings.Contains(text, `\.`) || strings.Contains(text, "[.]") || strings.Contains(text, "[dot]")
+	return strings.Contains(text, `\.`) || strings.Contains(text, "[.]") || strings.Contains(text, "[dot]") || (strings.Contains(text, "2E") || strings.Contains(text, "2e")) && encodedDotRe.MatchString(text)
+}
+
+var encodedDotRe = regexp.MustCompile(encodedDot)
+
+// dotFormRuns returns where text has a name for this pass: each match of
+// escapedDotsRe with a dot that is not plain, without the end of an escape in
+// front of it ("%40" in "%40acme%2Ecom").
+func dotFormRuns(text string) (out [][2]int) {
+	if !hasDotForm(text) {
+		return nil
+	}
+	for _, m := range escapedDotsRe.FindAllStringIndex(text, -1) {
+		if start := skipEscapeEnd(text, m[0]); hasDotForm(text[start:m[1]]) {
+			out = append(out, [2]int{start, m[1]})
+		}
+	}
+	return out
+}
+
+// skipEscapeEnd moves start behind the escape text[start-1] is the start of.
+func skipEscapeEnd(text string, start int) int {
+	if start == 0 {
+		return start
+	}
+	rest := text[start:]
+	switch text[start-1] {
+	case '\\':
+		if n := afterWrittenRune(rest); n > 0 {
+			return start + n
+		}
+	case '%':
+		if len(rest) > 4 && strings.HasPrefix(rest, "25") && isHexDigit(rest[2]) && isHexDigit(rest[3]) {
+			return start + 4
+		}
+		if len(rest) > 2 && isHexDigit(rest[0]) && isHexDigit(rest[1]) {
+			return start + 2
+		}
+	}
+	return start
 }
 
 // splitDots returns name with plain dots, and each dot as it was written.
@@ -1337,8 +1379,12 @@ func joinDots(name string, dots []string) (written string, ok bool) {
 func (e *Engine) tokenizeEscapedDots(text string) (string, []string, error) {
 	var kept []string
 	var firstErr error
-	out := escapedDotsRe.ReplaceAllStringFunc(text, func(m string) string {
-		if firstErr != nil || !hasDotForm(m) {
+	var spans []tokenSpan
+	for _, r := range dotFormRuns(text) {
+		spans = append(spans, tokenSpan{from: r[0], start: r[0], end: r[1]})
+	}
+	out := replaceSpans(text, spans, func(m string) string {
+		if firstErr != nil {
 			return m
 		}
 		plain, escapes := splitDots(m)

@@ -78,24 +78,22 @@ func (e *Engine) findIn(text string, established map[string]bool, encoded bool) 
 		}
 	}
 	// Names with escaped dots, which Tokenize handles in a pass of its own.
-	if hasDotForm(text) {
-		for _, loc := range escapedDotsRe.FindAllStringIndex(text, -1) {
-			run := text[loc[0]:loc[1]]
-			if !hasDotForm(run) || slices.ContainsFunc(spans, func(s [2]int) bool { return s[0] < loc[1] && loc[0] < s[1] }) {
-				continue
+	for _, loc := range dotFormRuns(text) {
+		run := text[loc[0]:loc[1]]
+		if slices.ContainsFunc(spans, func(s [2]int) bool { return s[0] < loc[1] && loc[0] < s[1] }) {
+			continue
+		}
+		plain, _ := splitDots(run)
+		in, unknown, err := e.findIn(plain, established, false)
+		if err != nil {
+			return nil, nil, err
+		}
+		kept = append(kept, unknown...)
+		if len(in) > 0 {
+			if at := emailNameRe.FindStringIndex(text[max(0, loc[0]-100):loc[0]]); at != nil {
+				run = text[max(0, loc[0]-100)+at[0] : loc[1]] // "jane\.roe@" in front of it
 			}
-			plain, _ := splitDots(run)
-			in, unknown, err := e.findIn(plain, established, false)
-			if err != nil {
-				return nil, nil, err
-			}
-			kept = append(kept, unknown...)
-			if len(in) > 0 {
-				if at := emailNameRe.FindStringIndex(text[max(0, loc[0]-100):loc[0]]); at != nil {
-					run = text[max(0, loc[0]-100)+at[0] : loc[1]] // "jane\.roe@" in front of it
-				}
-				out = append(out, Found{Type: in[0].Type, Value: run})
-			}
+			out = append(out, Found{Type: in[0].Type, Value: run})
 		}
 	}
 	return out, kept, nil

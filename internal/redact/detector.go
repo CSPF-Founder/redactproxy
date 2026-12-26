@@ -200,6 +200,22 @@ var ownEmailLocalTokenRe = regexp.MustCompile(`^` + regexp.QuoteMeta(tokenstore.
 
 type emailDetector struct{}
 
+var linkEscapeRe = regexp.MustCompile(`%(?:25)?[0-9A-Fa-f]{2}`)
+
+// lowerAddress is an address in small letters, but for the escapes in it
+// ("jane%2Bx@acme.com"), which come back as they were written.
+func lowerAddress(address string) string {
+	low := strings.ToLower(address)
+	if len(low) != len(address) {
+		return low
+	}
+	b := []byte(low)
+	for _, m := range linkEscapeRe.FindAllStringIndex(address, -1) {
+		copy(b[m[0]:m[1]], address[m[0]:m[1]])
+	}
+	return string(b)
+}
+
 // escapedLocalRe is the front of an email name written with its dots
 // escaped, as in a regex ("jane\." in "jane\.roe@acme.com"), up to where
 // emailUnicodeRe's match starts.
@@ -288,7 +304,7 @@ func (emailDetector) Detect(text string) ([]Detection, error) {
 			start += n
 			localPart = localPart[n:]
 		}
-		lowerOrigWhole := strings.ToLower(text[start:end])
+		lowerOrigWhole := lowerAddress(text[start:end])
 
 		if isConsumerMail[domainPart] {
 			if !roleNames[localPart] {
@@ -319,7 +335,7 @@ func (emailDetector) Detect(text string) ([]Detection, error) {
 				// Keyed by the full address, not just the local part, so
 				// two different mailboxes that happen to share a local
 				// part at different organizations never collide.
-				{Real: lowerOrigWhole, Type: tokenstore.EntityEmailLocal},
+				{Real: lowerOrigWhole, Type: tokenstore.EntityEmailLocal, was: strings.ToLower(lowerOrigWhole)},
 				{Real: origRegistrable, Type: tokenstore.EntityDomain},
 			},
 			Format: func(tokens []string) string {

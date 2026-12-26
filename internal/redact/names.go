@@ -278,12 +278,12 @@ func mailNames(text string) (out []Detection) {
 // to it is written another way, "jane.roe[.]acmebank[.]com", with plain dots,
 // and where in it that part starts. It may be a path as well: "jane.roe\.ssh".
 func hostAround(text string, start, end int) (host string, at int) {
-	if !dotFormBeforeRe.MatchString(text[max(0, start-5):start]) && !dotFormAfterRe.MatchString(text[end:]) {
+	if !dotFormBeforeRe.MatchString(text[max(0, start-8):start]) && !dotFormAfterRe.MatchString(text[end:]) {
 		return "", 0
 	}
 	from := max(0, start-256)
 	window := text[from:min(len(text), end+256)]
-	for _, m := range escapedDotsRe.FindAllStringIndex(window, -1) {
+	for _, m := range dotFormRuns(window) {
 		if m[0] <= start-from && end-from <= m[1] {
 			host, _ = splitDots(window[m[0]:m[1]])
 			before, _ := splitDots(window[m[0] : start-from])
@@ -333,7 +333,7 @@ func standsAsName(text string, start, end int) bool {
 
 var (
 	dotFormBeforeRe = regexp.MustCompile(dotForms + `$`)
-	dotFormAfterRe  = regexp.MustCompile(`^(?:\\{1,2}\.|\[\.\]|\[dot\])[A-Za-z0-9]`)
+	dotFormAfterRe  = regexp.MustCompile(`^(?:\\{1,2}\.|` + encodedDot + `|\[\.\]|\[dot\])[A-Za-z0-9]`)
 )
 
 // mailHostStartRe is the "@" of an address behind its name, also of one whose

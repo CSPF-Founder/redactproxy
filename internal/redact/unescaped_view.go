@@ -176,6 +176,11 @@ func (e *Engine) viewDetections(text string, found scanned) []Detection {
 				continue
 			}
 			d.Lookups = []lookup{{Real: written, Type: d.Lookups[0].Type}}
+			if d.need != nil && d.need.address { // or it would have the address's placeholder, and come back without the escape
+				own := *d.need
+				own.address = false
+				d.need = &own
+			}
 		}
 		d.Start, d.End = start, end
 		out = append(out, d)
@@ -260,12 +265,8 @@ func outsideDomains(known []Detection, text string) []Detection {
 		return known
 	}
 	var domains []tokenstore.Span
-	if hasDotForm(text) {
-		for _, m := range escapedDotsRe.FindAllStringIndex(text, -1) {
-			if hasDotForm(text[m[0]:m[1]]) {
-				domains = append(domains, tokenstore.Span{Start: m[0], End: m[1]})
-			}
-		}
+	for _, m := range dotFormRuns(text) {
+		domains = append(domains, tokenstore.Span{Start: m[0], End: m[1]})
 	}
 	if hasLDAPName(text) {
 		for _, m := range ldapDomainRe.FindAllStringIndex(text, -1) {

@@ -104,3 +104,25 @@ func TestEscapedNumber_StoredByV100(t *testing.T) {
 		t.Errorf("sent as %q, was %q", out, token)
 	}
 }
+
+func TestEncodedDots(t *testing.T) {
+	for _, text := range []string{
+		"to=https%3A%2F%2Fportal%2Eacmebank%2Ecom%2Fx", `"\u0040acmebank\u002ecom"`, `host=acmebank\x2ecom`, "x=%40acmebank%252Ecom", "jane%2Eroe%40acmebank%2Ecom", "jane.roe%2Bx@acmebank.com", "to=jane%252Eroe%2540acmebank%252Ecom",
+	} {
+		e, _ := newTestEngine(t)
+		if out := hidden(t, e, text); strings.Contains(out, "acmebank") || strings.Contains(out, "roe") {
+			t.Errorf("%q was sent as %q", text, out)
+		}
+		e, _ = newTestEngine(t)
+		plain := hidden(t, e, "acmebank.com")
+		if out := hidden(t, e, text); !strings.Contains(out, plain[:strings.IndexByte(plain, '.')]) {
+			t.Errorf("%q was sent as %q, the domain alone as %q", text, out, plain)
+		}
+		e, _ = newTestEngine(t)
+		hidden(t, e, "mail jane.roe@acmebank.com")
+		if out := hidden(t, e, text); strings.Contains(out, "acmebank") || strings.Contains(out, "roe") {
+			t.Errorf("%q was sent as %q after the address", text, out)
+		}
+	}
+	unchanged(t, "path%2Fmain%2Ejs", "100%2E5", `a\u002eb`, "v=1%2E2%2E3")
+}
