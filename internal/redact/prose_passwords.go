@@ -15,7 +15,7 @@ import (
 const proseValue = `(?:"([^"\s]{6,128})"|'([^'\s]{6,128})'|` + "`([^`\\s]{6,128})`" + `|\*\*([^*\s]{6,128})\*\*|([^\s"'` + "`" + `]{6,128}))`
 
 var (
-	proseIsRe = regexp.MustCompile(`(?i)\b(?:password|passphrase|passwd)(?:[ \t]+(?:for|of|to)[ \t]+[\w.@\\$'"` + "`" + `-]{1,64}(?:[ \t]+(?:user|account))?)?[ \t]+(?:is|was|turned out to be|became|changed to|set to|reset to)[ \t]+(?:now[ \t]+|still[ \t]+|simply[ \t]+|just[ \t]+)?` + proseValue)
+	proseIsRe = regexp.MustCompile(`(?i)\b(?:password|passphrase|passwd)(?:[ \t]+(?:for|of|to)[ \t]+[\w.@\\$'"` + "`" + `-]{1,64}(?:[ \t]+(?:user|account))?)?[ \t]+(?:is|was|turned out to be|became|changed to|set to|reset to)(?:[ \t]*:[ \t]*|[ \t]+)(?:now[ \t]+|still[ \t]+|simply[ \t]+|just[ \t]+)?` + proseValue)
 	proseOfRe = regexp.MustCompile(`(?i)\b(?:password|passphrase)[ \t]+of[ \t]+` + proseValue)
 	// "logged in with X", "logged in with user:X", "logged in as user:X". After
 	// "as" stands a user.
