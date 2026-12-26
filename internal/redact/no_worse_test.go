@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,9 +35,21 @@ func TestNoWorseThanV100(t *testing.T) {
 			t.Fatal(err)
 		}
 		z, _ := gzip.NewWriterLevel(f, gzip.BestCompression)
-		for _, text := range texts {
-			sent, _ := sendOnce(t, text)
-			fmt.Fprintf(z, "%08x %s\n", textID(text), hiddenBits(text, sent))
+		lines := make([]string, len(texts))
+		var wg sync.WaitGroup
+		for part := range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for n := part; n < len(texts); n += 8 {
+					sent, _ := sendOnce(t, texts[n])
+					lines[n] = fmt.Sprintf("%08x %s\n", textID(texts[n]), hiddenBits(texts[n], sent))
+				}
+			}()
+		}
+		wg.Wait()
+		for _, line := range lines {
+			fmt.Fprint(z, line)
 		}
 		if z.Close() != nil || f.Close() != nil {
 			t.Fatal("could not write", out)
@@ -130,12 +143,17 @@ func intendedV100(text, word string) bool {
 	if strings.HasPrefix(word, "0025") && strings.Contains(text, ":0000:0025") {
 		return true // the last part of an IPv6 address is kept, "::25" in v1.0.0
 	}
+	view, _, _ := unescapedView(text)
 	switch word {
-	case "john", "smith", "backup", "root", "5432", "host", "HOST", "hostname", "files", "portal", "dc01", "corp":
+	case "john", "smith", "backup", "root", "5432", "host", "HOST", "hostname", "files", "portal", "dc01", "db01", "corp":
 		// v1.0.0 replaced a whole login in a link, with its host. Now the
 		// password and the domain are, and the rest can be read: the user
 		// name, the port, the labels of the host, and names of variables.
-		return strings.Contains(text, "://")
+		// The same for a host with its dots escaped behind an escape.
+		return strings.Contains(text+view, "://") || strings.HasPrefix(text, "%0A"+word)
+	case "5000":
+		// Three groups on lines of their own are a list, as in a table.
+		return strings.Contains(text, `736\n5000`) && strings.Contains(text, `212\n`)
 	case "Phone", "Host", "Email", "0000":
 		// What is joined to a value, and the zeros of an IPv6 placeholder.
 		return true
@@ -167,16 +185,28 @@ func sendOnce(t *testing.T, text string) (sent, back string) {
 	}
 	defer func() { _ = store.Close() }()
 	e := New(store, DefaultDetectors()...)
-	sent, err = e.Tokenize(text)
-	if err != nil {
-		t.Errorf("%q: %v", text, err)
+	for text != "" { // one message after the other
+		message, rest, _ := strings.Cut(text, nextMessage)
+		out, err := e.Tokenize(message)
+		if err != nil {
+			t.Errorf("%q: %v", message, err)
+		}
+		sent += out
+		back += e.Detokenize(out)
+		if text = rest; rest != "" {
+			sent += nextMessage
+			back += nextMessage
+		}
 	}
-	return sent, e.Detokenize(sent)
+	return sent, back
 }
+
+// nextMessage stands between two messages of one conversation in a text.
+const nextMessage = "\x00"
 
 var (
 	compareWordRe = regexp.MustCompile(`[A-Za-z0-9]{4,}`)
-	escapeWordRe  = regexp.MustCompile(`\\u00[0-9a-f]{2}|\x1b\[[0-9;]*m|\\[nt]|%(?:0A|20|22)|&[a-z]+;`)
+	escapeWordRe  = regexp.MustCompile(`\\{1,2}u00[0-9a-f]{2}|\\x[0-9a-f]{2}|\x1b\[[0-9;]*m|\\[nt]|%(?:25)?(?:0A|2[0-9A-Fa-f]|3[AaFf]|40)|&[a-z]+;`)
 )
 
 // compareWords are the words of text that are long enough to be no accident,
@@ -290,7 +320,8 @@ func compareTexts() (texts []string) {
 		}
 		texts = append(texts, b.String())
 	}
-	return append(texts, otherSpellings(values, passwords, labels)...)
+	texts = append(texts, otherSpellings(values, passwords, labels)...)
+	return append(texts, escapedSpellings()...)
 }
 
 // otherSpellings are further ways to write a value of each type, each of them
@@ -327,6 +358,68 @@ func otherSpellings(values [][]string, passwords, labels []string) (texts []stri
 			line := strings.Replace(l, "%", p, 1)
 			for _, form := range []string{"12:%", "conf/app.env:12:%", "app.env-3-%", "x%", "%\r\nHost: x", "\t%", "# %"} {
 				texts = append(texts, strings.Replace(form, "%", line, 1))
+			}
+		}
+	}
+	return texts
+}
+
+// escapedSpellings are values of every type with what stands between their
+// letters and digits escaped in every way, the first time they are seen and
+// after a message with the value written plainly.
+func escapedSpellings() (texts []string) {
+	byLabel := map[string][]string{
+		"phone":      {"212 736 5000", "212-736-5000", "(212) 736-5000", "+1 212 736 5000", "+1 (212) 736-5000", "+12127365000", "212.736.5000", "+4530123456", "+45 30 12 34 56", "+44 20 7946 0958", "+91-98450-12345", "+49 (0)30 901820", "020 7946 0958", "(020) 7946 0958"},
+		"aadhaar":    {"2345 6789 0124", "2345-6789-0124"},
+		"card":       {"4539 5787 6362 1486", "4539-5787-6362-1486"},
+		"iban":       {"GB29 NWBK 6016 1331 9268 19"},
+		"ssn":        {"536-90-4399", "536 90 4399"},
+		"mac":        {"00:50:56:b9:1c:7e", "00-50-56-B9-1C-7E", "0050.56b9.1c7e", "0:50:56:b9:1c:7e"},
+		"host":       {"10.20.4.11", "10.20.4.0/24", "2a03:2880:f12f:83:face:b00c:1:25de", "portal.acmebank.com", "jane.roe@acmebank.com", "jane.roe+x@acmebank.com", "https://portal.acmebank.com/x"},
+		"password":   {"Harbor!Lamp42", "Lamp 42!Harbor", "ab/cd9XyZ+q", "(Lamp)-42x"},
+		"login":      {`ACMEBANK\jdoe:Harbor!Lamp42`, "postgres://bob:Harbor!Lamp42@db01.acmebank.com/x"},
+		"secret_key": {"wJalrXUtnFEM" + "IK7MDENGbPxRf" + "iCYzzKEY4242QQ", "Basic Ym9iOkhhcmJvciFMYW1wNDI="},
+	}
+	byte2 := func(form string) func(byte) string {
+		return func(c byte) string { return fmt.Sprintf(form, c) }
+	}
+	only := func(space string, other func(byte) string) func(byte) string {
+		return func(c byte) string {
+			if c == ' ' {
+				return space
+			}
+			return other(c)
+		}
+	}
+	plain := func(c byte) string { return string(c) }
+	forms := []func(byte) string{byte2("%%%02X"), byte2("%%%02x"), byte2("%%25%02X"), byte2(`\u%04x`), byte2(`\\u%04x`), byte2(`\x%02x`), only("+", byte2("%%%02X")), only("&nbsp;", plain), only(`\t`, plain), only(`\n`, plain)}
+	labels := make([]string, 0, len(byLabel))
+	for label := range byLabel {
+		labels = append(labels, label)
+	}
+	slices.Sort(labels)
+	for _, label := range labels {
+		for _, v := range byLabel[label] {
+			seen := map[string]bool{v: true}
+			for _, form := range forms {
+				for _, kept := range []string{"", "-._:/@!"} { // what the encoder leaves
+					var b strings.Builder
+					for _, c := range []byte(v) {
+						if isAlnumByte(c) || strings.IndexByte(kept, c) >= 0 {
+							b.WriteByte(c)
+						} else {
+							b.WriteString(form(c))
+						}
+					}
+					if seen[b.String()] {
+						continue
+					}
+					seen[b.String()] = true
+					for _, text := range []string{"%s", "<td>%s</td>", "GET /l?a=b&" + label + "=%s&x=1", `{"` + label + `":"%s"}`, strings.ToUpper(label) + ": %s now"} {
+						text = strings.Replace(text, "%s", b.String(), 1)
+						texts = append(texts, text, label+": "+v+nextMessage+text)
+					}
+				}
 			}
 		}
 	}
