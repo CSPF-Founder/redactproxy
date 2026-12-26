@@ -473,7 +473,7 @@ func (e *Engine) applyDetectionsOpen(text string, dets []Detection) (result stri
 		if d.Start < last {
 			continue // inside the one before, which was made longer
 		}
-		d = e.asFirstSeen(d, text)
+		d = e.writtenCase(e.asFirstSeen(d, text), text)
 		dbg := e.debug.Load()
 		wantNewValueLog := dbg.Enabled(debuglog.NewValues) // nil-safe; see Logger.Enabled
 		newlyMinted := make([]bool, len(d.Lookups))

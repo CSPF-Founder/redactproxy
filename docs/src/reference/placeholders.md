@@ -170,7 +170,8 @@ or `kinit user@ACME.LOCAL` the model writes back can name `acme.local`
 and fail to find the realm. Check the case before running those. If the
 model itself writes the whole placeholder in capitals, as it often does
 for a realm, the domain is restored in capitals. The name part of an email address is lower-cased the same way:
-`Admin@AcmeCorp.com` comes back as `admin@acmecorp.com`.
+`Admin@AcmeCorp.com` comes back as `admin@acmecorp.com`. Names that can be
+code, such as `currentTarget.id`, come back as written.
 
 **Cannot be reversed.** Placeholders are random or simply numbered, never
 calculated from the real value. Some keep a useful part on purpose, such

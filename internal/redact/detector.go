@@ -93,6 +93,9 @@ type Detection struct {
 	// written is the address, or the domain, the match stands for, where the
 	// text does not show it as one; for the allow list.
 	written string
+	// cased is a domain with capitals as it is written, if it can be a name in
+	// code as well; see writtenCase.
+	cased string
 }
 
 // simpleDetection builds a Detection with exactly one lookup and no
@@ -497,8 +500,12 @@ func (d domainDetector) Detect(text string) ([]Detection, error) {
 				inPath = hostDottedIPRe.MatchString(parts.subdomainPrefix) && !companyTLDs[parts.suffix] &&
 					!d.forceAsDomain[registrable] && looksLikeBareFilename(text, matchStart, end, bare)
 			}
+			cased := ""
+			if !d.forceAsDomain[registrable] {
+				cased = casedCodeName(text[matchStart:end], registrable, parts.suffix)
+			}
 			out = append(out, withTenant(withHostIP(Detection{
-				Start: matchStart, End: end,
+				Start: matchStart, End: end, cased: cased,
 				Lookups:           []lookup{{Real: registrable, Type: tokenstore.EntityDomain}},
 				Format:            func(tokens []string) string { return repl.format(tokens[0]) },
 				PreserveIfUnknown: inPath || !d.forceAsDomain[registrable] && looksLikeCodeMember(text, matchStart, end) || member,

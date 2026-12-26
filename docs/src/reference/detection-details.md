@@ -300,6 +300,8 @@ written another way:
 - Domains and email names come back in lower case. A Kerberos realm is
   case-sensitive; see
   [Placeholder shapes](./placeholders.md#properties-worth-relying-on).
+  Names that can be code, such as `currentTarget.id`, come back as
+  written.
 - An IPv6 address with some of its zeros left out in an unusual way comes
   back in its shortest form.
 - A MAC address in mixed case comes back in lower case.
