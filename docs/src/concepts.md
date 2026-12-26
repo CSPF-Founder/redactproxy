@@ -313,37 +313,10 @@ field "metadata"; blocking rather than risking unredacted content reaching the m
 
 ## Speed
 
-You will not notice redactproxy in normal work. With real Claude Code it
-added about 11 ms before the first word of a reply, while the model
-itself took about 2 seconds.
+You will not notice redactproxy in normal work. With real Claude Code,
+redactproxy's own work took about 11 ms per request, while the model took
+about 2 seconds to its first word.
 
-Each text is checked once and then remembered, so long conversations
-stay fast: a new message in a 200 KB conversation adds about 14 ms.
-
-Even a single new tool output of 1 MB, far more than agents normally send
-in one go, is checked in about 4 seconds, and only once. The model needs
-time to read that much as well.
-
-## Cost
-
-Scanning a body is the expensive part, so results are cached by content
-hash: any given string is scanned once, however many times you send it.
-The agent resends the whole conversation every turn, so after the first
-turn most of a request is cache hits and costs close to nothing to
-redact.
-
-Two things are not cached.
-
-The first is minting a token for a value the store has never seen. Each
-new value is its own committed write, which is what lets the store
-survive being killed at any point without losing the mapping for a value
-already sent to the model. A body that discovers hundreds of new values
-at once, the first run of a full-subnet `nmap` being the obvious case,
-pays all of those writes in one request and can visibly stall it.
-Sending the same output again is free, because by then every value is
-known and the scan itself is cached.
-
-The second is the response direction. Detokenizing scans for
-placeholders every time, with no equivalent cache, because the model can
-return known placeholders in any arrangement it likes. That cost scales
-with response size rather than with how much you have redacted so far.
+Each text is checked once and then remembered, so long conversations stay
+fast. Even a new tool output of 1 MB, far more than agents normally send
+in one go, takes about 4 seconds, once.
