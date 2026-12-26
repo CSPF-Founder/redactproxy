@@ -40,8 +40,12 @@ func TestLineMatches_SameAsWholeText(t *testing.T) {
 		}
 	}
 	texts := compareTexts()
-	if raceDetectorEnabled {
-		texts = texts[:2000]
+	if raceDetectorEnabled { // it takes ten times as long
+		var some []string
+		for i := 0; i < len(texts); i += 9 {
+			some = append(some, texts[i])
+		}
+		texts = some
 	}
 	var all []string
 	for i := 0; i < len(texts); i += 40 { // many lines in one text
