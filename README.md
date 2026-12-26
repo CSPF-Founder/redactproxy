@@ -48,7 +48,7 @@ one organization, and that the login worked.
   everywhere with one placeholder, also in earlier messages
 - **Knows pentest tools:** finds passwords where netexec, Impacket,
   evil-winrm, curl, mysql, xfreerdp and sshpass print them
-- **Fast:** adds about 21 ms to a Claude Code request
+- **Fast:** adds about 19 ms to a Claude Code request
 - **See it first:** `redactproxy check` shows a file as the provider would
   see it
 - **Uses the sign-in you already have** with Claude Code

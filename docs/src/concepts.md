@@ -315,12 +315,12 @@ itself, measured with the requests of real sessions:
 
 | | Request | Each piece of the reply |
 |---|---|---|
-| Claude Code | 21 ms | 0.4 ms |
-| OpenCode | 6 ms | 0.4 ms |
+| Claude Code | 19 ms | 0.4 ms |
+| OpenCode | 8 ms | 0.4 ms |
 
 The model takes seconds to answer. Each text is checked once and then
 remembered, so long conversations stay fast: a new message in a 200 KB
-conversation takes about 20 ms. A new tool output of 1 MB, far more than
+conversation takes about 17 ms. A new tool output of 1 MB, far more than
 agents normally send in one go, takes a few seconds, once.
 
 Medians from a mid-range laptop (6-core AMD Ryzen 5, SSD, Linux).

@@ -41,9 +41,13 @@ check off, run `rules disable encoded.base64`; see
 Ordinary escaping is read through: text inside a JSON string, a log line
 with `\n` written out, `%20`-style URL escapes and HTML entities.
 `\n10.1.2.3`, `https:\/\/host` and `\"password\":\"...\"` are all
-detected. Not read through:
+detected. Phone, card and ID numbers written this way, such as
+`212%20736%205000`, are found too, and come back exactly as they were
+written.
 
-- an address or a phone number with its own separators escaped
+Not read through:
+
+- an IPv6 address with its colons escaped
   (`2001%3Adb8%3A%3A1`);
 - a `+` for a space;
 - UTF-16 text outside base64.
