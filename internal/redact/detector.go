@@ -2966,7 +2966,7 @@ func passwordValueSpan(text string, pos int) (start, end int, ok bool) {
 	if isPasswordPlaceholder(val) {
 		return 0, 0, false
 	}
-	if !quoted && isPasswordCode(val) {
+	if !quoted && (isPasswordCode(val) || isMemberName(val)) {
 		return 0, 0, false // a variable, call or index expression, not a literal
 	}
 	return start, end, true
