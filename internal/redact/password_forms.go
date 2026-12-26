@@ -85,6 +85,7 @@ var passwordForms = []passwordForm{
 	{[]string{"Credential"}, re(`(?m)^[ \t]*Credential[ \t]*:[ \t]*(\S+)[ \t]*\r?$`), isLikelyPassword, true},
 	// Commands that set one.
 	{[]string{" user ", " USER ", " User "}, re(`(?i)\bnet1?(?:\.exe)?[ \t]+user[ \t]+(?:"[^"\r\n]+"|[^\s/"]\S*)[ \t]+(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s/"'*][^\s"]*))[ \t]+/(?:add|domain|active|y\b|expires|comment)`), nil, false},
+	{[]string{" user ", " USER ", " User "}, re(`(?i)\bnet1?(?:\.exe)?[ \t]+user(?:[ \t]+/[a-z]+(?::\S+)?)+[ \t]+(?:"[^"\r\n]+"|[^\s/"]\S*)[ \t]+(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s/"'*][^\s";&|]*))`), nil, false},
 	{[]string{" user "}, re(`(?im)\bnet1?(?:\.exe)?[ \t]+user[ \t]+[^\s/"]\S*[ \t]+([^\s/"*]\S*)[ \t]*\r?$`), isLikelyPassword, true},
 	{[]string{"-newpass", "-new-pass", "-computer-pass", "-machine-pass"}, re(`(?:^|\s)--?(?:new-?pass(?:word)?|computer-pass|machine-pass)(?:[ \t]+|=)` + formValue), isOptionValue, false},
 	{[]string{"bloodyAD"}, re(`\bbloodyAD(?:\.py)?\b[^\r\n|;]{0,150}?[ \t]set password[ \t]+(?:'[^'\r\n]*'|"[^"\r\n]*"|\S+)[ \t]+` + formValue), nil, false},

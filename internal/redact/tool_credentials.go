@@ -32,6 +32,7 @@ var unlabelledPasswords = []func(text string) [][2]int{
 	impacketQuotedPasswords,
 	ldapToolPasswords,
 	passwordOptions,
+	kerbrutePasswords,
 }
 
 // isLiteralPassword reports whether val, found by position, is a password
@@ -402,6 +403,52 @@ func ldapToolPasswords(text string) (out [][2]int) {
 			}
 		}
 		last = pos
+	}
+	return out
+}
+
+// --- kerbrute ---
+
+var kerbruteRe = regexp.MustCompile(`\bkerbrute[\w.-]*[ \t]`)
+
+// kerbruteValued are kerbrute's options that take a value.
+var kerbruteValued = map[string]bool{"-d": true, "--domain": true, "--dc": true, "-o": true, "--output": true, "-t": true, "--threads": true, "--delay": true, "--hash-file": true}
+
+// kerbrutePasswords finds the password of "kerbrute passwordspray", which is
+// the word after the file of users.
+func kerbrutePasswords(text string) (out [][2]int) {
+	if !strings.Contains(text, "passwordspray") {
+		return nil
+	}
+	for _, m := range kerbruteRe.FindAllStringIndex(text, -1) {
+		words := 0
+		for pos := m[1]; pos-m[1] < 2000; {
+			start, end, next, ok := nextArgument(text, pos)
+			if !ok {
+				break
+			}
+			pos = next
+			word := text[start:end]
+			if kerbruteValued[word] {
+				if _, _, pos, ok = nextArgument(text, pos); !ok {
+					break
+				}
+				continue
+			}
+			if strings.HasPrefix(word, "-") {
+				continue
+			}
+			words++
+			if words == 1 && word != "passwordspray" {
+				break
+			}
+			if words == 3 {
+				if isOptionValue(word) {
+					out = append(out, [2]int{start, end})
+				}
+				break
+			}
+		}
 	}
 	return out
 }
