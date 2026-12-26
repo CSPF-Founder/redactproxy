@@ -1249,6 +1249,9 @@ func (d ipv4Detector) Detect(text string) ([]Detection, error) {
 		if run.start < loc[0] && run.start > 0 && text[run.start-1] == '_' {
 			continue // "_10.1.2.3.4.5": \b passed over the "10", so the match starts at the second number
 		}
+		if !d.redactVersions && browserRe.MatchString(text[max(0, loc[0]-20):loc[0]]) {
+			continue // "Chrome/118.0.0.0"
+		}
 
 		// Tokenize the /24 network (first three octets), preserve the
 		// host octet: two real addresses in the same /24 (e.g.
@@ -1551,6 +1554,9 @@ var (
 // / "and above": an inventory writes "10.20.30.40 version 2.1" and
 // "10.20.30.40 and older hosts".
 var versionAfterRe = regexp.MustCompile(`(?i)^(?:[-.](?:RELEASE|SNAPSHOT|Final|GA|RC\d*|beta\d*|alpha\d*|M\d+)\b|[ \x{00A0}]+(?:versions\b|(?:and|or)[ \x{00A0}]+(?:earlier|below|prior|later)\b))`)
+
+// browserRe is the name of a browser in a User-Agent, up to its version.
+var browserRe = regexp.MustCompile(`(?:^|[^\w.-])(?:Chrome|Chromium|HeadlessChrome|CriOS|Edge?|EdgA|EdgiOS|OPR|OPiOS|Opera|Safari|Firefox|FxiOS|Vivaldi|YaBrowser|SamsungBrowser|UCBrowser|Brave|Whale|Electron)/$`)
 
 // isVersionNumber reports whether the dotted quad text[start:end] is
 // written as a version; see versionBeforeRe.
