@@ -3159,7 +3159,38 @@ func (pemKeyDetector) Detect(text string) ([]Detection, error) {
 
 // --- MAC address ---------------------------------------------------------
 
-var macRe = regexp.MustCompile(`\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b`)
+// macRunRe is a row of pairs, and maybe the line break it goes on after, as
+// openssl prints long ones.
+var macRunRe = regexp.MustCompile(`\b[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5,}\b(?::[ \t]*(?:\r?\n|$))?`)
+
+// colonPairs returns the addresses among the rows of pairs in text. A row of
+// 16 or more is a fingerprint, a key or a serial number. In a row of seven the
+// first pair may be the number of a line or the type of a DHCP client.
+func colonPairs(text string) (out [][2]int) {
+	goesOn := -1 // where a row that a line break cuts goes on
+	for _, loc := range macRunRe.FindAllStringIndex(text, -1) {
+		start, row := loc[0], strings.TrimRight(text[loc[0]:loc[1]], " \t\r\n:")
+		before := goesOn >= 0 && strings.TrimLeft(text[goesOn:start], " \t") == ""
+		cut := loc[1] > start+len(row)+1 || loc[1] == len(text) && loc[1] > start+len(row)
+		goesOn = -1
+		n := (len(row) + 1) / 3
+		if cut && (before || n >= 10) {
+			goesOn = loc[1]
+		}
+		if n >= 16 || before || goesOn >= 0 {
+			continue
+		}
+		if n == 7 && pairBeforeMACRe.MatchString(row) && (row[0] == '0' || start == 0 || strings.IndexByte("\n:-", text[start-1]) >= 0) {
+			start, row = start+3, row[3:]
+		}
+		for ; len(row) >= 17; start, row = start+18, row[min(len(row), 18):] {
+			out = append(out, [2]int{start, start + 17})
+		}
+	}
+	return out
+}
+
+var pairBeforeMACRe = regexp.MustCompile(`^(?:01|[1-9][0-9]):`)
 
 type macDetector struct{}
 
@@ -3183,7 +3214,7 @@ func (macDetector) Detect(text string) ([]Detection, error) {
 		}
 		out = append(out, d)
 	}
-	for _, loc := range macRe.FindAllStringIndex(text, -1) {
+	for _, loc := range colonPairs(text) {
 		add(loc[0], loc[1], false)
 	}
 	out = append(out, shortMACs(text)...)
@@ -3217,7 +3248,7 @@ func shortMACs(text string) (out []Detection) {
 		start, end := loc[0], loc[1]
 		written := text[start:end]
 		if len(written) == 17 || !standsAsShortMAC(text, start, end) {
-			continue // macRe has the full ones
+			continue // colonPairs has the full ones
 		}
 		mac, ok := canonicalMAC(written)
 		if !ok || strings.HasPrefix(mac, tokenstore.TokenMACPrefix) {
