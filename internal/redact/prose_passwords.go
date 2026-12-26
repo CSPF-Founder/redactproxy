@@ -17,8 +17,9 @@ const proseValue = `(?:"([^"\s]{6,128})"|'([^'\s]{6,128})'|` + "`([^`\\s]{6,128}
 var (
 	proseIsRe = regexp.MustCompile(`(?i)\b(?:password|passphrase|passwd)(?:[ \t]+(?:for|of|to)[ \t]+[\w.@\\$'"` + "`" + `-]{1,64}(?:[ \t]+(?:user|account))?)?[ \t]+(?:is|was|turned out to be|became|changed to|set to|reset to)[ \t]+(?:now[ \t]+|still[ \t]+|simply[ \t]+|just[ \t]+)?` + proseValue)
 	proseOfRe = regexp.MustCompile(`(?i)\b(?:password|passphrase)[ \t]+of[ \t]+` + proseValue)
-	// "logged in with X", "logged in with user:X".
-	proseWithRe = regexp.MustCompile(`(?i)\b(?:log(?:ged|s|ging)?[ -]?(?:in|on)|login|authenticate[ds]?|authenticating|signed in|sign in|credentials?)[ \t]+(?:with|using|as)[ \t]+(?:[\w.\\-]{1,64}:)?` + proseValue)
+	// "logged in with X", "logged in with user:X", "logged in as user:X". After
+	// "as" stands a user.
+	proseWithRe = regexp.MustCompile(`(?i)\b(?:log(?:ged|s|ging)?[ -]?(?:in|on)|login|authenticate[ds]?|authenticating|signed in|sign in|credentials?)[ \t]+(?:(?:with|using)[ \t]+(?:[\w.\\-]{1,64}:)?|as[ \t]+[\w.\\-]{1,64}:)` + proseValue)
 	passParamRe = regexp.MustCompile(`(?im)(?:^[+-]?|[\s"'?&;,{(]|(?:^|[\s"'])--)(?:pass|pw)=([^\s"'&;,<>` + "`" + `]{6,200})`)
 )
 
@@ -67,6 +68,9 @@ func looksLikePassword(val string, quoted bool, where int) bool {
 		if re.MatchString(val) {
 			return false
 		}
+	}
+	if user, _, ok := strings.Cut(val, "@"); ok && where == afterWith && commonAccounts[strings.ToLower(user)] {
+		return false // "logged in with root@web01"
 	}
 	var lower, upper, digit, letters int
 	for _, r := range val {
