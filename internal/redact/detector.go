@@ -2925,7 +2925,7 @@ type passwordDetector struct{}
 func (passwordDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
 	for _, m := range matchLines(passwordKeyRe, text, linesWith(lowerASCII(text), "pass", "pwd")) {
-		start, end, ok := passwordValueSpan(text, m[1])
+		start, end, ok := passwordValueSpan(text, joinedString(text, m[1]))
 		if !ok || strings.HasPrefix(text[start:end], `{\"`) {
 			continue // the second is JSON in a string: LAPS; see passwordForms
 		}
