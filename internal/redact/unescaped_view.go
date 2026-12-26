@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
 )
 
 // Tool output is full of text inside other text: JSON in a JSON string,
@@ -133,7 +135,8 @@ func (e *Engine) viewDetections(text string, found scanned) []Detection {
 		return nil
 	}
 	view, at := found.view, found.at
-	dets := append(slices.Clone(found.viewDets), e.knownValueDetections(view)...)
+	dets := slices.Clone(found.viewDets)
+	dets = append(dets, e.outsideAllowed(e.knownValueDetections(view), dets, view)...)
 	out := dets[:0]
 	for _, d := range dets {
 		start, end := at[d.Start], at[d.End]
@@ -177,7 +180,8 @@ func (e *Engine) allDetections(text string) ([]Detection, error) {
 
 // withKnown is allDetections for a text that was scanned already.
 func (e *Engine) withKnown(text string, found scanned) []Detection {
-	dets := append(slices.Clone(found.dets), e.knownValueDetections(text)...)
+	dets := slices.Clone(found.dets)
+	dets = append(dets, e.outsideAllowed(e.knownValueDetections(text), dets, text)...)
 	viewDets := e.viewDetections(text, found)
 	if len(viewDets) == 0 {
 		return e.filterAllowed(dets, text)
@@ -224,6 +228,29 @@ func dropHidingAddress(dets, viewDets []Detection) []Detection {
 		out = append(out, d)
 	}
 	return out
+}
+
+// outsideAllowed drops the known names that are in a host or an address of
+// dets which the allow list has: "acmebank" in the allowed
+// "vpn.acmebank.com". A known password there is still one.
+func (e *Engine) outsideAllowed(known, dets []Detection, text string) []Detection {
+	isName := func(d Detection) bool {
+		return d.Lookups[0].Type == tokenstore.EntityTenant || d.need != nil
+	}
+	if len(e.allowPatterns.Load().patterns) == 0 || !slices.ContainsFunc(known, isName) {
+		return known
+	}
+	kept := map[[2]int]bool{}
+	for _, d := range e.filterAllowed(slices.Clone(dets), text) {
+		kept[[2]int{d.Start, d.End}] = true
+	}
+	var gone []tokenstore.Span
+	for _, d := range dets {
+		if !kept[[2]int{d.Start, d.End}] {
+			gone = append(gone, tokenstore.Span{Start: d.Start, End: d.End})
+		}
+	}
+	return slices.DeleteFunc(known, func(d Detection) bool { return isName(d) && withinAny(d, gone) })
 }
 
 // dropInsideAllowed drops the view's matches that are the tail of one the

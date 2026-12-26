@@ -78,6 +78,8 @@ type allowSet struct {
 	// a regex entry is matched against lookup values alone, so "^dev"
 	// cannot exempt dev.<client domain>.
 	hosts map[string]bool
+	// names holds the first label of each of those that is a whole domain.
+	names map[string]bool
 	// builtin holds the patterns of the built-in lists. Those are about
 	// hosts, and never let a password or a key through: "Winter2025x" in
 	// "password=Winter2025x.github.com" is no less a password for its end.
@@ -174,6 +176,12 @@ func newAllowSet(patterns []*regexp.Regexp) *allowSet {
 				set.hosts = map[string]bool{}
 			}
 			set.hosts[strings.ToLower(v)] = true
+			if parts, ok := splitDomain(strings.ToLower(v)); ok && parts.subdomainPrefix == "" && !set.builtin[re] {
+				if set.names == nil {
+					set.names = map[string]bool{}
+				}
+				set.names[parts.orgLabel] = true
+			}
 			if n, err := netip.ParsePrefix(v); err == nil {
 				set.nets = append(set.nets, n.Masked())
 			} else if a, err := netip.ParseAddr(v); err == nil {

@@ -2,6 +2,7 @@ package redact
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
@@ -71,11 +72,14 @@ func (e *Engine) ownerOf(kind needKind, name string, inText owners) (string, boo
 		}
 		kind = needMail
 	}
+	allowed := e.allowPatterns.Load()
+	if kind == needDomain && e.isAllowedTenant(name) {
+		return "", false
+	}
 	stored, typ := e.store.DomainsNamed, tokenstore.EntityDomain
 	if kind == needMail {
 		stored, typ = e.store.AddressesOf, tokenstore.EntityEmailLocal
 	}
-	allowed := e.allowPatterns.Load()
 	for _, real := range stored(name) {
 		if !allowed.matches(real, typ) && (kind != needMail || !e.isAllowedHost(real[strings.LastIndexByte(real, '@')+1:])) {
 			return real, true
@@ -311,6 +315,14 @@ var tenantHosts = func() map[string]bool {
 	}
 	return m
 }()
+
+// isAllowedTenant reports whether the allow list has the client's name, or a
+// domain it belongs to.
+func (e *Engine) isAllowedTenant(name string) bool {
+	set := e.allowPatterns.Load()
+	return set.names[name] || set.matches(name, tokenstore.EntityTenant) ||
+		slices.ContainsFunc(e.store.DomainsNamed(name), func(real string) bool { return set.matches(real, tokenstore.EntityDomain) })
+}
 
 // withTenant adds to a domain or email match the names in its subdomain that
 // may be the client's.

@@ -230,6 +230,9 @@ func (e *Engine) knownValueDetections(text string) []Detection {
 		if t == "" {
 			continue // a letter that folds to one of another alphabet
 		}
+		if t == tokenstore.EntityTenant && e.isAllowedTenant(strings.ToLower(val)) {
+			continue
+		}
 		if t == tokenstore.EntityWinDomain || t == tokenstore.EntityWinUser {
 			// "jdoe" is not in "jdoe_x" or "x-jdoe".
 			if start > 0 && strings.IndexByte("_-", text[start-1]) >= 0 || end < len(text) && strings.IndexByte("_-", text[end]) >= 0 {
