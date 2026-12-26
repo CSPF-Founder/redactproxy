@@ -26,7 +26,7 @@ func TestUSPhone_OldEntryWithCountryCode(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out := hidden(t, e, text); strings.Contains(out, "732") {
+		if out := hidden(t, e, text); strings.Contains(stripNonDigits(out), "732267") {
 			t.Errorf("%q was sent as %q", text, out)
 		}
 		// As v1.0.0 sent it, in history.

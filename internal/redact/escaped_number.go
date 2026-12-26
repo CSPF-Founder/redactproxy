@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/CSPF-Founder/redactproxy/internal/debuglog"
+	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
 )
 
 // The separators of a number are often escaped: "212&nbsp;736&nbsp;5000" in
@@ -26,6 +27,43 @@ func writeOver(text, view string, at []int, start int, now string) string {
 		}
 	}
 	return b.String()
+}
+
+// escapedNumber changes d, a number found in text's view with an escape
+// inside, to a match in text.
+func (e *Engine) escapedNumber(d Detection, text, view string, at []int) Detection {
+	from, like := d.Start, view[d.Start:d.End]
+	d.Start, d.End = at[d.Start], at[d.End]
+	written, typ := text[d.Start:d.End], d.Lookups[0].Type
+	if typ == tokenstore.EntityPhone || typ == tokenstore.EntityAadhaar {
+		// v1.0.0 stored the number as it was written here.
+		if _, ok := e.store.LookupToken(written); ok {
+			d.Lookups, d.Format = []lookup{{Real: written, Type: typ}}, nil
+			return d
+		}
+	}
+	whole := typ != tokenstore.EntityIntlPhone && len(d.Lookups) == 1 && (typ != tokenstore.EntityMAC || len(like) == 17 || !strings.Contains(like, ":"))
+	for i := range len(like) {
+		if isAlnumByte(like[i]) && at[from+i+1]-at[from+i] > 1 {
+			whole = false // a digit is escaped
+		}
+	}
+	if !whole {
+		d.Lookups, d.Format = []lookup{{Real: written, Type: tokenstore.EntityCustomBlock}}, nil
+		return d
+	}
+	format := d.Format
+	d.Format = func(tokens []string) string {
+		now := tokens[0]
+		if format != nil {
+			now = format(tokens)
+		}
+		if len(now) != len(like) {
+			return now
+		}
+		return writeOver(text, view, at, from, now)
+	}
+	return d
 }
 
 // inNumber reports whether c can stand in a number or beside one.

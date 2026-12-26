@@ -335,7 +335,7 @@ func ukPhones(text string) (out []Detection) {
 }
 
 // ukPlaceholderRe is "0" and a placeholder of ten digits, "555" first.
-var ukPlaceholderRe = regexp.MustCompile(`\(?0(?:[ -]?5){3}(?:\)?[ -]?\d){7}`)
+var ukPlaceholderRe = regexp.MustCompile(`\(?0(?:\)?[ -]?5){3}(?:\)?[ -]?\d){7}`)
 
 func (e *Engine) detokenizeUKPhones(text string, dbg *debuglog.Logger) string {
 	if !strings.Contains(text, "05") {

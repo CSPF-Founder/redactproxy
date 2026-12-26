@@ -168,12 +168,8 @@ func (e *Engine) viewDetections(text string, found scanned) []Detection {
 			// of its text (a host, an address), or is stored in another
 			// form, would not come back the same; it is left to the scan
 			// of the text as written.
-			if format, plus := d.Format, strings.TrimSuffix(written, view[d.Start+1:d.End]); format != nil &&
-				view[d.Start] == '+' && len(plus) < len(written) {
-				// A number whose "+" alone is escaped ("%2B14155550100").
-				d.Format = func(tokens []string) string { return plus + strings.TrimPrefix(format(tokens), "+") }
-				d.Start, d.End = start, end
-				out = append(out, d)
+			if isNumberType(d.Lookups[0].Type) {
+				out = append(out, e.escapedNumber(d, text, view, at))
 				continue
 			}
 			if d.Format != nil || len(d.Lookups) != 1 || d.Lookups[0].Real != view[d.Start:d.End] {
