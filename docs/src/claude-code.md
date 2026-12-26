@@ -77,8 +77,7 @@ service call rather than a Messages API request. Nothing this proxy does
 can touch it.
 
 `RemoteTrigger`, `PushNotification` and `SendUserFile` share the same
-Remote-Control-adjacent architecture and are denied for the same reason,
-as cheap defense in depth.
+Remote-Control-adjacent architecture and are denied for the same reason.
 
 A **bare tool name** in a deny rule removes the tool from Claude's
 context entirely, rather than prompting for permission each time. That
@@ -122,8 +121,8 @@ the rule, or point a separate unrestricted session at the file.
 
 Telemetry, error reporting, and feedback/survey prompts. None of these
 are as high-stakes as the above: usage metrics and crash reports, not
-report content. They are disabled because it costs nothing and keeps
-every optional channel to non-proxied infrastructure closed by default.
+report content. They are disabled to keep every optional channel to
+outside services closed by default.
 
 Worth knowing: a plain custom `ANTHROPIC_BASE_URL` override, which is
 what every engagement here uses, does **not** get these auto-disabled
@@ -230,6 +229,6 @@ Code adds to the conversation next to your message. Other hooks in the
 file are left alone, and running it again replaces the entry rather than
 adding a second one.
 
-It is off by default because it costs about 60 words of input on every
-prompt. To remove it, delete the entry containing `[redactproxy]` from
-the `hooks` section of the settings file.
+It is off by default because it adds about 60 words to every prompt. To
+remove it, delete the entry containing `[redactproxy]` from the `hooks`
+section of the settings file.

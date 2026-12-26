@@ -36,7 +36,7 @@ org placeholder, with the real public suffix appended outside the
 mapping. An IPv4 entry is a /24 network, not a host address, which is
 why one entry covers every host you touched on that subnet.
 
-This is the cheapest way to see what the model has actually been shown,
+This is the quickest way to see what the model has actually been shown,
 and it needs no debug logging, so nothing extra is written to disk.
 
 ## Undoing one mapping

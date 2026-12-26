@@ -309,12 +309,12 @@ redactproxy rules enable allowlist.wellknown_platforms
 
 See [The allowlist categories](./categories.md#the-allowlist-categories).
 
-## The first big scan is slow
+## The first scan of a large output takes a moment
 
-Expected. A body that mints hundreds of new values at once, a
-full-subnet `nmap` being the obvious case, pays one committed write per
-value, which is what makes the store crash-safe. Sending the same output
-again costs nothing, because scan results are cached by content hash.
+Expected. Each text is checked once and then remembered, so the same
+output is instant the next time. An output with hundreds of new values,
+such as a full-subnet `nmap`, takes a little longer, because each value
+is saved safely before anything is sent.
 
 ## `blocked by the local proxy` (400 or 415)
 

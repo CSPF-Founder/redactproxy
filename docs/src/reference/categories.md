@@ -169,8 +169,7 @@ infrastructure that carries no client identity: that a domain is GitHub
 and it can therefore use the `gh` CLI, that a hostname is Google Tag
 Manager rather than client infrastructure, that a callback domain is
 Burp Collaborator and therefore your own tooling, likely an SSRF or RCE
-test. Tokenize those and the model loses context it would otherwise have
-for free.
+test. Tokenize those and the model loses useful context.
 
 Most engagements should leave all five enabled. The one worth
 considering individually is `allowlist.third_party_saas`, since a vendor
@@ -233,7 +232,7 @@ redactproxy rules disable allowlist.version_numbers
 ## What is deliberately not detected
 
 Some things are excluded on purpose, because a detector that fires on
-innocent text costs more than one that misses an edge case:
+innocent text does more harm than one that misses an edge case:
 
 - **Bare apex domains on file-extension TLDs** (`.do`, `.ai`, `.rs`,
   `.sh`, `.py`). `main.rs` and `logo.ai` are far more often filenames.

@@ -166,8 +166,8 @@ wrote ./.claude/settings.local.json
 
 Optional: a per-prompt reminder. In a long session Claude can drift from the
 CLAUDE.md note (retyping a placeholder wrongly, commenting on fake IP ranges).
-This adds a one-line reminder of the rules to every prompt you send. It costs
-about 60 words of input per prompt, and you can remove it from the settings later.
+This adds a one-line reminder of the rules to every prompt you send. It adds
+about 60 words to each prompt, and you can remove it from the settings later.
 Add the per-prompt reminder? [y/N]
 ```
 

@@ -37,7 +37,7 @@ func runWizard(args []string) error {
 	engagementFlag := fs.String("engagement", "", "engagement name (interactive picker if omitted and this folder has no marker yet; see .redactproxy-engagement)")
 	dataDir := fs.String("data-dir", "", "base directory for engagement data (default: $HOME/.redactproxy)")
 	listen := fs.String("listen", defaultListenAddr, "address the proxy will listen on; used to pre-configure this folder's agent settings (Claude Code, OpenCode), must match what you actually start redactproxy with")
-	promptReminder := fs.Bool("prompt-reminder", false, "add the per-prompt reminder without asking: a Claude Code hook in this folder's settings that repeats a one-line reminder of the placeholder rules on every prompt. Helps in long sessions, where the CLAUDE.md note is far back in the conversation; costs about 60 words of input per prompt. Without this flag the wizard asks")
+	promptReminder := fs.Bool("prompt-reminder", false, "add the per-prompt reminder without asking: a Claude Code hook in this folder's settings that repeats a one-line reminder of the placeholder rules on every prompt. Helps in long sessions, where the CLAUDE.md note is far back in the conversation; adds about 60 words to each prompt. Without this flag the wizard asks")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -1295,8 +1295,8 @@ func offerPromptReminder(r *bufio.Reader, settingsPath string, wroteSettings, pr
 		fmt.Println()
 		fmt.Println("Optional: a per-prompt reminder. In a long session Claude can drift from the")
 		fmt.Println("CLAUDE.md note (retyping a placeholder wrongly, commenting on fake IP ranges).")
-		fmt.Println("This adds a one-line reminder of the rules to every prompt you send. It costs")
-		fmt.Println("about 60 words of input per prompt, and you can remove it from the settings later.")
+		fmt.Println("This adds a one-line reminder of the rules to every prompt you send. It adds")
+		fmt.Println("about 60 words to each prompt, and you can remove it from the settings later.")
 		if !promptYesNo(r, "Add the per-prompt reminder?", false) {
 			return
 		}

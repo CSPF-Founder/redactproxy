@@ -165,8 +165,8 @@ conversation every time, so a change applies to earlier turns too:
   other secrets found by their label that were already replaced: they stay
   hidden.
 
-A change, or an upgrade of redactproxy, also costs one prompt-cache miss.
-If requests start failing, start a new conversation.
+A change, or an upgrade of redactproxy, also means the provider's prompt
+cache is rebuilt once. If requests start failing, start a new conversation.
 
 ## `thinking` blocks
 

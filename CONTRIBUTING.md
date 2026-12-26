@@ -174,7 +174,7 @@ same commit.
    five-invariant sweep and streaming-safety coverage, since both are
    driven off the actual `Tokenize` path.
 
-A detector that fires on real-looking-but-innocent text costs users more
+A detector that fires on real-looking-but-innocent text does more harm
 than one that misses an edge case, so a new detector should come with
 false-positive cases in `internal/redact/pentest_corpus_test.go`
 alongside the positive ones.
