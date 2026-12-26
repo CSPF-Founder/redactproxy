@@ -313,10 +313,18 @@ field "metadata"; blocking rather than risking unredacted content reaching the m
 
 ## Speed
 
-You will not notice redactproxy in normal work. With real Claude Code,
-redactproxy's own work took about 11 ms per request, while the model took
-about 2 seconds to its first word.
+You will not notice redactproxy in normal work. This is the time it takes
+itself, measured with the requests of real sessions:
 
-Each text is checked once and then remembered, so long conversations stay
-fast. Even a new tool output of 1 MB, far more than agents normally send
-in one go, takes about 4 seconds, once.
+| | Request | Each piece of the reply |
+|---|---|---|
+| Claude Code | 26 ms | 0.4 ms |
+| OpenCode | 6 ms | 0.4 ms |
+
+The model takes seconds to answer. Each text is checked once and then
+remembered, so long conversations stay fast: a new message in a 200 KB
+conversation takes about 18 ms. A new tool output of 1 MB, far more than
+agents normally send in one go, takes a few seconds, once.
+
+These are medians from a mid-range laptop (6-core AMD Ryzen 5, SSD, Linux),
+plugged in, with nothing else heavy running. A faster machine takes less.
