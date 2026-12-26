@@ -136,7 +136,7 @@ func (e *Engine) viewDetections(text string, found scanned) []Detection {
 	}
 	view, at := found.view, found.at
 	dets := slices.Clone(found.viewDets)
-	dets = append(dets, e.outsideAllowed(e.knownValueDetections(view), dets, view)...)
+	dets = append(dets, e.outsideAllowed(outsideDomains(e.knownValueDetections(view), view), dets, view)...)
 	out := dets[:0]
 	for _, d := range dets {
 		start, end := at[d.Start], at[d.End]
@@ -181,7 +181,7 @@ func (e *Engine) allDetections(text string) ([]Detection, error) {
 // withKnown is allDetections for a text that was scanned already.
 func (e *Engine) withKnown(text string, found scanned) []Detection {
 	dets := slices.Clone(found.dets)
-	dets = append(dets, e.outsideAllowed(e.knownValueDetections(text), dets, text)...)
+	dets = append(dets, e.outsideAllowed(outsideDomains(e.knownValueDetections(text), text), dets, text)...)
 	viewDets := e.viewDetections(text, found)
 	if len(viewDets) == 0 {
 		return e.filterAllowed(dets, text)
@@ -228,6 +228,43 @@ func dropHidingAddress(dets, viewDets []Detection) []Detection {
 		out = append(out, d)
 	}
 	return out
+}
+
+// outsideDomains drops the known names of a client that are in a domain
+// written another way: "acmebank" in "DC=acmebank,DC=local" and in
+// "acmebank[.]local". The passes for those forms come later, and give the
+// whole domain the placeholder it has everywhere.
+func outsideDomains(known []Detection, text string) []Detection {
+	isName := func(d Detection) bool {
+		return d.Lookups[0].Type == tokenstore.EntityTenant || d.Lookups[0].Type == tokenstore.EntityWinDomain
+	}
+	if !slices.ContainsFunc(known, isName) {
+		return known
+	}
+	var domains []tokenstore.Span
+	if hasDotForm(text) {
+		for _, m := range escapedDotsRe.FindAllStringIndex(text, -1) {
+			if hasDotForm(text[m[0]:m[1]]) {
+				domains = append(domains, tokenstore.Span{Start: m[0], End: m[1]})
+			}
+		}
+	}
+	if hasLDAPName(text) {
+		for _, m := range ldapDomainRe.FindAllStringIndex(text, -1) {
+			if startsWord(text, m[0]) {
+				domains = append(domains, tokenstore.Span{Start: m[0], End: m[1]})
+			}
+		}
+	}
+	if len(domains) == 0 {
+		return known
+	}
+	slices.SortFunc(domains, func(a, b tokenstore.Span) int { return a.Start - b.Start })
+	return slices.DeleteFunc(known, func(d Detection) bool {
+		// Of either kind, one can hold it: the last or the one before.
+		i, _ := slices.BinarySearchFunc(domains, d.Start+1, func(s tokenstore.Span, start int) int { return s.Start - start })
+		return isName(d) && withinAny(d, domains[max(0, i-2):i])
+	})
 }
 
 // outsideAllowed drops the known names that are in a host or an address of
