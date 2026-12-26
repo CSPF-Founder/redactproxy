@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -109,13 +110,19 @@ type scanned struct {
 }
 
 func (e *Engine) scan(text string) (s scanned, err error) {
-	if s.dets, err = e.collectDetections(text); err != nil {
-		return s, err
-	}
-	if s.view, s.at, s.hasView = unescapedView(text); s.hasView {
-		s.viewDets, err = e.collectDetections(s.view)
-	}
-	return s, err
+	// Side by side: in a large text each takes a while.
+	var viewErr error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if s.view, s.at, s.hasView = unescapedView(text); s.hasView {
+			s.viewDets, viewErr = e.collectDetections(s.view)
+		}
+	}()
+	dets, err := e.collectDetections(text)
+	<-done
+	s.dets = dets
+	return s, errors.Join(err, viewErr)
 }
 
 // viewDetections returns the matches in text's unescaped view in text's own
