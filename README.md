@@ -111,7 +111,7 @@ Or from a clone, if you plan to change anything:
 ```bash
 git clone https://github.com/CSPF-Founder/redactproxy.git
 cd redactproxy
-make install        # builds into (go env GOPATH)/bin
+make install        # builds into $(go env GOPATH)/bin
 ```
 
 Check your shell can find it:
