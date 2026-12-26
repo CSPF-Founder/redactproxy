@@ -82,9 +82,6 @@ request, so the proxy can never be killed holding a token that isn't on
 disk. Everything minted in earlier runs is still there when you restart;
 only the request in flight is lost.
 
-This is also why minting a large batch of new values is slower than
-re-sending the same content: each value is its own committed write.
-
 ## One process per engagement
 
 `tokens.db` is a bbolt file, an embedded key-value database, and bbolt

@@ -13,6 +13,16 @@ back it puts the real ones in again. The model works with the fakes, not the
 real values they replace. Your tool calls still run against real
 infrastructure.
 
+**Why redactproxy:**
+
+- **Two-way:** commands run against the real targets
+- **Stable:** the model can see that hosts belong together and that a
+  password is reused
+- **Knows pentest tools:** finds passwords where netexec, Impacket, hydra,
+  mimikatz and others print them
+- **Fails closed:** a request it cannot check is refused
+- **Free and open source**
+
 The proxy rewrites API traffic and nothing else: it adds no prompts and
 restricts no tools. The setup wizard is separate and optional. It points
 the agent at the proxy, adds settings that stop it sending data around the proxy,

@@ -236,9 +236,9 @@ First establish which kind of gap it is:
   [issue](https://github.com/CSPF-Founder/redactproxy/issues), and
   describe the shape of the value rather than the value itself.
 
-Then, regardless: a value that already reached the model stays in that
-conversation, and can be restated permanently in a `thinking` block that
-cannot be rewritten. **Start a new conversation.**
+Requests already sent cannot be recalled, so start a new conversation.
+Once the value is known, later requests hide it, also in earlier turns and
+in the model's reasoning.
 
 ## Something innocent is being redacted
 

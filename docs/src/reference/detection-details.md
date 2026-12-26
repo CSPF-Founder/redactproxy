@@ -1,6 +1,6 @@
 # Detection details
 
-The fine print behind [Coverage and limits](../security/gaps.md): what
+The exact rules behind [Coverage and limits](../security/gaps.md): what
 exactly is found, what is not, and what to do about it. Read that page
 first. To see what happens to your own data, run it through
 `redactproxy check`.
@@ -74,8 +74,9 @@ of its own.
 In a sentence ("the password is ...", "logged in with ...") and after
 `pass=`, a password is found if it looks like one: letters with digits or
 symbols. Once recognised it is hidden everywhere, also on its own and in
-earlier messages, unless it is under six characters or of one kind, such
-as `changeme`.
+earlier messages, unless it is under six characters, of one kind, such as
+`changeme`, an ordinary word or the name of a product (`Welcome`,
+`Zabbix`), or a name in code.
 
 ## Domains
 
@@ -165,9 +166,9 @@ your block list.
 Alone in a sentence, a login is hidden in that place. Both names are also
 hidden on their own once there is proof: a tool's login line, a label such
 as `User:`, a password or hash behind it, or a domain that is known or on
-your block list. Everyday words (`mark`) and names under four letters are
-not searched for. Names that are the same everywhere (`Administrator`, `NT AUTHORITY`) stay
-readable.
+your block list. Everyday words (`mark`), products (`veeam`) and names
+under four letters are not searched for. Names that are the same
+everywhere (`Administrator`, `NT AUTHORITY`) stay readable.
 
 Reserved documentation names and addresses are left alone on purpose. See
 [What is deliberately not detected](./categories.md#what-is-deliberately-not-detected).

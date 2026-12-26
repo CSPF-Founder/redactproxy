@@ -283,13 +283,10 @@ What follows from that:
   data, the whole piece becomes one placeholder. Decode other formats
   locally first: hex, compressed or encrypted data; see
   [Encoded data](./security/gaps.md#encoded-data).
-- **False positives happen.** The proxy inspects text and has no notion
-  of code structure, so something merely domain-shaped (`config.live`,
-  where `.live` is a real suffix) can occasionally get tokenized. Method
-  calls like `datetime.now()` and filename-like names like `server.py`
-  are recognized and left alone. The rest is harmless in operation,
-  since the real value is substituted back before anything executes,
-  and `rules allow` fixes it permanently.
+- **Code is mostly left alone.** `datetime.now()` and `server.py` stay as
+  they are. A name like `config.live` can be replaced; commands still
+  work, because the real value is put back, and `rules allow` fixes it for
+  good.
 
 ## Fail closed
 
@@ -318,12 +315,12 @@ itself, measured with the requests of real sessions:
 
 | | Request | Each piece of the reply |
 |---|---|---|
-| Claude Code | 26 ms | 0.4 ms |
+| Claude Code | 21 ms | 0.4 ms |
 | OpenCode | 6 ms | 0.4 ms |
 
 The model takes seconds to answer. Each text is checked once and then
 remembered, so long conversations stay fast: a new message in a 200 KB
-conversation takes about 18 ms. A new tool output of 1 MB, far more than
+conversation takes about 20 ms. A new tool output of 1 MB, far more than
 agents normally send in one go, takes a few seconds, once.
 
 Medians from a mid-range laptop (6-core AMD Ryzen 5, SSD, Linux).

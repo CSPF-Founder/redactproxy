@@ -235,11 +235,9 @@ own tooling rather than the client's.
 show` flags them with a warning for exactly that reason. Most
 engagements should leave all five enabled.
 
-`allowlist.third_party_saas` is the weakest judgment call of the five,
-since seeing a vendor domain does reveal something about the client's
-tech stack, just not the client's identity. It is a separate category so
-you can disable that one alone on an engagement where even tech-stack
-fingerprinting should stay hidden.
+`allowlist.third_party_saas` keeps vendor domains readable. They show part
+of the client's tech stack, not who the client is. Disable this category
+to hide them too.
 
 ## Attachments, images, video and audio
 

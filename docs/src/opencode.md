@@ -212,8 +212,9 @@ in the engagement folder's `AGENTS.md`, not the user-level
 `~/.config/opencode/AGENTS.md`, which loads for every OpenCode session on
 the machine.
 
-On the Messages API this file is part of the system prompt, which is not
-redacted, so keep client names out of it.
+On the Messages API this file is part of the system prompt. OpenCode's
+request is refused if the proxy finds sensitive data there, so keep client
+names out of it.
 
 ## Starting OpenCode
 

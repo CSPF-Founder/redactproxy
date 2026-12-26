@@ -64,10 +64,9 @@ reaches a third party, not to withhold anything from the operator.
    upstream. A vulnerability in Go's `net/http` or `crypto/tls` is
    treated as a finding about this tool, which is why `go.mod` pins a
    patch-level Go version and CI runs `govulncheck`.
-4. **Detection is regex-based, so coverage is shape-based.** Anything
-   without a recognizable shape needs a rule. This is the largest
-   assumption and the source of most entries in
-   [Coverage and limits](./gaps.md).
+4. **Detection goes by shape.** Values are found by their format, their
+   label or the tool that printed them. Names need a `rules block` entry;
+   see [Coverage and limits](./gaps.md).
 
 ## Design properties you can rely on
 
@@ -184,11 +183,15 @@ exactly, or with only letter case changed.
 | client name | 25 | 25 | 0 |
 | **Total** | 631 | 622 | 9 |
 
-Names of people, accounts and short hosts need a block rule and are not
-counted in these numbers.
+The values left were passwords without a label, and values partly blanked
+out in the report or written in an unusual format. These reports hold few
+secrets: passwords and keys are found by their label, their format or the
+tool that printed them (see
+[Detector categories](../reference/categories.md)).
 
-The 9 values left were passwords without a label, and values that were
-partly blanked out or written in an unusual format.
+Names of people, accounts and short hosts are not counted. Windows logins
+such as `ACMEBANK\jdoe` are found on their own; add the others with
+`rules block`.
 
 Five more public reports were chosen before they were tried, and nothing
 was changed because of them. There it hid 37 of 41 values: all 14 IP
@@ -199,9 +202,9 @@ written with brackets.
 The test used the default settings and block rules for the client: the
 main word of its name, any other form of it, and its domain. It covers the
 text of the reports, not their screenshots, and most of the values are IP
-addresses. The list of expected values is not published. Other data will
-give other results, and the best defence is to give the agent only the
-data it needs.
+addresses. The reports are public, so you can run them through
+`redactproxy check` yourself. Our list of expected values is not in the
+repository.
 
 | Report | Values | Hidden | Left |
 |---|---|---|---|

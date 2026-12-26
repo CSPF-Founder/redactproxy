@@ -13,7 +13,7 @@ infrastructure.
 
 Built for pentesters, consultants and anyone doing sensitive work who
 wants to use an AI coding agent without client or internal data reaching
-the model provider.
+the model provider. Free and open source.
 
 The agent runs netexec and nmap, and gets this output:
 
@@ -48,6 +48,9 @@ one organization, and that the login worked.
   everywhere with one placeholder, also in earlier messages
 - **Knows pentest tools:** finds passwords where netexec, Impacket,
   evil-winrm, curl, mysql, xfreerdp and sshpass print them
+- **Fast:** adds about 21 ms to a Claude Code request
+- **See it first:** `redactproxy check` shows a file as the provider would
+  see it
 - **Uses the sign-in you already have** with Claude Code
 - **Rules while you work:** a new rule applies within seconds
 - **Runs on your machine:** no telemetry, no sync, no cloud service

@@ -4,7 +4,7 @@
 
 redactproxy finds values by their shape, in the requests and replies of
 model API traffic. This page says what is covered, what to do before you
-start, and which limits to know about. The fine print is in
+start, and which limits to know about. The exact rules are in
 [Detection details](../reference/detection-details.md).
 
 ## What is covered
@@ -203,9 +203,11 @@ and your terminal keep the real values you saw on screen.
 Try `redactproxy check` on sample data first and see what it does with
 your kind of data. See also how it is [tested](./threat-model.md#how-it-is-tested).
 
-- **Missed:** some [passwords](../reference/detection-details.md#passwords),
-  and some [addresses in file names](../reference/detection-details.md#addresses-in-file-names-and-version-numbers)
-  until their network has been seen. Add what you know with
+- **[Passwords](../reference/detection-details.md#passwords):** found by
+  their label or by the tool that printed them. Ordinary words, such as
+  `password=changeme`, stay readable.
+- **[Addresses in some file names](../reference/detection-details.md#addresses-in-file-names-and-version-numbers):**
+  found once their network has been seen. Add what you know with
   `rules block`.
 - **Not detected:** national ID numbers other than Aadhaar, PAN and US
   social security numbers. Add a pattern with `rules block --regex` if your
