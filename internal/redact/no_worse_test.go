@@ -124,6 +124,8 @@ func anyWorse(before, now string) bool {
 }
 
 // intendedV100 reports whether word is sent on purpose where v1.0.0 hid it.
+// One more is not in these texts: MAC addresses in a row of 16 or more pairs,
+// as in a packet written in pairs. Such a row is nearly always a fingerprint.
 func intendedV100(text, word string) bool {
 	if strings.HasPrefix(word, "0025") && strings.Contains(text, ":0000:0025") {
 		return true // the last part of an IPv6 address is kept, "::25" in v1.0.0
