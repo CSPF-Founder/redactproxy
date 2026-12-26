@@ -65,7 +65,7 @@ func (o owners) put(kind needKind, name, real string) {
 // ownerOf returns the known value name belongs to.
 func (e *Engine) ownerOf(kind needKind, name string, inText owners) (string, bool) {
 	if kind == needUser {
-		if _, typ := e.known.current(e.store); typ[anyCase+name] == tokenstore.EntityWinUser {
+		if _, _, typ := e.known.current(e.store); typ[anyCase+name] == tokenstore.EntityWinUser {
 			return name, true
 		}
 		for _, spelling := range letterCases(name) {

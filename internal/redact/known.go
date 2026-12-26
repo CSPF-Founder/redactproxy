@@ -24,12 +24,11 @@ import (
 // turn on. Searching for every value already known closes that, and
 // gives each occurrence the token it already has.
 //
-// The search is one regexp alternation over the known values, rebuilt
-// only when the store's set changes.
+// The search looks each place of the text up in the sorted values (see
+// valueIndex), which are sorted again only when the store's set changes.
 type knownValues struct {
 	mu  sync.Mutex
 	ver uint64
-	re  *regexp.Regexp
 	typ map[string]tokenstore.EntityType
 	// order lists every eligible value in the order this type saw it
 	// arrive, with orderVer the store version it arrived at: never lower
@@ -39,6 +38,38 @@ type knownValues struct {
 	// See knownAddedSinceIn.
 	order    []string
 	orderVer []uint64
+	// exact finds the values as they are written, names those looked for in
+	// any letter case.
+	exact, names *valueIndex
+	// alts and inLinks keep what lookedFor and urlSpellings returned: with
+	// thousands of values known, one more is quick to add.
+	alts    map[typedValue]string
+	inLinks map[string][]string
+}
+
+type typedValue struct {
+	value string
+	typ   tokenstore.EntityType
+}
+
+// lookedFor returns what is looked for to find v everywhere, or "" if v is
+// left to the detectors.
+func lookedFor(v string, t tokenstore.EntityType) string {
+	switch t {
+	case tokenstore.EntityWinDomain, tokenstore.EntityWinUser:
+		// Windows takes any letter case. Each spelling that turns up has a
+		// placeholder of its own, so that it comes back as it was.
+		if isRareName(v) {
+			return anyCase + strings.ToLower(v)
+		}
+	case tokenstore.EntityTenant: // no everyday word; see withTenant
+		return anyCase + strings.ToLower(v)
+	default:
+		if knownValueEligible(v) && !isEverydayValue(v) {
+			return v
+		}
+	}
+	return ""
 }
 
 // knownValueMinLen and knownValueEligible keep this pass from turning a
@@ -74,31 +105,29 @@ func knownValueEligible(v string) bool {
 	return classes >= 2
 }
 
-func (k *knownValues) current(store *tokenstore.Store) (*regexp.Regexp, map[string]tokenstore.EntityType) {
+func (k *knownValues) current(store *tokenstore.Store) (exact, names *valueIndex, types map[string]tokenstore.EntityType) {
 	ver := store.LabelOnlyVersion()
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.typ != nil && k.ver == ver {
-		return k.re, k.typ
+		return k.exact, k.names, k.typ
 	}
 	values, ver := store.LabelOnlyValues()
+	if k.alts == nil {
+		k.alts, k.inLinks = map[typedValue]string{}, map[string][]string{}
+	}
 	typ := make(map[string]tokenstore.EntityType, len(values))
 	var alts []string
 	add := func(v string, t tokenstore.EntityType) {
-		eligible := knownValueEligible(v) && !isEverydayValue(v)
-		if t == tokenstore.EntityWinDomain || t == tokenstore.EntityWinUser {
-			// Windows takes any letter case. Each spelling that turns up has a
-			// placeholder of its own, so that it comes back as it was.
-			eligible = isRareName(v)
-			v = anyCase + strings.ToLower(v)
+		of := typedValue{v, t}
+		alt, ok := k.alts[of]
+		if !ok {
+			alt = lookedFor(v, t)
+			k.alts[of] = alt
 		}
-		if t == tokenstore.EntityTenant { // no everyday word; see withTenant
-			eligible = true
-			v = anyCase + strings.ToLower(v)
-		}
-		if _, ok := typ[v]; !ok && eligible {
-			typ[v] = t
-			alts = append(alts, v)
+		if _, ok := typ[alt]; !ok && alt != "" {
+			typ[alt] = t
+			alts = append(alts, alt)
 		}
 	}
 	for v, t := range values {
@@ -106,7 +135,12 @@ func (k *knownValues) current(store *tokenstore.Store) (*regexp.Regexp, map[stri
 		if t == tokenstore.EntityPassword {
 			// In a link a password is encoded. Each spelling has a
 			// placeholder of its own, so that it comes back as it was.
-			for _, other := range urlSpellings(v) {
+			others, ok := k.inLinks[v]
+			if !ok {
+				others = urlSpellings(v)
+				k.inLinks[v] = others
+			}
+			for _, other := range others {
 				add(other, t)
 			}
 		}
@@ -141,20 +175,6 @@ func (k *knownValues) current(store *tokenstore.Store) (*regexp.Regexp, map[stri
 			}
 		}
 	}
-	// Longest first, so a value that contains another wins the match.
-	slices.SortFunc(alts, func(a, b string) int { return len(b) - len(a) })
-	var re *regexp.Regexp
-	if len(alts) > 0 {
-		quoted := make([]string, len(alts))
-		for i, a := range alts {
-			if name, ok := strings.CutPrefix(a, anyCase); ok {
-				quoted[i] = "(?i:" + regexp.QuoteMeta(name) + ")"
-				continue
-			}
-			quoted[i] = regexp.QuoteMeta(a)
-		}
-		re = regexp.MustCompile(strings.Join(quoted, "|"))
-	}
 	// Appended when absent from the previous set, not only when never
 	// seen before. A removal between two calls is always observed: a text
 	// cached in between was tokenized, which calls current.
@@ -164,9 +184,28 @@ func (k *knownValues) current(store *tokenstore.Store) (*regexp.Regexp, map[stri
 			k.orderVer = append(k.orderVer, ver)
 		}
 	}
-	k.ver, k.re, k.typ = ver, re, typ
-	return re, typ
+	added := make(map[string]uint64, len(alts))
+	for i, v := range k.order {
+		added[v] = k.orderVer[i] // the last time counts
+	}
+	var asWritten, anyCased []string
+	folded := map[string]uint64{}
+	for _, a := range alts {
+		if name, ok := strings.CutPrefix(a, anyCase); ok {
+			name = foldCase(name).text
+			anyCased = append(anyCased, name)
+			folded[name] = max(folded[name], added[a])
+		} else {
+			asWritten = append(asWritten, a)
+		}
+	}
+	k.exact, k.names = newValueIndex(asWritten, added), newValueIndex(anyCased, folded)
+	k.ver, k.typ = ver, typ
+	return k.exact, k.names, typ
 }
+
+// fewNewValues are looked for one by one, which is quicker for so few.
+const fewNewValues = 16
 
 // knownAddedSinceIn reports whether text contains a value that became known
 // after store version since. Tokenize's output depends on the known
@@ -175,11 +214,14 @@ func (k *knownValues) current(store *tokenstore.Store) (*regexp.Regexp, map[stri
 // A plain substring test, looser than knownValueDetections' boundary
 // rules, so it can only send a text to a full rescan it did not need.
 func (e *Engine) knownAddedSinceIn(text string, since uint64) bool {
-	e.known.current(e.store)
+	exact, names, _ := e.known.current(e.store)
 	k := &e.known
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	i, _ := slices.BinarySearch(k.orderVer, since+1)
+	if len(k.order)-i > fewNewValues {
+		return exact.hasNewer(text, since) || names.hasNewer(foldCase(text).text, since)
+	}
 	lower := ""
 	for ; i < len(k.order); i++ {
 		if name, ok := strings.CutPrefix(k.order[i], anyCase); ok {
@@ -208,18 +250,37 @@ func typeOfKnown(typ map[string]tokenstore.EntityType, val string) tokenstore.En
 	return typ[anyCase+strings.ToLower(val)]
 }
 
+// knownMatches returns where text has a known value, from left to right and
+// of two at one place the longer one.
+func knownMatches(text string, exact, names *valueIndex) (out [][2]int) {
+	folded := foldCase(text)
+	for i := 0; i < len(folded.text); {
+		start := folded.origin(i)
+		end := start + exact.longest(text, start)
+		if n := names.longest(folded.text, i); n > 0 && start+n >= end {
+			end = folded.origin(i + n)
+		}
+		if end > start {
+			out = append(out, [2]int{start, end})
+		}
+		for i++; i < len(folded.text) && (folded.origin(i) < end || folded.origin(i) == start); i++ {
+		}
+	}
+	return out
+}
+
 // knownValueDetections returns a detection for every occurrence in text
 // of a known label-only value that stands on its own: not glued to a
 // letter or digit on a side where the value itself starts or ends with
 // one, so "Winter#2024x" is found in "is Winter#2024x." but not inside
 // "Winter#2024xyz".
 func (e *Engine) knownValueDetections(text string) []Detection {
-	re, typ := e.known.current(e.store)
-	if re == nil {
+	exact, names, typ := e.known.current(e.store)
+	if len(typ) == 0 {
 		return nil
 	}
 	var out []Detection
-	for _, loc := range re.FindAllStringIndex(text, -1) {
+	for _, loc := range knownMatches(text, exact, names) {
 		start, end := loc[0], loc[1]
 		val := text[start:end]
 		if first, _ := utf8.DecodeRuneInString(val); isWordRune(first) {
