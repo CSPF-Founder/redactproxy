@@ -30,6 +30,10 @@ type need struct {
 	orElse bool
 	// address is set on a name that has a mail host behind it.
 	address bool
+	// host is the dotted name around it, and hostAt where in it the match
+	// starts; see hostAround. In a host that is replaced it is a part of that.
+	host   string
+	hostAt int
 }
 
 // needKey starts a kept value that is a kind and a name.
@@ -156,6 +160,9 @@ func (e *Engine) settleNames(dets []Detection, known map[string]bool) (out []Det
 				kept = append(kept, key)
 			}
 		}
+		if found && d.need.host != "" && e.isInHiddenHost(d.need.host, d.need.hostAt, d.need.hostAt+d.End-d.Start) {
+			continue
+		}
 		if found || d.need.orElse {
 			out = append(out, d)
 		}
@@ -244,6 +251,10 @@ func mailNames(text string) (out []Detection) {
 			}
 			end++
 		}
+		if start == dot { // ".jane.roe": the name starts behind it
+			from = dot + 1
+			continue
+		}
 		from = max(end, dot+1)
 		if last == end-1 { // the end of a sentence
 			end, dots = last, dots-1
@@ -258,8 +269,41 @@ func mailNames(text string) (out []Detection) {
 		}
 		d := simpleDetection(start, end, written, tokenstore.EntityEmailLocal)
 		d.need = needMailOf(text, end, name)
+		d.need.host, d.need.hostAt = hostAround(text, start, end)
 		out = append(out, d)
 	}
+}
+
+// hostAround returns the dotted name text[start:end] is a part of if a dot next
+// to it is written another way, "jane.roe[.]acmebank[.]com", with plain dots,
+// and where in it that part starts. It may be a path as well: "jane.roe\.ssh".
+func hostAround(text string, start, end int) (host string, at int) {
+	if !dotFormBeforeRe.MatchString(text[max(0, start-5):start]) && !dotFormAfterRe.MatchString(text[end:]) {
+		return "", 0
+	}
+	from := max(0, start-256)
+	window := text[from:min(len(text), end+256)]
+	for _, m := range escapedDotsRe.FindAllStringIndex(window, -1) {
+		if m[0] <= start-from && end-from <= m[1] {
+			host, _ = splitDots(window[m[0]:m[1]])
+			before, _ := splitDots(window[m[0] : start-from])
+			return host, len(before)
+		}
+	}
+	return "", 0
+}
+
+// isInHiddenHost reports whether a domain is found in host that covers
+// host[start:end], so that the pass for such hosts will replace it.
+func (e *Engine) isInHiddenHost(host string, start, end int) bool {
+	dets, err := e.allDetections(host)
+	if err != nil {
+		return false
+	}
+	dets, _ = e.settle(e.filterAlreadyTokenized(dets, host), nil)
+	return slices.ContainsFunc(resolveOverlaps(dets), func(d Detection) bool {
+		return d.Lookups[0].Type == tokenstore.EntityDomain && d.Start < end && start < d.End
+	})
 }
 
 // needMailOf is the need of name, which ends at end.
@@ -270,11 +314,9 @@ func needMailOf(text string, end int, name string) *need {
 // standsAsName reports whether text[start:end] is no part of a longer name,
 // and not called or set.
 func standsAsName(text string, start, end int) bool {
-	if start > 0 && (isAlnumByte(text[start-1]) || strings.IndexByte("._-$~", text[start-1]) >= 0) {
+	dotFile := start > 1 && text[start-1] == '.' && (text[start-2] == '\\' || text[start-2] == '/') // "/home/.jane.roe"
+	if start > 0 && !dotFile && (isAlnumByte(text[start-1]) || strings.IndexByte("._-$~", text[start-1]) >= 0) {
 		return false
-	}
-	if dotFormBeforeRe.MatchString(text[max(0, start-5):start]) || dotFormAfterRe.MatchString(text[end:]) {
-		return false // in a host with its dots written another way
 	}
 	if end == len(text) {
 		return true
