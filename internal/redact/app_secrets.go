@@ -18,6 +18,62 @@ var (
 	machineKeyRe = regexp.MustCompile(`(?i)\b(?:validation|decryption)Key=["']([0-9a-f]{32,256})["']`)
 )
 
+// weakSecretRe is a secret of an application by a name in capitals, as in a
+// .env file. People choose these, so a weak one counts as well.
+var weakSecretRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_])((?:[A-Z0-9]+_)+SECRET(?:_KEY)?(?:_BASE)?|(?:[A-Z0-9]+_)*(?:JWT|SIGNING|ENCRYPTION|SESSION|COOKIE|HMAC|MASTER)_KEY)["']?[ \t]*(?:=>|[:=])[ \t]*(?:"([^"\s]{8,200})"|'([^'\s]{8,200})'|([^\s"'` + "`" + `;,&<>|]{8,200}))`)
+
+// secretNameRe is a variable that holds the name of a secret somewhere else.
+var secretNameRe = regexp.MustCompile(`(?:^|_)(?:TLS|SSL|K8S|KUBE|KUBERNETES|IMAGE|PULL|IMAGEPULL|SEALED|INGRESS|EXTERNAL|DOCKER|REGISTRY|CERT)_SECRET$`)
+
+// sampleSecretRe is what stands for a secret until one is filled in.
+var sampleSecretRe = regexp.MustCompile(`(?i)change[-_]?(?:me|this|it)|your[-_]|^your|example|sample|placeholder|replace|insert|todo|fixme|dummy|x{4}|^random|generate|_here$|-here$`)
+
+// callRe is a call in code: "getSecretV2()".
+var callRe = regexp.MustCompile(`^[A-Za-z_][\w.:]*\(.*\)[.;,]?$`)
+
+// isWeakSecret reports whether val, behind such a name, is a secret: it has a
+// digit or a symbol, and is no sample, no path and no name in code.
+func isWeakSecret(val string) bool {
+	if !isLiteralPassword(val) || isPasswordCode(val) || callRe.MatchString(val) || variableRe.MatchString(val) || isTemplateVar.MatchString(val) || sampleSecretRe.MatchString(val) ||
+		codeNumberedRe.MatchString(val) || isTypeName(val) || termRe.MatchString(val) || strings.Contains(val, "://") || strings.ContainsAny(val[:1], "$/.{%<(@-") ||
+		strings.HasPrefix(val, "arn:") || val == strings.ToUpper(val) && strings.Contains(val, "_") {
+		return false
+	}
+	for _, re := range noPasswordRes[:2] {
+		if re.MatchString(val) {
+			return false
+		}
+	}
+	return strings.ContainsFunc(val, unicode.IsLetter) && (strings.ContainsAny(val, "0123456789") || strongRe.MatchString(val))
+}
+
+func weakSecrets(text string) (out [][2]int) {
+	if !containsAny(text, "SECRET", "_KEY") {
+		return nil
+	}
+	for _, m := range weakSecretRe.FindAllStringSubmatchIndex(text, -1) {
+		if secretNameRe.MatchString(text[m[2]:m[3]]) {
+			continue
+		}
+		for g := 4; g < len(m); g += 2 {
+			if m[g] < 0 {
+				continue
+			}
+			start, end := m[g], m[g+1]
+			if g == 8 {
+				end = withoutBracket(text, start, valueEnd(text, start, end))
+				for end > start && (text[end-1] == '.' || strings.IndexByte("]}", text[end-1]) >= 0 && !strings.ContainsAny(text[start:end-1], "[{")) {
+					end--
+				}
+			}
+			if start < end && isWeakSecret(text[start:end]) && !isCodeName(text, start, end) {
+				out = append(out, [2]int{start, end})
+			}
+		}
+	}
+	return out
+}
+
 // codeNumberedRe is a name in code: "encryptionKey1024".
 var codeNumberedRe = regexp.MustCompile(`^[a-z]{2,}(?:[A-Z][a-z]{2,})+\d{0,4}$`)
 
@@ -80,6 +136,7 @@ func appSecrets(text string) (out [][2]int) {
 				out = append(out, [2]int{m[2], end})
 			}
 		}
+		out = append(out, weakSecrets(text)...)
 		for _, m := range machineKeyRe.FindAllStringSubmatchIndex(text, -1) {
 			out = append(out, [2]int{m[2], m[3]})
 		}
