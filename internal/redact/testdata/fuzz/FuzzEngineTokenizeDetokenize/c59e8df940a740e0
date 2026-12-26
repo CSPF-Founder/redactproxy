@@ -1,0 +1,2 @@
+go test fuzz v1
+string("dc01[.]acmebank[.]com.ABAA[@]acmebank[.]com 10[.]1[.]2[.]3")

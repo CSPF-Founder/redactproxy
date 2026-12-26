@@ -273,6 +273,9 @@ func standsAsName(text string, start, end int) bool {
 	if start > 0 && (isAlnumByte(text[start-1]) || strings.IndexByte("._-$~", text[start-1]) >= 0) {
 		return false
 	}
+	if dotFormBeforeRe.MatchString(text[max(0, start-5):start]) || dotFormAfterRe.MatchString(text[end:]) {
+		return false // in a host with its dots written another way
+	}
 	if end == len(text) {
 		return true
 	}
@@ -285,6 +288,11 @@ func standsAsName(text string, start, end int) bool {
 	rest := strings.TrimLeft(text[end:min(len(text), end+8)], " \t")
 	return rest == "" || rest[0] != '(' && rest[0] != '='
 }
+
+var (
+	dotFormBeforeRe = regexp.MustCompile(dotForms + `$`)
+	dotFormAfterRe  = regexp.MustCompile(`^(?:\\{1,2}\.|\[\.\]|\[dot\])[A-Za-z0-9]`)
+)
 
 // mailHostStartRe is the "@" of an address behind its name, also of one whose
 // host has no ending: "jane.roe@widgetcorp".
