@@ -20,13 +20,14 @@ var hostEndings = wordSet(`com net org edu gov mil int local corp lan internal i
 var brandEndings = wordSet(`io ai app dev co me tv cloud tech online site store shop bank xyz biz gg so sh ly to`)
 
 // casedCodeName returns the registrable part of a domain as it is written, if
-// it has capitals and may be a name in code, and "" if not.
+// it has capitals and may be a name in code, and "" if not. All in capitals it
+// is a host or a Kerberos realm.
 func casedCodeName(written, registrable, suffix string) string {
 	if len(written) < len(registrable) || strings.Contains(suffix, ".") || hostEndings[suffix] {
 		return ""
 	}
 	cased := written[len(written)-len(registrable):]
-	if written == strings.ToLower(written) || !strings.EqualFold(cased, registrable) || len(strings.ToLower(written)) != len(written) {
+	if written == strings.ToLower(written) || cased == strings.ToUpper(cased) || !strings.EqualFold(cased, registrable) || len(strings.ToLower(written)) != len(written) {
 		return ""
 	}
 	if ending := cased[len(cased)-len(suffix):]; brandEndings[suffix] && ending == suffix && isASCIIUpper(cased[0]) {

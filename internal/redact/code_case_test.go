@@ -10,7 +10,7 @@ import (
 // the letters it was written in.
 func TestDomain_NamesInCodeKeepTheirCase(t *testing.T) {
 	e, _ := newTestEngine(t)
-	for _, in := range []string{"const x = currentTarget.id;", "el.parentNode.re", "b.closeOnce.Do(func() {", "tok := Config.Info + config.Info + CONFIG.INFO", "x := flags.App; y := d.Dev", "Agda.Builtin.IO", `{"a":"currentTarget.id"}`, "42:const x = currentTarget.id;"} {
+	for _, in := range []string{"const x = currentTarget.id;", "el.parentNode.re", "b.closeOnce.Do(func() {", "tok := Config.Info + config.Info", "x := flags.App; y := d.Dev", "Agda.Builtin.IO", `{"a":"currentTarget.id"}`, "42:const x = currentTarget.id;"} {
 		out := mustTokenize(t, e, in)
 		if out == in {
 			t.Errorf("%q is sent", in)
@@ -26,7 +26,7 @@ func TestDomain_NamesInCodeKeepTheirCase(t *testing.T) {
 
 // All spellings of a host share one placeholder.
 func TestDomain_OnePlaceholderForAHost(t *testing.T) {
-	for _, spellings := range [][]string{{"acmebank.com", "AcmeBank.com", "ACMEBANK.COM", "acmeBank.Com"}, {"acmebank.co.in", "AcmeBank.co.in"}, {"acmebank.local", "ACMEBANK.LOCAL"}, {"acmebank.io", "AcmeBank.io"}, {"https://acmebank.id/x", "https://AcmeBank.id/x"}} {
+	for _, spellings := range [][]string{{"acmebank.com", "AcmeBank.com", "ACMEBANK.COM", "acmeBank.Com"}, {"acmebank.co.in", "AcmeBank.co.in"}, {"acmebank.local", "ACMEBANK.LOCAL"}, {"acmebank.io", "AcmeBank.io", "ACMEBANK.IO"}, {"ACMEBANK.ID", "acmebank.id"}, {"portal.acmebank.app", "PORTAL.ACMEBANK.APP"}, {"https://acmebank.id/x", "https://AcmeBank.id/x"}} {
 		e, _ := newTestEngine(t)
 		want := ""
 		for _, s := range spellings {
