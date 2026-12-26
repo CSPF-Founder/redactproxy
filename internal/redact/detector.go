@@ -2046,7 +2046,7 @@ func (intlPhoneDetector) Detect(text string) ([]Detection, error) {
 		if !ok {
 			continue
 		}
-		if writtenDateRe.MatchString(val) || plusIPv4Re.MatchString(val) {
+		if writtenDateRe.MatchString(val) || plusIPv4Re.MatchString(val) || strings.Contains(val, ".") && exponentRe.MatchString(text[loc[1]:]) {
 			continue
 		}
 		if (loc[0] == 0 || strings.IndexByte(" \t\n", text[loc[0]-1]) >= 0) && isSpacedAadhaar(val[1:]) {

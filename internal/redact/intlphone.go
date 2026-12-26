@@ -241,8 +241,8 @@ func parseIntlPhone(candidate string) (cc string, subscriber string, ok bool) {
 	// Without the trunk zero, which is not dialled from abroad.
 	digits := stripNonDigits(strings.Replace(candidate[1:], "(0)", "", 1))
 	cc, rest, ok := splitCallingCode(digits)
-	if !ok {
-		return "", "", false
+	if !ok || !strings.HasPrefix(candidate[1:], cc) {
+		return "", "", false // the second: "+3.57112053817521" is a decimal
 	}
 	rest = withoutTrunk(cc, rest)
 	least, most := nationalRange(cc)

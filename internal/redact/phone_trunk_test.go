@@ -55,6 +55,10 @@ func TestIntlPhone_WithTheZeroDialledAtHome(t *testing.T) {
 	checkTrunk("Italy", "+39 06 1234 5678", "+390612345678") // its zero belongs to the number
 }
 
+func TestIntlPhone_NotADecimal(t *testing.T) {
+	runLeakCases(t, same("+3.57112053817521e+05", "x +2.46008161864350e-01 y", "+9.95682457049144", "+91.9845012345e+02"))
+}
+
 func TestIntlPhone_BeforeOtherText(t *testing.T) {
 	runLeakCases(t, []leakCase{
 		{"a label", "Phone:+91 98450 12345Email: x", []string{"98450", "12345"}, []string{"Phone:+91 ", "Email: x"}},

@@ -196,6 +196,7 @@ func (e *Engine) detokenizeUSPhones(text string, dbg *debuglog.Logger) string {
 
 var (
 	writtenDateRe = regexp.MustCompile(`^\+(?:19|20)\d{2}(?:-[01]\d-[0-3]\d|[01]\d[0-3]\d(?:\D|$|[0-2]\d[0-5]\d))`)
+	exponentRe    = regexp.MustCompile(`^[eE][+-]?\d`) // of a decimal
 	plusIPv4Re    = regexp.MustCompile(`^\+\d{1,3}(?:\.\d{1,3}){2,}`)
 )
 
