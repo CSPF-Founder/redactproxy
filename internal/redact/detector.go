@@ -1774,6 +1774,9 @@ func countHexDigits(s string) int {
 
 type ipv6Detector struct{}
 
+// mappedHexRe is an IPv4 address in IPv6 notation, in hex.
+var mappedHexRe = regexp.MustCompile(`(?i)^::ffff:[0-9a-f]{1,4}:[0-9a-f]{1,4}$`)
+
 func (ipv6Detector) Detect(text string) ([]Detection, error) {
 	var out []Detection
 	for _, loc := range ipv6CandidateRe.FindAllStringIndex(text, -1) {
@@ -1802,7 +1805,7 @@ func (ipv6Detector) Detect(text string) ([]Detection, error) {
 		if countHexDigits(val) < minIPv6HexDigits {
 			continue // e.g. "::" or "d::": syntactically valid but far more likely a code/protocol separator than a real address
 		}
-		if strings.HasPrefix(val, "::") && loc[0] > 0 && isAlnumByte(text[loc[0]-1]) && !afterEscape(text, loc[0]) {
+		if strings.HasPrefix(val, "::") && !mappedHexRe.MatchString(val) && loc[0] > 0 && isAlnumByte(text[loc[0]-1]) && !afterEscape(text, loc[0]) {
 			continue // "backup.acme.local::1234": a name, and what follows it
 		}
 		if isPairGroups(val) {
