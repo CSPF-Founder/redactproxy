@@ -135,7 +135,7 @@ func isNumberList(text string, start, end int) bool {
 }
 
 // usPlaceholderRe is a US placeholder in any spelling.
-var usPlaceholderRe = regexp.MustCompile(`\(?\d{3}\)?[-. \t]?555[-. \t]?01\d{2}`)
+var usPlaceholderRe = regexp.MustCompile(`\(?\d{3}\)?(?:[-. \t]|\r?\n[ \t]*)?555(?:[-. \t]|\r?\n[ \t]*)?01\d{2}`)
 
 var usCodeEndRe = regexp.MustCompile(`(?i)(?:\+|%2B)1\.?$`)
 
@@ -201,7 +201,7 @@ var (
 
 // intlPlaceholderRe is an international placeholder in any spelling, and
 // maybe digits that follow it.
-var intlPlaceholderRe = regexp.MustCompile(`\+\d{1,3}(?:[ \t]?\(0\)[ \t]?|[ \t]\(|[ \t().-]?)5(?:\)[ \t]|[ \t().-]?)5(?:\)[ \t]|[ \t().-]?)5(?:(?:\)[ \t]|[ \t().-]?)\d){4,9}`)
+var intlPlaceholderRe = regexp.MustCompile(`\+\d{1,3}(?:[ \t]?\(0\)[ \t]?|[ \t]\(|[ \t().-]?)(?:(?:0[1468]?[45]?|80?|1)(?:\)[ \t]|[ \t().-]?))?5(?:\)[ \t]|[ \t().-]?)5(?:\)[ \t]|[ \t().-]?)5(?:(?:\)[ \t]|[ \t().-]?)\d){4,9}`)
 
 // detokenizeIntlPhones restores the numbers whose placeholder has as many
 // digits as they have. Shorter and older ones: detokenizeIntlPhoneTokens.
@@ -212,6 +212,9 @@ func (e *Engine) detokenizeIntlPhones(text string, dbg *debuglog.Logger) string 
 	return intlPlaceholderRe.ReplaceAllStringFunc(text, func(m string) string {
 		for end := len(m); end > 0; {
 			cc, national, ok := splitCallingCode(stripNonDigits(strings.Replace(m[:end], "(0)", "", 1)))
+			if i := strings.Index(national, "555"); i > 0 {
+				national = national[i:] // the trunk zero before it
+			}
 			if !ok || len(national) < 7 {
 				break
 			}

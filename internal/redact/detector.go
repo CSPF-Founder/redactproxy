@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -1868,11 +1869,35 @@ var phoneRe = regexp.MustCompile(`\b(?:\+1[-. \t]?)?\(?(?:\d{3}\)[-. \t]?|\d{3}[
 // which is group 1 and stays.
 var phoneExtensionRe = regexp.MustCompile(`(?:\b(?:\+1[-. \t]?)?\(?(?:\d{3}\)[-. \t]?|\d{3}[-. \t])\d{3}[-. \t]\d{4}|\+1\.\d{10}|\+1[2-9]\d{2}[2-9]\d{6})((?i:x|ext)\d{0,6})\b`)
 
+// phoneWrappedRe is one that a line break cuts in two: with its area code in
+// brackets (group 1), or written another way.
+var phoneWrappedRe = regexp.MustCompile(`((?:\+1[-. \t]?)?\(\d{3}\)|\+1[-. \t]?\d{3}[-. \t]?)(?:\r?\n[ \t]*\d{3}[-. \t]|[-. \t]?\d{3}[-.]?\r?\n[ \t]*)\d{4}\b|\b\d{3}(?:-?\r?\n[ \t]*\d{3}[-.]|[-.]\d{3}-?\r?\n[ \t]*)\d{4}\b`)
+
+// wrappedPhones finds the numbers cut in two by a line break. Lists of ports
+// look alike, so one without brackets or "+1" needs a word before it on its
+// line, and no usual port in it.
+func wrappedPhones(text string) (out [][]int) {
+	if !strings.Contains(text, "\n") {
+		return nil
+	}
+	for _, m := range phoneWrappedRe.FindAllStringSubmatchIndex(text, -1) {
+		if m[2] < 0 {
+			line := text[max(strings.LastIndexByte(text[:m[0]], '\n')+1, m[0]-200):m[0]]
+			groups := strings.FieldsFunc(text[m[0]:m[1]], func(r rune) bool { return r < '0' || r > '9' })
+			if !strings.ContainsFunc(line, unicode.IsLetter) || slices.ContainsFunc(groups, func(g string) bool { return listNumbers[g] }) {
+				continue
+			}
+		}
+		out = append(out, []int{m[0], m[1]})
+	}
+	return out
+}
+
 type phoneDetector struct{}
 
 func (phoneDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
-	locs := phoneRe.FindAllStringIndex(text, -1)
+	locs := append(phoneRe.FindAllStringIndex(text, -1), wrappedPhones(text)...)
 	if containsAny(text, "x", "X") {
 		for _, m := range phoneExtensionRe.FindAllStringSubmatchIndex(text, -1) {
 			locs = append(locs, []int{m[0], m[2]})

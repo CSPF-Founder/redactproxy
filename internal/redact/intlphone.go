@@ -127,29 +127,74 @@ var nationalLen = map[string][2]int{
 	"974": {8, 8}, "977": {8, 10},
 }
 
-// extensionRe is an extension right behind a number: "x12".
-var extensionRe = regexp.MustCompile(`^[xX]\d{0,6}(?:[^A-Za-z0-9]|$)`)
+// trunks are what is dialled before a number inside its country, where that
+// is not a "0". People write it behind the country code as well, where it
+// does not belong: "+52 1 55 1234 5678".
+var trunks = map[string][]string{"52": {"01", "044", "045", "1"}, "36": {"06"}, "7": {"8"}, "370": {"8"}, "373": {"8"}, "375": {"80", "8"}, "992": {"8"}, "993": {"8"}, "994": {"8"}, "998": {"8"}}
+
+// keepsZero are the countries where the first zero is part of the number.
+var keepsZero = map[string]bool{"39": true, "378": true}
+
+// nationalRange is how many digits a national number has.
+func nationalRange(cc string) (least, most int) {
+	if n, ok := nationalLen[cc]; ok {
+		return n[0], n[1]
+	}
+	return minNationalDigits, maxNationalDigits
+}
+
+// withoutTrunk returns a national number without what is dialled before it
+// inside its country: "09845012345" is "9845012345".
+func withoutTrunk(cc, national string) string {
+	least, most := nationalRange(cc)
+	for _, p := range trunks[cc] {
+		if rest, ok := strings.CutPrefix(national, p); ok && len(national) > most && len(rest) >= least && len(rest) <= most {
+			return rest
+		}
+	}
+	rest, ok := strings.CutPrefix(national, "0")
+	if !ok || keepsZero[cc] || len(rest) < least || nationalLen[cc][1] == 0 && len(national) <= most {
+		return national // the last: not known how long it is
+	}
+	return rest
+}
+
+var (
+	// extensionRe is an extension right behind a number: "x12".
+	extensionRe = regexp.MustCompile(`^[xX]\d{1,6}(?:[^A-Za-z0-9]|$)`)
+	// unitRe is what makes the last digits a count of something else: "2x",
+	// "3rd", "10ms", or a time or an address: "10:30".
+	unitRe = regexp.MustCompile(`^(?:\d{1,3}[A-Za-z]{1,2}(?:[^A-Za-z0-9]|$)|\d{1,4}:[0-9a-fA-F])`)
+)
 
 // intlPhoneEnd returns where the number that starts at start ends, given
 // where the candidate does. The candidate takes in whatever digits follow:
 // a count, a date, the start of an address.
 func intlPhoneEnd(text string, start, end int) int {
+	fits := func(end int) (ok, tooLong bool) {
+		cc, national, ok := splitCallingCode(stripNonDigits(strings.Replace(text[start:end], "(0)", "", 1)))
+		if !ok {
+			return false, false
+		}
+		national = withoutTrunk(cc, national)
+		least, most := nationalRange(cc)
+		return len(national) >= least && len(national) <= most, len(national) > most
+	}
 	for {
 		val := text[start:end]
 		sep := strings.LastIndexAny(val, " \t().-")
 		if sep <= 0 {
 			return end // one run of digits, nothing to cut at
 		}
-		cc, national, ok := splitCallingCode(stripNonDigits(strings.Replace(val, "(0)", "", 1)))
-		most := nationalLen[cc][1]
-		cut := ok && most > 0 && len(national) > most
-		if end < len(text) && isAlnumByte(text[end]) && !extensionRe.MatchString(text[end:]) || end+1 < len(text) && text[end] == ':' && isAlnumByte(text[end+1]) {
-			cut = true // the last digits are the start of something else
+		shorter := start + len(strings.TrimRight(val[:sep], " \t().-"))
+		_, cut := fits(end)
+		if !cut && unitRe.MatchString(text[start+sep+1:]) && !extensionRe.MatchString(text[end:]) {
+			cut, _ = fits(shorter) // the last digits are the start of something else
 		}
 		if !cut {
 			return end
 		}
-		end = start + len(strings.TrimRight(val[:sep], " \t().-"))
+		end = shorter
 	}
 }
 
@@ -168,12 +213,10 @@ func parseIntlPhone(candidate string) (cc string, subscriber string, ok bool) {
 	if !ok {
 		return "", "", false
 	}
-	least, most := minNationalDigits, maxNationalDigits
-	if n, ok := nationalLen[cc]; ok {
-		least, most = n[0], n[1]
-		if cc == "49" && rest[0] == '1' {
-			least = 10 // a mobile number
-		}
+	rest = withoutTrunk(cc, rest)
+	least, most := nationalRange(cc)
+	if cc == "49" && rest[0] == '1' {
+		least = 10 // a mobile number
 	}
 	if len(rest) < least || len(rest) > most {
 		return "", "", false
