@@ -18,8 +18,8 @@ import (
 )
 
 // TestNoWorseThanV100 holds this version to what v1.0.0 hid: the same
-// generated texts, every kind of value between different neighbours, in
-// quotes and in escapes. testdata/v1.0.0-hidden.gz has, for each text, the
+// generated texts, every kind of value in many spellings between different
+// neighbours, in quotes, in escapes and cut by a line break. testdata/v1.0.0-hidden.gz has, for each text, the
 // words v1.0.0 did not send. Each must be hidden now as well, or be one of
 // intendedV100.
 //
@@ -125,12 +125,18 @@ func anyWorse(before, now string) bool {
 
 // intendedV100 reports whether word is sent on purpose where v1.0.0 hid it.
 func intendedV100(text, word string) bool {
+	if strings.HasPrefix(word, "0025") && strings.Contains(text, ":0000:0025") {
+		return true // the last part of an IPv6 address is kept, "::25" in v1.0.0
+	}
 	switch word {
 	case "john", "smith", "backup", "root", "5432", "host", "HOST", "hostname", "files", "portal", "dc01", "corp":
 		// v1.0.0 replaced a whole login in a link, with its host. Now the
 		// password and the domain are, and the rest can be read: the user
 		// name, the port, the labels of the host, and names of variables.
 		return strings.Contains(text, "://")
+	case "Phone", "Host", "Email", "0000":
+		// What is joined to a value, and the zeros of an IPv6 placeholder.
+		return true
 	case "234567890124":
 		// Twelve digits alone are an account number or a time as often as
 		// an Aadhaar number. They need the word near them.
@@ -281,6 +287,46 @@ func compareTexts() (texts []string) {
 			b.WriteString(pick([]string{" ", "\n", ", ", "\t", "; "}))
 		}
 		texts = append(texts, b.String())
+	}
+	return append(texts, otherSpellings(values, passwords, labels)...)
+}
+
+// otherSpellings are further ways to write a value of each type, each of them
+// and the values above joined to a letter, a label, the number of a line or
+// the name of a file, and wrapped over a line.
+func otherSpellings(values [][]string, passwords, labels []string) (texts []string) {
+	more := [][]string{
+		{"+91-022-23456789", "+91-0484-2345678", "+91 09845012345", "+44 07911 123456", "+33 06 12 34 56 78", "+61 0412 345 678", "+971 050 123 4567", "+52 1 55 1234 5678", "+49 (0)30 901820", "+49 030 12345678", "+7 8 912 345 67 89", "+55 011 91234 5678", "+81 090 1234 5678", "+27 082 123 4567", "+39 06 1234 5678",
+			"+34 612 34 56 78", "+65 9123 4567", "+353 087 123 4567", "+880 01712 345678", "+92 0300 1234567", "+44.2079460958", "+1 (415) 732-2671", "(415)732-2671", "1 415 732 2671", "001 415 732 2671", "415.732.2671 x12", "+1415-732-2671", "+91(22)23456789", "+91 9845-012-345", "+36 06 30 123 4567", "+90 0532 123 45 67", "+86 138 0013 8000", "+254 0712 345678", "+234 0803 123 4567"},
+		{"10.20.4.011", "10.20.4.11/24", "10.20.4.11-20", "http://10.20.4.11:8080/x", "10.20.4.11.", "10.20.4.11,172.16.9.77", "169.254.10.20", "100.64.3.7"},
+		{"2A03:2880:F12F:83:FACE:B00C:1:25DE", "2a03:2880:f12f:83::25%eth0", "fd12:3456:789a:1::1", "::ffff:a14:40b", "2a03:2880:f12f:0083:0000:0000:0000:0025"},
+		{"0:50:56:b9:1c:7e", "005056b91c7e", "00.50.56.b9.1c.7e", "0050-56b9-1c7e"},
+		{"AcmeBank.com", "acmebank.co.in", "www.acmebank.com.", "acmebank.com/login", "http://acmebank.com:8080", "acmebank%2Ecom", "acmebank.corp", "ws01.acmebank.lan", "acmebank.bank", "DC=acmebank,DC=com", "_ldap._tcp.dc._msdcs.acmebank.local", "acmebank.com$", "@acmebank.com"},
+		{"<jane.roe@acmebank.com>", "mailto:jane.roe@acmebank.com", "Jane Roe <jroe@acmebank.com>", "jane.roe@acmebank.com.", "o'roe@acmebank.com", "jane.roe @acmebank.com", "JANE.ROE@ACMEBANK.COM", "jane-roe@acmebank.travel"},
+		{"2345-6789-0124", "aadhaar 234567890124", "ABCPK1234F.", "PAN:ABCPK1234F", "abcpk1234f"},
+		{"ASIA" + "Q7XRPLMN2VBTCD4E", "github_pat_" + "11ABCDEFG0a1B2c3D4e5F6g7_H8i9J0k1L2m3N4o5P6q7R8s9T0u1V2w3X4y5Z6a7B8c9D0e1F2g3H4i5J6", "Bearer a1B2c3D4e5F6g7H8i9J0k1L2", "Basic Ym9iOkhhcmJvciFMYW1wNDI=", "npm_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8", "hvs." + "CAESIJa1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6"},
+		{"Administrator:500:aad3b435b51404eeaad3b435b51404ee:8846f7eaee8fb117ad06bdd830b7586c:::", "jroe2:x:1000:1000:Jane:/home/jroe2:/bin/bash", "root:$6$abcdefgh$Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw12:19000:0:99999:7:::", "bob:$1$abcdefgh$Zm9vYmFyYmF6cXV4MTIzNA:19000::::::", "WEB01$:1105:aad3b435b51404eeaad3b435b51404ee:8846f7eaee8fb117ad06bdd830b7586c:::", "$krb5tgs$23$*svc$ACMEBANK.LOCAL$x/db01*$0123456789abcdef0123456789abcdef$0123456789abcdef0123456789abcdef0123456789abcdef"},
+	}
+	joined := []string{"%", "x%", "%x", "Phone:%Email: x", "Host%", "%Host", "ID%.", "%and", "to%now", "12:%", "12-%", "notes.txt:%", "loot/notes.txt:12:%", "./a/b.log-7-%", "12\t%", "  12\u2192%", "+%", "a=%;b", "(%)x", "%\n%", "x %\r\ny", "key:%", "\"%\"x", "7. %", "[%]x"}
+	for _, kind := range append(append([][]string{}, values...), more...) {
+		for _, v := range kind {
+			for _, form := range joined {
+				texts = append(texts, strings.ReplaceAll(form, "%", v))
+			}
+			for i, c := range v { // a line break in place of a separator, or behind it
+				if i > 0 && strings.ContainsRune(" -.:/@()", c) {
+					texts = append(texts, "Call "+v[:i]+"\n"+v[i+1:], "Call "+v[:i+1]+"\n"+v[i+1:]+" now", v[:i+1]+"\n  "+v[i+1:])
+				}
+			}
+		}
+	}
+	for _, l := range labels {
+		for _, p := range passwords {
+			line := strings.Replace(l, "%", p, 1)
+			for _, form := range []string{"12:%", "conf/app.env:12:%", "app.env-3-%", "x%", "%\r\nHost: x", "\t%", "# %"} {
+				texts = append(texts, strings.Replace(form, "%", line, 1))
+			}
+		}
 	}
 	return texts
 }
