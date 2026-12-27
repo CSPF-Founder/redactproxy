@@ -347,9 +347,13 @@ func LabelledType(et EntityType, label string) EntityType { return et + labelSep
 
 const labelSep = "~"
 
-// sized returns the token shape of a CardType, an IBANType or a LabelledType.
+// sized returns the token shape of a CardType, an IBANType, a LabelledType or
+// a KeyType.
 func (et EntityType) sized() (shape func() string, base EntityType, ok bool) {
 	if base, label, found := strings.Cut(string(et), labelSep); found {
+		if shape, ok := keyShape(EntityType(base), label); ok {
+			return shape, EntityType(base), true
+		}
 		if label != "" {
 			label += "-"
 		}
@@ -397,6 +401,11 @@ func AllEntityTypes() []EntityType {
 	out = append(out, EntityIPNetwork, EntityIPv6Network)
 	for et := range randomTokenShapes {
 		out = append(out, et)
+		for _, prefix := range keyPrefixes[et] {
+			if kind := KeyType(et, prefix+"x"); kind != et {
+				out = append(out, kind)
+			}
+		}
 	}
 	slices.Sort(out)
 	return out

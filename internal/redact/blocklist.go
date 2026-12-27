@@ -68,10 +68,11 @@ func (e *Engine) blockRules() (all blockDetector) {
 	return all
 }
 
-// typeToMint is lk's type with the label its placeholder is to show.
+// typeToMint is lk's type with what its placeholder is to show: the label, or
+// the prefix of a key.
 func (e *Engine) typeToMint(lk lookup) tokenstore.EntityType {
 	if lk.label == "" {
-		return lk.Type
+		return tokenstore.KeyType(lk.Type, lk.Real)
 	}
 	if _, ok := e.store.LookupToken(lk.Real); ok {
 		return lk.Type // it keeps the one it has

@@ -1249,6 +1249,20 @@ var tokenPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenAnthropicPrefix) + `[0-9a-f]{88}AA`),
 	regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(tokenstore.TokenRazorpayPrefix) + `[0-9a-f]{10}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenItsdangerousPrefix) + `[0-9a-f]{32}`),
+	// The other prefixes of a key; see tokenstore.KeyType. Each begins with
+	// fixed text, which is what makes the search quick.
+	regexp.MustCompile(`\bA(?:SIA|IDA|ROA|IPA|NPA|NVA|PKA)FAKE[0-9A-F]{12}`),
+	regexp.MustCompile(`\bgh[ousr]_FAKE[0-9a-f]{32}`),
+	regexp.MustCompile(`\bgithub_pat_FAKE[0-9a-f]{32}`),
+	regexp.MustCompile(`\bxox[par]-9999999999-9999999999-FAKE[0-9a-f]{8}`),
+	regexp.MustCompile(`\bsk_test_FAKE[0-9a-f]{16}`),
+	regexp.MustCompile(`\brk_(?:live|test)_FAKE[0-9a-f]{16}`),
+	regexp.MustCompile(`\bdo[or]_v1_FAKE[0-9a-f]{60}`),
+	regexp.MustCompile(`\bdckr_oat_FAKE[0-9a-f]{28}`),
+	regexp.MustCompile(`\bhvb\.FAKE[0-9a-f]{100}`),
+	regexp.MustCompile(`\bcf(?:ut|k)_FAKE[0-9a-f]{44}`),
+	regexp.MustCompile(`\bsk-(?:proj|svcacct|service)-FAKE[0-9a-f]{20}` + regexp.QuoteMeta(tokenstore.TokenOpenAIMarker) + `[0-9a-f]{20}`),
+	regexp.MustCompile(`\bsk-ant-admin01-FAKE[0-9a-f]{88}AA`),
 	// No leading boundary: a block rule matches inside a word ("acme" in
 	// "myacme"), so this tool itself writes the token glued to letters
 	// ("mytok-blocked-<hex>"), and with a boundary it was never restored.

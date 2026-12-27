@@ -135,6 +135,12 @@ key is useful; knowing which one is not.
 | Opaque bearer token | `tok-bearer-` |
 | PEM private key | `-----BEGIN REDACTED PRIVATE KEY-----` |
 
+A key with another prefix of the same vendor keeps that one, because it says
+what the key can do: `sk_test_FAKE` for a Stripe test key, `rk_live_FAKE` for
+a restricted one, `ASIAFAKE` for a temporary AWS key, `xoxp-…FAKE` for a Slack
+user token, `gho_FAKE` or `github_pat_FAKE` on GitHub, `sk-ant-admin01-FAKE`
+for an Anthropic admin key.
+
 `FAKE` is the anchor: `K` is not a valid hex digit, so `FAKE` can never
 appear inside a real random-hex secret. AWS
 in particular never allocates `FAKE` as the four characters after

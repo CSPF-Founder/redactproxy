@@ -369,7 +369,7 @@ func TestAWSAccessKey_AllDocumentedPrefixes(t *testing.T) {
 			if strings.Contains(out, real) {
 				t.Fatalf("real-shaped %s-prefixed key leaked: %q", prefix, out)
 			}
-			if !strings.Contains(out, "AKIAFAKE") {
+			if !strings.Contains(out, prefix+"FAKE") {
 				t.Fatalf("expected an AWS-key-shaped token in output, got %q", out)
 			}
 		})

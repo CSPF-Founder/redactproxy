@@ -148,7 +148,7 @@ func (d wholeMatchDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
 	for _, loc := range d.re.FindAllStringIndex(text, -1) {
 		val := text[loc[0]:loc[1]]
-		if strings.Contains(val, d.tokenMarker) {
+		if tokenstore.IsKeyPlaceholder(d.entity, val, d.tokenMarker) {
 			continue // already a token
 		}
 		out = append(out, simpleDetection(loc[0], loc[1], val, d.entity))
@@ -2589,7 +2589,7 @@ func (awsKeyDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
 	for _, loc := range awsKeyRe.FindAllStringIndex(text, -1) {
 		val := text[loc[0]:loc[1]]
-		if strings.HasPrefix(val, tokenstore.TokenAWSKeyPrefix) {
+		if tokenstore.IsKeyPlaceholder(tokenstore.EntityAWSKey, val, tokenstore.TokenAWSKeyPrefix) {
 			continue // already a token
 		}
 		out = append(out, simpleDetection(loc[0], loc[1], val, tokenstore.EntityAWSKey))
@@ -3509,8 +3509,8 @@ var gitlabTokenDetector = wholeMatchDetector{gitlabTokenRe, tokenstore.EntityGit
 // slackTokenRe covers all four Slack token sub-types (xoxb/xoxp/xoxa/
 // xoxr: bot/user/workspace-access/workspace-refresh) in one pattern,
 // since RE2 character classes make that a safe merge (the shapes are
-// otherwise identical) and this tool doesn't need to distinguish the
-// sub-type.
+// otherwise identical); the placeholder keeps the sub-type's prefix (see
+// tokenstore.KeyType).
 var slackTokenRe = regexp.MustCompile(`\bxox[bpar]-[0-9]{10,13}-[0-9]{10,13}[a-zA-Z0-9-]*\b`)
 
 var slackTokenDetector = wholeMatchDetector{slackTokenRe, tokenstore.EntitySlackToken, tokenstore.TokenSlackTokenPrefix}

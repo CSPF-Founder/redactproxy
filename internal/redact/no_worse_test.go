@@ -157,6 +157,9 @@ func intendedV100(text, word string) bool {
 	case "Phone", "Host", "Email", "0000":
 		// What is joined to a value, and the zeros of an IPv6 placeholder.
 		return true
+	case "github":
+		// The prefix of a key, which its placeholder shows; see KeyType.
+		return strings.Contains(text, "github_pat_")
 	case "234567890124":
 		// Twelve digits alone are an account number or a time as often as
 		// an Aadhaar number. They need the word near them.

@@ -99,7 +99,11 @@ func containsLiteral(text string, lit tokenLiteral) bool {
 // in text.
 func tokenPatternMask(text string) uint64 {
 	var mask uint64
+	fake := strings.Contains(text, "FAKE") // one search for the many with it
 	for i, lit := range tokenPatternLiterals {
+		if !fake && !lit.fold && strings.Contains(lit.text, "FAKE") {
+			continue
+		}
 		if containsLiteral(text, lit) {
 			mask |= 1 << i
 		}
