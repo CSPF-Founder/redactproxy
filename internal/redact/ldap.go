@@ -87,9 +87,17 @@ func (e *Engine) tokenizeLDAPNames(text string) (result string, kept []string, e
 		changed := strings.Split(out, ".")
 		b.WriteString(text[last:loc[0]])
 		last = loc[1]
-		if len(changed) != len(names) {
-			// Labels were folded into the placeholder because they give the
-			// name away: no component can stand for it.
+		// With fewer labels, some were folded into the placeholder because
+		// they give the name away: no component can stand for it.
+		opaque := len(changed) != len(names)
+		if !opaque {
+			changed, k, opaque, err = e.labelsAsWritten(run, names, changed, labels)
+			if err != nil {
+				return "", nil, err
+			}
+			kept = append(kept, k...)
+		}
+		if opaque {
 			whole, err := e.applyDetections(run, []Detection{labelledDetection(0, len(run), run, "domain")})
 			if err != nil {
 				return "", nil, err
@@ -107,11 +115,7 @@ func (e *Engine) tokenizeLDAPNames(text string) (result string, kept []string, e
 			if changed[i] == names[i] {
 				continue
 			}
-			label := changed[i]
-			if was := run[m[0]:m[1]]; was != strings.ToLower(was) && was == strings.ToUpper(was) {
-				label = strings.ToUpper(label) // restored in capitals
-			}
-			b.WriteString(run[at:m[0]] + label)
+			b.WriteString(run[at:m[0]] + changed[i])
 			at = m[1]
 		}
 		b.WriteString(run[at:])
@@ -121,6 +125,43 @@ func (e *Engine) tokenizeLDAPNames(text string) (result string, kept []string, e
 	}
 	b.WriteString(text[last:])
 	return b.String(), kept, nil
+}
+
+// labelsAsWritten returns changed, the labels of names with placeholders, for
+// the letter case they have in run. A domain's placeholder is written in
+// capitals for a label in capitals, and restored so. No other one is: a name
+// known as a Windows domain or at a provider has a placeholder for each
+// spelling, so that of the name as it is written is taken. opaque is set if
+// there is none.
+func (e *Engine) labelsAsWritten(run string, names, changed []string, at [][2]int) (out, kept []string, opaque bool, err error) {
+	out = slices.Clone(changed)
+	written := make([]string, len(names))
+	for i, m := range at {
+		written[i] = run[m[0]:m[1]]
+	}
+	var again []string // the labels of the name as it is written
+	for i, was := range written {
+		switch {
+		case changed[i] == names[i] || was == names[i]:
+		case ownDomainTokenLabelRe.MatchString(changed[i]):
+			if was == strings.ToUpper(was) {
+				out[i] = strings.ToUpper(changed[i])
+			}
+		default:
+			if again == nil {
+				text, k, err := e.tokenizeKept(strings.Join(written, "."))
+				if err != nil {
+					return nil, nil, false, err
+				}
+				again, kept = strings.Split(text, "."), k
+			}
+			if len(again) != len(names) || again[i] == was {
+				return nil, kept, true, nil
+			}
+			out[i] = again[i]
+		}
+	}
+	return out, kept, false, nil
 }
 
 // detokenizeLDAPNames restores a domain placeholder that is a component of
