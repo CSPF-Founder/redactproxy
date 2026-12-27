@@ -379,7 +379,7 @@ func linkLoginDetections(text string) (out []Detection) {
 		switch {
 		case host == "":
 		case isBareHost(host):
-			out = append(out, simpleDetection(l.host[0], l.host[1], host, tokenstore.EntityCustomBlock))
+			out = append(out, labelledDetection(l.host[0], l.host[1], host, "host"))
 		default:
 			// Behind a login "acmebank.in" is a host, and no file name.
 			lower := strings.ToLower(host)

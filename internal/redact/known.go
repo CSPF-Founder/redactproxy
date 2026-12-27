@@ -307,6 +307,9 @@ func (e *Engine) knownValueDetections(text string) []Detection {
 			}
 		}
 		d := simpleDetection(start, end, val, t)
+		if t == tokenstore.EntityTenant {
+			d.Lookups[0].label = tenantLabel
+		}
 		if t == tokenstore.EntityEmailLocal {
 			d.need = needMailOf(text, end, strings.ToLower(val))
 		}

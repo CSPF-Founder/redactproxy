@@ -328,3 +328,71 @@ func BenchmarkDetokenize_ManyBlocked(b *testing.B) {
 		e.Detokenize(sb.String())
 	}
 }
+
+// builtinLabelCases are texts in which the program itself replaces a value
+// that has no kind of placeholder of its own.
+var builtinLabelCases = []struct{ name, in, value, label string }{
+	{"tenant", "zorblax.com https://zorblax.sharepoint.com/sites/x", "zorblax", "tenant"},
+	{"host in a login link", "https://bob:Winter2024x@fileserver/x", "fileserver", "host"},
+	{"range", "nmap -sn 10.1.0-255.1-254", "10.1.0-255.1-254", "network"},
+	{"short MAC", "? at 0:50:56:0a:b:c on en0", "0:50:56:0a:b:c", "mac"},
+	{"folded LDAP domain", "DC=target-admin,DC=target-corp,DC=com", "DC=target-admin,DC=target-corp,DC=com", "domain"},
+	{"escaped number", "call +91%2098450%201234%35 now", "+91%2098450%201234%35", "number"},
+	{"escaped MAC", "ether 00:50:56%3aa1%3ab2%3a%633", "00:50:56%3aa1%3ab2%3a%633", "mac"},
+	{"base64", "data: aG9zdCBwb3J0YWwuYWNtZWNvcnAtZml4dHVyZS5jb20gaXM=", "aG9zdCBwb3J0YWwuYWNtZWNvcnAtZml4dHVyZS5jb20gaXM=", "encoded"},
+	{"escaped name", `target-admin\.target-corp[.]com`, `target-admin\.target-corp[.]com`, "host"},
+}
+
+func TestBuiltinLabels(t *testing.T) {
+	for _, c := range builtinLabelCases {
+		if !strings.Contains(c.in, c.value) {
+			t.Fatal(c.name)
+		}
+		// A new store, one of v1.0.0, and a block entry of the user for it.
+		for when, want := range map[string]string{
+			"new": "tok-blocked-" + c.label + `-[0-9a-f]{12}\b`, "v1.0.0": longBlocked, "entry": `tok-blocked-[0-9a-f]{12}\b`, "entry with a label": `tok-blocked-client-[0-9a-f]{12}\b`,
+		} {
+			store := openStoreWith(t)
+			if when == "v1.0.0" {
+				store = openStoreWith(t, storedValue{c.value, longBlocked, tokenstore.EntityCustomBlock})
+			}
+			var rules map[string]string
+			if strings.HasPrefix(when, "entry") {
+				rules = map[string]string{c.value: ""}
+			}
+			if when == "entry with a label" {
+				rules[c.value] = "client"
+			}
+			e := labelledEngine(store, rules)
+			out := mustTokenize(t, e, c.in)
+			if !regexp.MustCompile(want).MatchString(out) || strings.Contains(out, c.value) {
+				t.Errorf("%s, %s: sent as %q", c.name, when, out)
+			}
+			if back := e.Detokenize(out); back != c.in {
+				t.Errorf("%s, %s: %q came back as %q", c.name, when, c.in, back)
+			}
+			if again := mustTokenize(t, e, c.in); again != out {
+				t.Errorf("%s, %s: sent as %q, and then as %q", c.name, when, out, again)
+			}
+		}
+	}
+}
+
+// A client's name at a provider found again in capitals, and a --domain value
+// with dashes for its dots.
+func TestBuiltinLabels_OtherForms(t *testing.T) {
+	forced := map[string]bool{"acmecorp.com": true}
+	e := New(openStoreWith(t), append(FilterDetectors(DefaultCategorizedDetectorsWithForcedDomains(forced), nil), NewDomainBackstop(forced))...)
+	for in, want := range map[string]string{
+		"zorblax.com https://zorblax.sharepoint.com/x and ZORBLAX": `and tok-blocked-tenant-[0-9a-f]{12}$`,
+		"mx acmecorp-com.mail.protection.outlook.com":              `^mx tok-blocked-domain-[0-9a-f]{12}\.mail`,
+	} {
+		out := mustTokenize(t, e, in)
+		if !regexp.MustCompile(want).MatchString(out) {
+			t.Errorf("%q is sent as %q", in, out)
+		}
+		if back := e.Detokenize(out); back != in {
+			t.Errorf("%q came back as %q", in, back)
+		}
+	}
+}

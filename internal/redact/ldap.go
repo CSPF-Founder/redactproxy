@@ -90,7 +90,7 @@ func (e *Engine) tokenizeLDAPNames(text string) (result string, kept []string, e
 		if len(changed) != len(names) {
 			// Labels were folded into the placeholder because they give the
 			// name away: no component can stand for it.
-			whole, err := e.applyDetections(run, []Detection{simpleDetection(0, len(run), run, tokenstore.EntityCustomBlock)})
+			whole, err := e.applyDetections(run, []Detection{labelledDetection(0, len(run), run, "domain")})
 			if err != nil {
 				return "", nil, err
 			}

@@ -411,10 +411,12 @@ func withTenant(d Detection, parts domainParts) Detection {
 	return d
 }
 
+const tenantLabel = "tenant"
+
 // withTenantHidden returns d with name replaced in its subdomain.
 func (d Detection) withTenantHidden(name string) Detection {
 	n, format := len(d.Lookups), d.Format
-	d.Lookups = append(d.Lookups[:n:n], lookup{Real: name, Type: tokenstore.EntityTenant})
+	d.Lookups = append(d.Lookups[:n:n], lookup{Real: name, Type: tokenstore.EntityTenant, label: tenantLabel})
 	d.Format = func(tokens []string) string {
 		out := format(tokens[:n])
 		for from := strings.LastIndexByte(out, '@') + 1; ; {

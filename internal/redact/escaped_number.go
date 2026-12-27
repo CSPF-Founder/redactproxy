@@ -49,7 +49,11 @@ func (e *Engine) escapedNumber(d Detection, text, view string, at []int) Detecti
 		}
 	}
 	if !whole {
-		d.Lookups, d.Format = []lookup{{Real: written, Type: tokenstore.EntityCustomBlock}}, nil
+		label := "number"
+		if typ == tokenstore.EntityMAC {
+			label = "mac"
+		}
+		d.Lookups, d.Format = []lookup{{Real: written, Type: tokenstore.EntityCustomBlock, label: label}}, nil
 		return d
 	}
 	format := d.Format

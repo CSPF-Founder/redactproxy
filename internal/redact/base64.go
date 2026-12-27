@@ -8,8 +8,6 @@ import (
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
-
-	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
 )
 
 // Kubernetes secrets, config files piped through base64 and PowerShell's
@@ -560,7 +558,7 @@ func (e *Engine) addBase64(dets []Detection, text string) (out []Detection, kept
 	var own []Detection
 	for _, h := range hits {
 		for _, s := range h.run.spans() {
-			own = append(own, simpleDetection(s[0], s[1], text[s[0]:s[1]], tokenstore.EntityCustomBlock))
+			own = append(own, labelledDetection(s[0], s[1], text[s[0]:s[1]], "encoded"))
 		}
 	}
 	own = e.filterAlreadyTokenized(e.filterAllowed(own, text), text)

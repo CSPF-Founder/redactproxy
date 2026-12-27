@@ -1416,7 +1416,7 @@ func (e *Engine) tokenizeEscapedDots(text string) (string, []string, error) {
 		if real := e.Detokenize(m); !ok || !strings.EqualFold(e.Detokenize(escaped), real) {
 			// Something in it was found but would not come back the same
 			// this way. Replace the run as one opaque value, which does.
-			whole, err := e.applyDetections(m, []Detection{simpleDetection(0, len(m), real, tokenstore.EntityCustomBlock)})
+			whole, err := e.applyDetections(m, []Detection{labelledDetection(0, len(m), real, "host")})
 			if err != nil {
 				firstErr = err
 				return m

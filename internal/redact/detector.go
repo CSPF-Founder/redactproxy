@@ -109,6 +109,12 @@ func simpleDetection(start, end int, real string, typ tokenstore.EntityType) Det
 	return Detection{Start: start, End: end, Lookups: []lookup{{Real: real, Type: typ}}}
 }
 
+// labelledDetection is one for a value that has no type of its own; label
+// says in its placeholder what it is.
+func labelledDetection(start, end int, real, label string) Detection {
+	return Detection{Start: start, End: end, Lookups: []lookup{{Real: real, Type: tokenstore.EntityCustomBlock, label: label}}}
+}
+
 // wholeMatchDetector covers the shape most vendor-credential detectors
 // share exactly: one regex, whole match is the secret, fully opaque
 // (EntityXxx with no Format), skip anything that's already one of this
@@ -3279,7 +3285,7 @@ func shortMACs(text string) (out []Detection) {
 		d.Format = func(tokens []string) string { return writeMACLike(tokens[0], written) }
 		if writeMACLike(mac, written) != written {
 			// Only some zeros left out: it would not come back like that.
-			d.Lookups = append(d.Lookups, lookup{Real: written, Type: tokenstore.EntityCustomBlock})
+			d.Lookups = append(d.Lookups, lookup{Real: written, Type: tokenstore.EntityCustomBlock, label: "mac"})
 			d.Format = func(tokens []string) string { return tokens[1] }
 		}
 		// Digits alone may be a time or a ratio, letters alone a list.

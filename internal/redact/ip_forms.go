@@ -68,7 +68,7 @@ func ipv4Forms(text string) (out []Detection) {
 				ok = ok && valid && lo <= hi && hi <= 255
 			}
 			if ok {
-				out = append(out, simpleDetection(m[2], m[3], text[m[2]:m[3]], tokenstore.EntityCustomBlock))
+				out = append(out, labelledDetection(m[2], m[3], text[m[2]:m[3]], "network"))
 			}
 		}
 	}

@@ -2,6 +2,7 @@ package redact
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -22,18 +23,36 @@ import (
 // engagement needs redacted that no built-in detector covers (a
 // customer name variant, an internal project codename, ...).
 func NewBlockDetector(patterns []*regexp.Regexp) Detector {
-	return blockDetector{patterns: patterns}
+	return NewLabelledBlockDetector(patterns, nil)
 }
 
 // NewLabelledBlockDetector is NewBlockDetector with a label for each pattern,
 // which its placeholders show: "tok-blocked-name-<hex>". "" is for none.
 func NewLabelledBlockDetector(patterns []*regexp.Regexp, labels []string) Detector {
-	return blockDetector{patterns: patterns, labels: labels}
+	d := blockDetector{patterns: patterns, labels: labels}
+	for _, re := range patterns {
+		whole, err := regexp.Compile(`\A(?:` + re.String() + `)\z`)
+		if err != nil {
+			whole = nothingRe // too long with the ends added
+		}
+		d.whole = append(d.whole, whole)
+	}
+	return d
 }
+
+var nothingRe = regexp.MustCompile(`[^\x{0}-\x{10FFFF}]`)
 
 type blockDetector struct {
 	patterns []*regexp.Regexp
-	labels   []string // of the pattern with the same index; may be shorter
+	whole    []*regexp.Regexp // the same, for a text that is nothing else
+	labels   []string         // of the pattern with the same index; may be shorter
+}
+
+func (d blockDetector) label(i int) string {
+	if i < len(d.labels) {
+		return d.labels[i]
+	}
+	return ""
 }
 
 // blockRules returns the block entries of all active detectors.
@@ -42,6 +61,7 @@ func (e *Engine) blockRules() (all blockDetector) {
 		if bd, ok := d.(blockDetector); ok {
 			all.labels = append(all.labels, make([]string, len(all.patterns)-len(all.labels))...)
 			all.patterns = append(all.patterns, bd.patterns...)
+			all.whole = append(all.whole, bd.whole...)
 			all.labels = append(all.labels, bd.labels...)
 		}
 	}
@@ -56,12 +76,17 @@ func (e *Engine) typeToMint(lk lookup) tokenstore.EntityType {
 	if _, ok := e.store.LookupToken(lk.Real); ok {
 		return lk.Type // it keeps the one it has
 	}
-	for _, re := range e.blockRules().patterns {
-		if re.MatchString(lk.label) {
-			return tokenstore.LabelledType(lk.Type, "") // the label is to be hidden itself
+	rules, label := e.blockRules(), lk.label
+	if !lk.byRule {
+		// What the user says about the value goes first, also if it is nothing.
+		if i := slices.IndexFunc(rules.whole, func(re *regexp.Regexp) bool { return re.MatchString(lk.Real) }); i >= 0 {
+			label = rules.label(i)
 		}
 	}
-	return tokenstore.LabelledType(lk.Type, lk.label)
+	if slices.ContainsFunc(rules.patterns, func(re *regexp.Regexp) bool { return re.MatchString(label) }) {
+		label = "" // it is to be hidden itself
+	}
+	return tokenstore.LabelledType(lk.Type, label)
 }
 
 // invisibleChars are characters that show nothing but break a match: a
@@ -107,9 +132,7 @@ func (d blockDetector) Detect(text string) ([]Detection, error) {
 			}
 			det := simpleDetection(loc[0], loc[1], val, tokenstore.EntityCustomBlock)
 			det.Lookups[0].byRule = true
-			if i < len(d.labels) {
-				det.Lookups[0].label = d.labels[i]
-			}
+			det.Lookups[0].label = d.label(i)
 			out = append(out, det)
 		}
 	}
@@ -177,7 +200,7 @@ func (d domainBackstop) backstopDetections(text string) []Detection {
 				})
 				continue
 			}
-			out = append(out, simpleDetection(loc[0], loc[1], val, tokenstore.EntityCustomBlock))
+			out = append(out, labelledDetection(loc[0], loc[1], val, "domain"))
 		}
 	}
 	return out
