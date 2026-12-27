@@ -689,7 +689,7 @@ func (e *Engine) blockListSafetyPass(text string, open []tokenstore.Span) (strin
 	if len(dets) == 0 {
 		return text, nil
 	}
-	dets = resolveBlocked(dets, text) // in case two block patterns overlap each other
+	dets = e.resolveBlocked(dets, text) // in case two block patterns overlap each other
 	return e.applyDetections(text, dets)
 }
 
@@ -703,7 +703,7 @@ func (e *Engine) mainPass(text string, found scanned) (string, []string, []token
 	if err != nil {
 		return "", nil, nil, err
 	}
-	result, open, err := e.applyDetectionsOpen(text, resolveBlocked(dets, text))
+	result, open, err := e.applyDetectionsOpen(text, e.resolveBlocked(dets, text))
 	return result, append(kept, keptEncoded...), open, err
 }
 
@@ -735,7 +735,7 @@ func (e *Engine) domainBackstopPass(text string) (string, error) {
 	}
 	all, _ = e.settle(e.filterAlreadyTokenized(all, text), nil)
 	var cut []Detection
-	won := resolveBlocked(all, text)
+	won := e.resolveBlocked(all, text)
 	secrets := slices.DeleteFunc(slices.Clone(won), func(d Detection) bool { return isHostType(d.Lookups[0].Type) })
 	dets = slices.DeleteFunc(dets, func(d Detection) bool { return overlapsAny(secrets, d.Start, d.End) })
 	dets = resolveOverlaps(dets)
@@ -744,7 +744,7 @@ func (e *Engine) domainBackstopPass(text string) (string, error) {
 			cut = append(cut, d)
 		}
 	}
-	return e.applyDetections(text, resolveBlocked(append(dets, cut...), text))
+	return e.applyDetections(text, e.resolveBlocked(append(dets, cut...), text))
 }
 
 // cutEmailLocalRe finds "name@" directly followed by a domain token or a

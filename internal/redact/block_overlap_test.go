@@ -165,3 +165,94 @@ func TestBlockEntry_OverlapsRandom(t *testing.T) {
 		}
 	}
 }
+
+// A value replaced together with a block entry is known on its own as well,
+// as if it had been replaced alone.
+func TestBlockEntry_CutValueIsKnown(t *testing.T) {
+	for _, c := range []struct {
+		rule   string
+		texts  []string
+		hidden string // from the last text
+	}{
+		{"Acme Bank", []string{`password=Zorb77!Acme bank host ok; then try Zorb77!Acme`}, "Zorb77"},
+		{"Harlow Street", []string{`password: Harbor!Harlow Street 9`, `sshpass Harbor!Harlow`}, "Harbor"},
+		{"Harlow 10", []string{`Harlow 10.4.4.9`, `scan_10_4_4_7.txt`}, "10_4_4"},
+		{"com Quill", []string{`acmebank.cl`, `acmebank.onmicrosoft.com Quill`, `see acmebank`}, "acmebank"},
+		{"9 Harlow", []string{`10.4.4.9 Harlow`, `scan_10_4_4_7.txt`}, "10_4_4"},
+	} {
+		e := blockEngine(t, openStoreWith(t), [2]string{"", c.rule})
+		var sent string
+		for _, text := range c.texts {
+			var err error
+			if sent, err = e.Tokenize(text); err != nil {
+				t.Fatal(err)
+			}
+			if back := e.Detokenize(sent); back != text {
+				t.Errorf("%q came back as %q", text, back)
+			}
+		}
+		if strings.Contains(sent, c.hidden) {
+			t.Errorf("%q: %q sent as %q", c.rule, c.texts, sent)
+		}
+	}
+}
+
+// In a login the letter after the "\" is the user's, unless the entry goes on
+// behind the login.
+func TestBlockEntry_LoginAfterDomain(t *testing.T) {
+	hexRe := regexp.MustCompile(`[0-9a-f]{12,}`)
+	for _, c := range []struct{ rule, login, then, want string }{
+		{"harlow", `SMB 10.4.4.9 445 DC01 [+] ACMEBANK\tharlow:Zorb77!x (Pwn3d!)`, `user tharlow logged in`, `user account-<hex> logged in`},
+		{"quill", `SMB 10.4.4.9 445 DC01 [+] ACMEBANK\rquill:Zorb77!x (Pwn3d!)`, `ACMEBANK\rquill`, `addomain-<hex>\account-<hex>`},
+		{"smith", `-u 'ACMEBANK\nsmith'`, `{"t":"x\nSmith"}`, `{"t":"x\ntok-blocked-name-<hex>"}`},
+		{"maria quill", `-u 'ACMEBANK\nmaria'`, `ACMEBANK\nMaria Quill`, `addomain-<hex>\ntok-blocked-name-<hex>`},
+	} {
+		e := blockEngine(t, openStoreWith(t), [2]string{"name", c.rule})
+		first, err := e.Tokenize(c.login)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(first, `\account-`) {
+			t.Errorf("%q sent as %q", c.login, first)
+		}
+		sent, err := e.Tokenize(c.then)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := hexRe.ReplaceAllString(sent, "<hex>"); got != c.want {
+			t.Errorf("%q sent as %q, not %q", c.then, got, c.want)
+		}
+		if e.Detokenize(first) != c.login || e.Detokenize(sent) != c.then {
+			t.Errorf("%q or %q does not come back", c.login, c.then)
+		}
+	}
+}
+
+// A name for a later pass that holds a placeholder, or is allowed, is not
+// replaced with the entry that cuts it.
+func TestBlockEntry_CutsNameOfLaterPass(t *testing.T) {
+	for _, c := range []struct{ rule, before, text, back, want string }{
+		{"Quill vpn", `vpn[.]acmebank[.]com`, `Quill vpn[.]TOK[.]com`, `Quill vpn[.]acmebank[.]com`, ""},
+		{"Quill vpn", `vpn\.acmebank\.com`, `Quill vpn\.TOK\.com`, `Quill vpn\.acmebank\.com`, ""},
+		{"com Quill", `DC=acmebank,DC=com`, `DC=TOK,DC=com Quill`, `DC=acmebank,DC=com Quill`, ""},
+		{"com Quill", "", `see allowed[.]com Quill`, `see allowed[.]com Quill`, `see allowed[.]tok-blocked-<hex>`},
+	} {
+		e := blockEngine(t, openStoreWith(t), [2]string{"", c.rule})
+		e.SetAllowPatterns([]*regexp.Regexp{regexp.MustCompile(`(?i)^allowed\.com$`)})
+		before, err := e.Tokenize(c.before)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.Replace(c.text, "TOK", regexp.MustCompile(`tok[0-9a-f]{16}|$`).FindString(before), 1)
+		sent, err := e.Tokenize(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if back := e.Detokenize(sent); back != c.back {
+			t.Errorf("%q sent as %q, came back as %q", text, sent, back)
+		}
+		if got := regexp.MustCompile(`[0-9a-f]{12,}`).ReplaceAllString(sent, "<hex>"); c.want != "" && got != c.want {
+			t.Errorf("%q sent as %q", text, got)
+		}
+	}
+}

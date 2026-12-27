@@ -53,7 +53,7 @@ func (e *Engine) findIn(text string, established map[string]bool, encoded bool) 
 			}
 		}
 	}
-	dets = resolveBlocked(dets, text)
+	dets = e.resolveBlocked(dets, text)
 	var spans [][2]int
 	for _, d := range dets {
 		out = append(out, Found{Type: string(d.Lookups[0].Type), Value: text[d.Start:d.End]})
