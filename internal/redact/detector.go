@@ -346,6 +346,9 @@ func (emailDetector) Detect(text string) ([]Detection, error) {
 			start += n
 			localPart = localPart[n:]
 		}
+		if isKeyBeforeAt(text, start, cand.ToOrig(at)) {
+			continue // left to the key's detector and the domain's
+		}
 		lowerOrigWhole := lowerAddress(text[start:end])
 
 		if isConsumerMail[domainPart] {
@@ -386,6 +389,29 @@ func (emailDetector) Detect(text string) ([]Detection, error) {
 		}, dparts.subdomainPrefix), dparts))
 	}
 	return out, nil
+}
+
+// isKeyBeforeAt reports whether the name of an address, text[start:at], is the
+// key of a vendor in front of a host ("glpat-...@git.acme.com"). As a name it
+// would come back in small letters.
+func isKeyBeforeAt(text string, start, at int) bool {
+	if at-start < 16 || !strings.ContainsAny(text[start:at], "0123456789") {
+		return false
+	}
+	isKey := func(from int) bool {
+		val := text[from:at]
+		return tokenKind(val) != tokenstore.EntityBearerToken || jwtRe.FindString(val) == val || awsKeyRe.FindString(val) == val || bitbucketRe.FindString(val) == val
+	}
+	if start > 0 && text[start-1] == '\\' && strings.IndexByte("nrt", text[start]) >= 0 && isKey(start+1) {
+		return true // behind a line break written out
+	}
+	if start > 0 && text[start-1] == ':' { // a Telegram key has its number in front
+		number := strings.TrimRight(text[max(0, start-11):start-1], "0123456789")
+		if from := max(0, start-11) + len(number); isKey(from) {
+			return true
+		}
+	}
+	return isKey(start)
 }
 
 // --- domain / hostname (bare or embedded in a URL) ----------------------

@@ -78,3 +78,39 @@ func TestKeyEnd_LineOfDashes(t *testing.T) {
 		}
 	}
 }
+
+// A key right before "@" and a company's host is no name of an address, which
+// comes back in small letters.
+func TestKeyBeforeHost(t *testing.T) {
+	keys := []string{"glpat-" + keyChars[:19] + "-", "hf_" + keyChars[:36], "GOCSPX-" + keyChars[:28], "123456789:AA" + keyChars[:33], "npm_" + keyChars[:36],
+		"AIzaSy" + keyChars[:33], "eyJ" + keyChars[:20] + "." + keyChars[:30] + "." + keyChars[:63], "ATBB" + keyChars[:32]}
+	for _, k := range keyKinds {
+		if !strings.Contains(k.key, "whsec_") {
+			keys = append(keys, k.key)
+		}
+	}
+	for _, key := range keys {
+		for _, place := range []string{"%s@git.brightmoor.com", "git clone %s@git.brightmoor.com:x/y.git", "TOKEN=%s@git.brightmoor.com", `{"a":"%s@git.brightmoor.com"}`,
+			`a\n%s@brightmoor.com`, "<%s@git.brightmoor.com>", "%s@gmail.com"} {
+			e, _ := newTestEngine(t)
+			in := fmt.Sprintf(place, key)
+			out, err := e.Tokenize(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(out, key[len(key)-8:]) || strings.Contains(out, "brightmoor") {
+				t.Errorf("%q sent as %q", in, out)
+			}
+			if back := e.Detokenize(out); back != in {
+				t.Errorf("%q sent as %q, restored as %q", in, out, back)
+			}
+			if alone, _ := e.Tokenize(key); !strings.Contains(out, alone) {
+				t.Errorf("%q sent as %q, alone as %q", in, out, alone)
+			}
+		}
+	}
+	e, _ := newTestEngine(t) // still an address
+	if out, _ := e.Tokenize("Jane.Roe@git.brightmoor.com"); !strings.HasPrefix(out, "user-") {
+		t.Errorf("sent as %q", out)
+	}
+}
