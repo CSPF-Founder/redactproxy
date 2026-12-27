@@ -144,10 +144,38 @@ type wholeMatchDetector struct {
 	tokenMarker string
 }
 
+// keyEnd matches the last part of a key: min to max characters of class, or
+// any number from min if max is 0. A random one can end in "-", which is no
+// character of a word, so that \b does not match behind it.
+func keyEnd(class string, min, max int) string {
+	upTo := ""
+	if max > 0 {
+		upTo = strconv.Itoa(max - 1)
+	}
+	return class + `{` + strconv.Itoa(min-1) + `,` + upTo + `}(?:-|[A-Za-z0-9_]\b)`
+}
+
+// withoutLine returns a match of re without the line of dashes behind it,
+// which keyEnd takes for a part of the key, or "" if there is no key then.
+func withoutLine(re *regexp.Regexp, val string) string {
+	if !strings.HasSuffix(val, "---") {
+		return val
+	}
+	key := strings.TrimRight(val, "-")
+	if re.FindString(key) != key {
+		return ""
+	}
+	return key
+}
+
 func (d wholeMatchDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
 	for _, loc := range d.re.FindAllStringIndex(text, -1) {
-		val := text[loc[0]:loc[1]]
+		val := withoutLine(d.re, text[loc[0]:loc[1]])
+		if val == "" {
+			continue
+		}
+		loc[1] = loc[0] + len(val)
 		if tokenstore.IsKeyPlaceholder(d.entity, val, d.tokenMarker) {
 			continue // already a token
 		}
@@ -2122,7 +2150,7 @@ func (intlPhoneDetector) Detect(text string) ([]Detection, error) {
 
 // --- JWT -------------------------------------------------------------------
 
-var jwtRe = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`)
+var jwtRe = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.` + keyEnd(`[A-Za-z0-9_-]`, 10, 0))
 
 var jwtDetector = wholeMatchDetector{jwtRe, tokenstore.EntityJWT, tokenstore.TokenJWTPrefix}
 
@@ -2158,7 +2186,7 @@ var jwtDetector = wholeMatchDetector{jwtRe, tokenstore.EntityJWT, tokenstore.Tok
 // signature segments require a meaningful minimum length; requiring 10+
 // on all three (a generic "3 long segments" assumption) would miss the
 // real-world shape entirely.
-var itsdangerousRe = regexp.MustCompile(`(?i:csrf_token|csrftoken|session|itsdangerous)(?:.|[\n\r]){0,20}?\b([A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{4,10}\.[A-Za-z0-9_-]{15,})\b`)
+var itsdangerousRe = regexp.MustCompile(`(?i:csrf_token|csrftoken|session|itsdangerous)(?:.|[\n\r]){0,20}?\b([A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{4,10}\.` + keyEnd(`[A-Za-z0-9_-]`, 15, 0) + `)`)
 
 type itsdangerousDetector struct{}
 
@@ -2198,7 +2226,7 @@ func (itsdangerousDetector) Detect(text string) ([]Detection, error) {
 // JWT-shaped bearer tokens are deliberately left to jwtDetector instead of
 // being claimed here too, so each secret is redacted by exactly one
 // detector rather than two overlapping ones fighting over the same span.
-var bearerRe = regexp.MustCompile(`(?i)\bBearer[ \t]+([A-Za-z0-9_\-.~+/]{20,}={0,2})\b`)
+var bearerRe = regexp.MustCompile(`(?i)\bBearer[ \t]+([A-Za-z0-9_\-.~+/]{20,}={1,2}\b|` + keyEnd(`[A-Za-z0-9_\-.~+/]`, 20, 0) + `)`)
 
 // bareCredentialKeywordRe is a real leak found live: bearerRe alone only
 // catches a token framed as an HTTP Authorization header ("Bearer
@@ -2268,7 +2296,10 @@ var bearerRe = regexp.MustCompile(`(?i)\bBearer[ \t]+([A-Za-z0-9_\-.~+/]{20,}={0
 // API keys above. session_secret/session_key/cookie_secret are the
 // signing secret of Flask/Express/Rails sessions, and app_key Laravel's
 // encryption key, as written in .env files.
-var bareCredentialKeywordRe = regexp.MustCompile(`(?i:(?:^|[^a-z0-9])(?:api[ _-]?key|access[ _-]?token|auth[ _-]?token|secret[ _-]?key|client[ _-]?secret|client[ _-]?id|consumer[ _-]?(?:key|secret)|auth[ _-]?key|access[ _-]?key|api[ _-]?secret|session[ _-]?(?:secret|key)|cookie[ _-]?secret|app[ _-]?key)(?:$|[^a-z0-9]))(?:.|[\n\r]){0,200}?\b([A-Za-z0-9_-]{20,})\b`)
+var bareCredentialKeywordRe = regexp.MustCompile(`(?i:(?:^|[^a-z0-9])(?:api[ _-]?key|access[ _-]?token|auth[ _-]?token|secret[ _-]?key|client[ _-]?secret|client[ _-]?id|consumer[ _-]?(?:key|secret)|auth[ _-]?key|access[ _-]?key|api[ _-]?secret|session[ _-]?(?:secret|key)|cookie[ _-]?secret|app[ _-]?key)(?:$|[^a-z0-9]))(?:.|[\n\r]){0,200}?\b(` + keyEnd(`[A-Za-z0-9_-]`, 20, 0) + `)`)
+
+// labelledKeyRe is a value long enough for the two above.
+var labelledKeyRe = regexp.MustCompile(`^.{20,}$`)
 
 // bareCredentialAdjacentRe is bareCredentialKeywordRe's keyword list
 // with the value straight after the label ("secret_key: X",
@@ -2394,7 +2425,10 @@ func (bearerDetector) Detect(text string) ([]Detection, error) {
 		out = append(out, simpleDetection(start, end, val, tokenstore.EntityBearerToken))
 	}
 	for _, m := range bearerRe.FindAllStringSubmatchIndex(text, -1) {
-		claim(m[2], m[3]) // capture group 1: the token, not "Bearer "
+		// Capture group 1: the token, not "Bearer ".
+		if val := withoutLine(labelledKeyRe, text[m[2]:m[3]]); val != "" {
+			claim(m[2], m[2]+len(val))
+		}
 	}
 	for _, m := range basicAuthRe.FindAllStringSubmatchIndex(text, -1) {
 		if isBasicCredential(text[m[2]:m[3]]) {
@@ -2402,7 +2436,7 @@ func (bearerDetector) Detect(text string) ([]Detection, error) {
 		}
 	}
 	for _, m := range bareCredentialKeywordRe.FindAllStringSubmatchIndex(text, -1) {
-		start, end := m[2], m[3]
+		start, end := m[2], m[2]+len(withoutLine(labelledKeyRe, text[m[2]:m[3]]))
 		if !strings.ContainsAny(text[start:end], "0123456789") {
 			continue // no digit at all -- an ordinary identifier/slug/name, not a generated secret
 		}
@@ -3526,7 +3560,7 @@ var githubTokenDetector = wholeMatchDetector{githubTokenRe, tokenstore.EntityGit
 // group access token (glpat-), a deploy token (gldt-), a runner's (glrt-), a
 // trigger token (glptt-) and the others of GitLab's token overview. A newer one
 // is longer and ends in its version and checksum, behind a dot.
-var gitlabTokenRe = regexp.MustCompile(`\bgl(?:pat|dt|rtr?|cbt|jsrt|ptt|ft|imt|agent|oas|wt|soat|ffct|hcat)-[a-zA-Z0-9\-=_]{20,300}(?:\.[0-9a-z]{2}\.?[0-9a-z]{7})?\b`)
+var gitlabTokenRe = regexp.MustCompile(`\bgl(?:pat|dt|rtr?|cbt|jsrt|ptt|ft|imt|agent|oas|wt|soat|ffct|hcat)-(?:[a-zA-Z0-9\-=_]{20,300}\.[0-9a-z]{2}\.?[0-9a-z]{7}\b|` + keyEnd(`[a-zA-Z0-9\-=_]`, 20, 300) + `)`)
 
 var gitlabTokenDetector = gitlabDetector{wholeMatchDetector{gitlabTokenRe, tokenstore.EntityGitLabToken, tokenstore.TokenGitLabPrefix}}
 
@@ -3587,7 +3621,7 @@ var stripeKeyDetector = wholeMatchDetector{stripeKeyRe, tokenstore.EntityStripeK
 // googleAPIKeyRe matches the "AIzaSy"-prefixed key shape, used broadly
 // across Google Cloud API keys (not just Gemini/Generative Language API
 // keys, which is where this prefix is most commonly seen leaked).
-var googleAPIKeyRe = regexp.MustCompile(`\bAIzaSy[A-Za-z0-9_-]{33}\b`)
+var googleAPIKeyRe = regexp.MustCompile(`\bAIzaSy` + keyEnd(`[A-Za-z0-9_-]`, 33, 33))
 
 var googleAPIKeyDetector = wholeMatchDetector{googleAPIKeyRe, tokenstore.EntityGoogleAPIKey, tokenstore.TokenGoogleAPIKeyPrefix}
 
@@ -3606,7 +3640,7 @@ var twilioSIDRe = regexp.MustCompile(`\b(?:AC|SK)[0-9a-f]{32}\b`)
 
 var twilioSIDDetector = wholeMatchDetector{twilioSIDRe, tokenstore.EntityTwilioSID, tokenstore.TokenTwilioSIDPrefix}
 
-var sendGridKeyRe = regexp.MustCompile(`\bSG\.[\w-]{20,24}\.[\w-]{39,50}\b`)
+var sendGridKeyRe = regexp.MustCompile(`\bSG\.[\w-]{20,24}\.` + keyEnd(`[\w-]`, 39, 50))
 
 var sendGridKeyDetector = wholeMatchDetector{sendGridKeyRe, tokenstore.EntitySendGridKey, tokenstore.TokenSendGridPrefix}
 
@@ -3691,7 +3725,7 @@ var artifactoryRe = regexp.MustCompile(`\b(?:AKCp[a-zA-Z0-9]{69}|cmVmdGtu[A-Za-z
 
 var artifactoryDetector = wholeMatchDetector{artifactoryRe, tokenstore.EntityArtifactory, tokenstore.TokenArtifactoryPrefix}
 
-var dockerHubRe = regexp.MustCompile(`\b(?:dckr_pat_[a-zA-Z0-9_-]{27}|dckr_oat_[a-zA-Z0-9_-]{32})\b`)
+var dockerHubRe = regexp.MustCompile(`\b(?:dckr_pat_` + keyEnd(`[a-zA-Z0-9_-]`, 27, 27) + `|dckr_oat_` + keyEnd(`[a-zA-Z0-9_-]`, 32, 32) + `)`)
 
 var dockerHubDetector = wholeMatchDetector{dockerHubRe, tokenstore.EntityDockerHub, tokenstore.TokenDockerHubPrefix}
 
@@ -3722,14 +3756,14 @@ var bitbucketDetector = wholeMatchDetector{bitbucketRe, tokenstore.EntityBitbuck
 // shapes (hvs. service tokens, hvb. batch tokens). Deliberately excludes
 // the legacy "s." + 18-40 char form: "s." is far too short and common a
 // substring to safely anchor on.
-var vaultRe = regexp.MustCompile(`\bhv[sb]\.[A-Za-z0-9_.-]{50,300}\b`)
+var vaultRe = regexp.MustCompile(`\bhv[sb]\.` + keyEnd(`[A-Za-z0-9_.-]`, 50, 300))
 
 var vaultDetector = wholeMatchDetector{vaultRe, tokenstore.EntityVault, tokenstore.TokenVaultPrefix}
 
 // openAIRe requires the literal "T3BlbkFJ" infix (base64 of a fixed
 // byte sequence OpenAI always embeds), the distinctive anchor, not the
 // surrounding alnum runs.
-var openAIRe = regexp.MustCompile(`\bsk-(?:(?:proj|svcacct|service)-[A-Za-z0-9_-]+|[a-zA-Z0-9]+)T3BlbkFJ[A-Za-z0-9_-]+\b`)
+var openAIRe = regexp.MustCompile(`\bsk-(?:(?:proj|svcacct|service)-[A-Za-z0-9_-]+|[a-zA-Z0-9]+)T3BlbkFJ` + keyEnd(`[A-Za-z0-9_-]`, 1, 0))
 
 var openAIDetector = wholeMatchDetector{openAIRe, tokenstore.EntityOpenAI, tokenstore.TokenOpenAIPrefix}
 
@@ -3767,7 +3801,7 @@ var vendorKeyPatterns = []struct {
 	re   *regexp.Regexp
 }{
 	// Google OAuth client secret and access token.
-	{"google-oauth", regexp.MustCompile(`\bGOCSPX-[A-Za-z0-9_-]{28}\b`)},
+	{"google-oauth", regexp.MustCompile(`\bGOCSPX-` + keyEnd(`[A-Za-z0-9_-]`, 28, 28))},
 	{"google-oauth", regexp.MustCompile(`\bya29\.[A-Za-z0-9_-]{30,}`)},
 	// Hugging Face user access token.
 	{"huggingface", regexp.MustCompile(`\bhf_[A-Za-z0-9]{34,40}\b`)},
@@ -3780,9 +3814,9 @@ var vendorKeyPatterns = []struct {
 	// Slack app-level token (xox?- tokens have their own detector).
 	{"slack-app", regexp.MustCompile(`\bxapp-\d-[A-Z0-9]{8,}-\d{10,}-[A-Za-z0-9]{32,}\b`)},
 	// Telegram bot token: numeric bot id, then a 35-character secret.
-	{"telegram", regexp.MustCompile(`\b\d{8,10}:AA[A-Za-z0-9_-]{33}\b`)},
+	{"telegram", regexp.MustCompile(`\b\d{8,10}:AA` + keyEnd(`[A-Za-z0-9_-]`, 33, 33))},
 	// Discord bot token: base64 user id, timestamp, HMAC.
-	{"discord", regexp.MustCompile(`\b[MNO][A-Za-z0-9_-]{23,25}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,38}\b`)},
+	{"discord", regexp.MustCompile(`\b[MNO][A-Za-z0-9_-]{23,25}\.[A-Za-z0-9_-]{6}\.` + keyEnd(`[A-Za-z0-9_-]`, 27, 38))},
 	// Microsoft Entra (Azure AD) client secret.
 	{"entra", regexp.MustCompile(`(?:^|[^A-Za-z0-9_~.-])([A-Za-z0-9_~.-]{3}\dQ~[A-Za-z0-9_~.-]{31,34})(?:$|[^A-Za-z0-9_~.-])`)},
 	// Azure Storage shared access signature: the sig parameter is the
@@ -3825,8 +3859,12 @@ func (vendorKeyDetector) Detect(text string) ([]Detection, error) {
 				start, end = loc[2], loc[3]
 			}
 			val := text[start:end]
-			if strings.Contains(val, tokenstore.TokenBearerPrefix) {
-				continue // already a token
+			if len(loc) == 2 {
+				val = withoutLine(vendor.re, val)
+				end = start + len(val)
+			}
+			if val == "" || strings.Contains(val, tokenstore.TokenBearerPrefix) {
+				continue // no key, or already a token
 			}
 			d := simpleDetection(start, end, val, tokenstore.EntityBearerToken)
 			d.Lookups[0].label = vendor.kind
