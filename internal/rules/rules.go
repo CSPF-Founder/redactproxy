@@ -453,6 +453,10 @@ func (c *Config) Validate() error {
 
 var labelRe = regexp.MustCompile(`^[a-z]{2,20}$`)
 
+// CompanyLabel is the label of every name typed in the wizard, so it says
+// nothing about one of them, not even about "Boring Company Ltd".
+const CompanyLabel = "company"
+
 // CheckLabel reports what is wrong with label, in small letters, for the
 // block entry e: the placeholder would show the value, or no label.
 func CheckLabel(label string, e Entry) error {
@@ -469,7 +473,11 @@ func CheckLabel(label string, e Entry) error {
 	}
 	value := strings.ToLower(e.Value)
 	joined := letters(e.Value)
-	if strings.Contains(value, label) || !e.Regex && (strings.Contains(joined, label) || len(joined) > 2 && strings.Contains(label, joined)) || LabelMatches(label, e) {
+	shows := strings.Contains(value, label) || !e.Regex && (strings.Contains(joined, label) || len(joined) > 2 && strings.Contains(label, joined))
+	if label == CompanyLabel {
+		shows = joined == label
+	}
+	if shows || LabelMatches(label, e) {
 		return fmt.Errorf("the label %q gives away the blocked value %q: the label is sent to the provider. Say what the value is, such as name, address or zipcode", label, e.Value)
 	}
 	return nil

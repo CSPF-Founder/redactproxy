@@ -7,8 +7,8 @@ import (
 	"github.com/CSPF-Founder/redactproxy/internal/rules"
 )
 
-// The company's names say company in their placeholder, in both forms. A
-// name the label would give away has none.
+// The company's names say company in their placeholder, in both forms,
+// also a name with that word in it: every name typed here has the same label.
 func TestWizard_LabelsCompanyNames(t *testing.T) {
 	l := newLabelTest(t)
 	out := wizardRun(t, l, "Acme Bank\nZorblax\nBoring Company Ltd\n\nacmebank.com\n\ny\ny\n")
@@ -25,13 +25,25 @@ func TestWizard_LabelsCompanyNames(t *testing.T) {
 	for _, e := range l.config().Block {
 		got[e.Value] = e.Label
 	}
-	for value, label := range map[string]string{"Acme Bank": "company", "AcmeBank": "company", "Zorblax": "company", "Boring Company Ltd": "", "acmebank.com": ""} {
+	for value, label := range map[string]string{"Acme Bank": "company", "AcmeBank": "company", "Zorblax": "company", "Boring Company Ltd": "company", "acmebank.com": ""} {
 		if g, ok := got[value]; !ok || g != label {
 			t.Errorf("%q has the label %q (in the list: %v), not %q", value, g, ok, label)
 		}
 	}
 	if sent, _ := l.request("Acme Bank, AcmeBank"); strings.Count(sent, "tok-blocked-company-") != 2 {
 		t.Errorf("sent as %q", sent)
+	}
+}
+
+// The word company blocked by itself would be hidden in the label, so no name
+// has it.
+func TestWizard_NoCompanyLabelIfBlocked(t *testing.T) {
+	l := newLabelTest(t)
+	wizardRun(t, l, "Boring Company Ltd\nCompany\n\n\n")
+	for _, e := range l.config().Block {
+		if e.Label != "" {
+			t.Errorf("%+v", e)
+		}
 	}
 }
 

@@ -102,7 +102,7 @@ func runWizard(args []string) error {
 	total := 0
 	total += promptLines(reader, "Company name variations (legal name, abbreviations, product names, one per line, blank line to move on):", "wizard "+dateStr+", company name", false, &newEntries)
 	for i := range newEntries {
-		newEntries[i].Label = companyLabel
+		newEntries[i].Label = rules.CompanyLabel
 	}
 	fmt.Println("For people's names, addresses or other private text, run:")
 	fmt.Printf("  %s --label name \"Maria Quill\"\n\n", withOptions("redactproxy rules block --engagement "+shellWord(engagement), defaultListenAddr, *dataDir))
@@ -1493,11 +1493,8 @@ func promptLines(r *bufio.Reader, prompt, note string, isDomain bool, entries *[
 	return n
 }
 
-// companyLabel is the label of the company's names; see rules.Entry.Label.
-const companyLabel = "company"
-
 // dropUnfitLabels takes the label from each of entries whose value it would
-// give away ("Boring Company Ltd"), and from all if a block entry hides it.
+// give away, and from all if a block entry hides it.
 func dropUnfitLabels(entries, existing []rules.Entry) {
 	all := append(append([]rules.Entry(nil), existing...), entries...)
 	for i, e := range entries {
