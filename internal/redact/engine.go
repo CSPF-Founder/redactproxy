@@ -689,7 +689,7 @@ func (e *Engine) blockListSafetyPass(text string, open []tokenstore.Span) (strin
 	if len(dets) == 0 {
 		return text, nil
 	}
-	dets = resolveOverlaps(dets) // in case two block patterns overlap each other
+	dets = resolveBlocked(dets, text) // in case two block patterns overlap each other
 	return e.applyDetections(text, dets)
 }
 
@@ -703,7 +703,7 @@ func (e *Engine) mainPass(text string, found scanned) (string, []string, []token
 	if err != nil {
 		return "", nil, nil, err
 	}
-	result, open, err := e.applyDetectionsOpen(text, resolveOverlaps(dets))
+	result, open, err := e.applyDetectionsOpen(text, resolveBlocked(dets, text))
 	return result, append(kept, keptEncoded...), open, err
 }
 
@@ -734,9 +734,17 @@ func (e *Engine) domainBackstopPass(text string) (string, error) {
 		return "", err
 	}
 	all, _ = e.settle(e.filterAlreadyTokenized(all, text), nil)
-	secrets := slices.DeleteFunc(resolveOverlaps(all), func(d Detection) bool { return isHostType(d.Lookups[0].Type) })
+	var cut []Detection
+	won := resolveBlocked(all, text)
+	secrets := slices.DeleteFunc(slices.Clone(won), func(d Detection) bool { return isHostType(d.Lookups[0].Type) })
 	dets = slices.DeleteFunc(dets, func(d Detection) bool { return overlapsAny(secrets, d.Start, d.End) })
-	return e.applyDetections(text, resolveOverlaps(dets))
+	dets = resolveOverlaps(dets)
+	for _, d := range won { // a block entry cut by one goes with it, see resolveBlocked
+		if isBlocked(d) && slices.ContainsFunc(overlapping(dets, d.Start, d.End), func(k Detection) bool { return d.Start < k.Start || d.End > k.End }) {
+			cut = append(cut, d)
+		}
+	}
+	return e.applyDetections(text, resolveBlocked(append(dets, cut...), text))
 }
 
 // cutEmailLocalRe finds "name@" directly followed by a domain token or a
@@ -1069,7 +1077,8 @@ func withinAny(d Detection, spans []tokenstore.Span) bool {
 // start at the same or a later position (e.g. just the domain within
 // that email) without needing explicit per-detector priority.
 //
-// A block-list detection losing to an earlier-starting built-in one here
+// A block-list detection losing to a built-in one that covers it here (for
+// one that covers a part of it, see resolveBlocked)
 // is safe specifically because splitDomain (domainsplit.go) guarantees
 // the built-in domain detector's own substitution always replaces
 // whatever it identifies as the organization label in full; see

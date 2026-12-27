@@ -562,7 +562,9 @@ func (e *Engine) addBase64(dets []Detection, text string) (out []Detection, kept
 		}
 	}
 	own = e.filterAlreadyTokenized(e.filterAllowed(own, text), text)
-	return append(slices.DeleteFunc(dets, func(d Detection) bool { return overlapsAny(own, d.Start, d.End) }), own...), kept, nil
+	return append(slices.DeleteFunc(dets, func(d Detection) bool {
+		return !isBlocked(d) && overlapsAny(own, d.Start, d.End) // see resolveBlocked for one that is cut
+	}), own...), kept, nil
 }
 
 // overlapsAny reports whether [start, end) overlaps one of dets, which are
