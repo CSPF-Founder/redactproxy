@@ -146,6 +146,15 @@ func (s *allowSet) covers(d Detection, written string) bool {
 	return slices.ContainsFunc(s.own, func(re *regexp.Regexp) bool { return re.MatchString(written) })
 }
 
+// isNameType reports whether t is a name that is looked for by itself.
+func isNameType(t tokenstore.EntityType) bool {
+	switch t {
+	case tokenstore.EntityTenant, tokenstore.EntityWinDomain, tokenstore.EntityWinDomainForm, tokenstore.EntityWinUser, tokenstore.EntityWinUserForm:
+		return true
+	}
+	return false
+}
+
 // isHostType reports whether t is, or is written with, a host or address.
 func isHostType(t tokenstore.EntityType) bool {
 	switch t {
@@ -731,7 +740,8 @@ func (e *Engine) domainBackstopPass(text string) (string, error) {
 		return text, nil
 	}
 	// A password that has the domain in it is replaced whole, by the main
-	// pass. With the domain in it replaced, the rest of it would be left.
+	// pass. With the domain in it replaced, the rest of it would be left. A
+	// name inside the domain, known by itself, is none.
 	all, err := e.allDetections(text)
 	if err != nil {
 		return "", err
@@ -740,7 +750,11 @@ func (e *Engine) domainBackstopPass(text string) (string, error) {
 	var cut []Detection
 	won := e.resolveBlocked(all, text)
 	secrets := slices.DeleteFunc(slices.Clone(won), func(d Detection) bool { return isHostType(d.Lookups[0].Type) })
-	dets = slices.DeleteFunc(dets, func(d Detection) bool { return overlapsAny(secrets, d.Start, d.End) })
+	dets = slices.DeleteFunc(dets, func(d Detection) bool {
+		return slices.ContainsFunc(overlapping(secrets, d.Start, d.End), func(s Detection) bool {
+			return !isNameType(s.Lookups[0].Type) || s.Start < d.Start || s.End > d.End
+		})
+	})
 	dets = resolveOverlaps(dets)
 	for _, d := range won { // a block entry cut by one goes with it, see resolveBlocked
 		if isBlocked(d) && slices.ContainsFunc(overlapping(dets, d.Start, d.End), func(k Detection) bool { return d.Start < k.Start || d.End > k.End }) {

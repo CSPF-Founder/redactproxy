@@ -130,6 +130,20 @@ func (k *knownValues) current(store *tokenstore.Store) (exact, names *valueIndex
 			alts = append(alts, alt)
 		}
 	}
+	// A name can be known at a provider and as a Windows domain or user, in
+	// other letters. The first of these types counts, the one that is found
+	// in most places, so that the order of the map does not matter.
+	for _, first := range []tokenstore.EntityType{tokenstore.EntityTenant, tokenstore.EntityWinDomain} {
+		for v, t := range values {
+			if t != first {
+				continue
+			}
+			add(v, t)
+			if name, ok := strings.CutPrefix(k.alts[typedValue{v, t}], anyCase); ok && t == tokenstore.EntityWinDomain {
+				typ[loginDomain+name] = t
+			}
+		}
+	}
 	for v, t := range values {
 		add(v, t)
 		if t == tokenstore.EntityPassword {
@@ -242,6 +256,10 @@ func (e *Engine) knownAddedSinceIn(text string, since uint64) bool {
 // followed by the value in small letters.
 const anyCase = "\x00"
 
+// loginDomain, in front of a name in small letters, marks it as known as a
+// Windows domain, whatever else it is known as.
+const loginDomain = "\x00\x00"
+
 // typeOfKnown returns the type of val, which one of the known values matched.
 func typeOfKnown(typ map[string]tokenstore.EntityType, val string) tokenstore.EntityType {
 	if t, ok := typ[val]; ok {
@@ -298,7 +316,9 @@ func (e *Engine) knownValueDetections(text string) []Detection {
 			continue // a letter that folds to one of another alphabet
 		}
 		if t == tokenstore.EntityTenant && e.isAllowedTenant(strings.ToLower(val)) {
-			continue
+			if t = typ[loginDomain+strings.ToLower(val)]; t == "" {
+				continue
+			}
 		}
 		if t == tokenstore.EntityWinDomain || t == tokenstore.EntityWinUser || t == tokenstore.EntityEmailLocal {
 			// "jdoe" is not in "jdoe_x" or "x-jdoe".

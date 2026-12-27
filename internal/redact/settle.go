@@ -100,7 +100,7 @@ const domainKey = `\`
 // isKnownDomain reports whether name is known as a Windows domain, by more
 // than the form of a login, or as a block entry.
 func (e *Engine) isKnownDomain(name string) bool {
-	if _, _, typ := e.known.current(e.store); typ[anyCase+strings.ToLower(name)] == tokenstore.EntityWinDomain {
+	if _, _, typ := e.known.current(e.store); typ[loginDomain+strings.ToLower(name)] != "" {
 		return true
 	}
 	// An everyday word, which is not looked for, in its usual spellings.
