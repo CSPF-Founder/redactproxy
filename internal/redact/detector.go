@@ -3560,7 +3560,7 @@ var githubTokenDetector = wholeMatchDetector{githubTokenRe, tokenstore.EntityGit
 // group access token (glpat-), a deploy token (gldt-), a runner's (glrt-), a
 // trigger token (glptt-) and the others of GitLab's token overview. A newer one
 // is longer and ends in its version and checksum, behind a dot.
-var gitlabTokenRe = regexp.MustCompile(`\bgl(?:pat|dt|rtr?|cbt|jsrt|ptt|ft|imt|agent|oas|wt|soat|ffct|hcat)-(?:[a-zA-Z0-9\-=_]{20,300}\.[0-9a-z]{2}\.?[0-9a-z]{7}\b|` + keyEnd(`[a-zA-Z0-9\-=_]`, 20, 300) + `)`)
+var gitlabTokenRe = regexp.MustCompile(`\bgl(?:pat|dt|rtr?|cbt|jsrt|ptt|ft|imt|agent|oas|wt|soat|ffct|hcat)-(?:[a-zA-Z0-9\-=_]{20,300}\.(?:[0-9a-z]{2}\.)?[0-9a-z]{9}\b|` + keyEnd(`[a-zA-Z0-9\-=_]`, 20, 300) + `)`)
 
 var gitlabTokenDetector = gitlabDetector{wholeMatchDetector{gitlabTokenRe, tokenstore.EntityGitLabToken, tokenstore.TokenGitLabPrefix}}
 

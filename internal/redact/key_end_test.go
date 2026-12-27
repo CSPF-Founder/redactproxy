@@ -51,6 +51,16 @@ func TestKeyEndsInDash(t *testing.T) {
 	}
 }
 
+// A newer GitLab token ends in its version, the length and a checksum.
+func TestKeyEnd_GitLabChecksum(t *testing.T) {
+	for _, end := range []string{".01.0w1q7x2ab", ".0w1q7x2ab"} {
+		for _, prefix := range []string{"glpat-", "glrt-t1_", "gldt-"} {
+			checkKeyHidden(t, "", prefix+keyChars[:44]+end)
+			checkKeyHidden(t, "", prefix+keyChars[:43]+"-"+end)
+		}
+	}
+}
+
 // A line of dashes is no key, nor part of the key before it.
 func TestKeyEnd_LineOfDashes(t *testing.T) {
 	line := strings.Repeat("-", 40)
