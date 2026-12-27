@@ -369,7 +369,7 @@ func TestAWSAccessKey_AllDocumentedPrefixes(t *testing.T) {
 			if strings.Contains(out, real) {
 				t.Fatalf("real-shaped %s-prefixed key leaked: %q", prefix, out)
 			}
-			if !strings.Contains(out, "AKIAFAKE") {
+			if !strings.Contains(out, prefix+"FAKE") {
 				t.Fatalf("expected an AWS-key-shaped token in output, got %q", out)
 			}
 		})
@@ -527,19 +527,14 @@ func TestIntlPhone_PreservesCountryCode(t *testing.T) {
 	if strings.Contains(out, "98123") || strings.Contains(out, "7946") {
 		t.Fatalf("real subscriber digits leaked: %q", out)
 	}
-	if !strings.Contains(out, "+91-555-") {
+	if !strings.Contains(out, "+91 555") {
 		t.Fatalf("expected the real India country code (+91) preserved, got %q", out)
 	}
-	if !strings.Contains(out, "+44-555-") {
+	if !strings.Contains(out, "+44 55") {
 		t.Fatalf("expected the real UK country code (+44) preserved, got %q", out)
 	}
-	// Detokenize restores the canonical E.164 form, not the original
-	// human spacing, a deliberate tradeoff; see intlPhoneDetector's doc
-	// comment (the store key has to be format-invariant for dedup, so
-	// the restored value is whatever was stored under that key).
-	back := e.Detokenize(out)
-	if !strings.Contains(back, "+919812345678") || !strings.Contains(back, "+442079460958") {
-		t.Fatalf("expected canonical E.164 numbers restored, got %q", back)
+	if back := e.Detokenize(out); back != in {
+		t.Fatalf("restored to %q", back)
 	}
 }
 
@@ -554,11 +549,11 @@ func TestIntlPhone_ConsistentAcrossTwoCalls(t *testing.T) {
 		t.Fatal(err)
 	}
 	extract := func(s string) string {
-		i := strings.Index(s, "+91-555-")
+		i := strings.Index(s, "+91 555")
 		if i == -1 {
 			t.Fatalf("no intl phone token found in %q", s)
 		}
-		return s[i : i+12]
+		return s[i : i+15]
 	}
 	if extract(first) != extract(second) {
 		t.Fatalf("same real number got different tokens across calls: %q vs %q", first, second)
@@ -611,7 +606,7 @@ func TestIntlPhone_OwnTokenIsNotReTokenized(t *testing.T) {
 	if again != out {
 		t.Fatalf("re-tokenizing already-tokenized text changed it:\n  first:  %q\n  second: %q", out, again)
 	}
-	if back := e.Detokenize(again); !strings.Contains(back, "+919812345678") {
+	if back := e.Detokenize(again); back != in {
 		t.Fatalf("expected the real number restored after a re-tokenize round trip, got %q", back)
 	}
 }
@@ -695,7 +690,7 @@ func TestIntlPhone_NeverMintsIntoNANPReservedRange(t *testing.T) {
 // Detokenize pipeline rather than just the tokenstore layer: 300 distinct
 // real NANP numbers -- three times the old fixed-area-code pool's hard
 // 100-number limit -- must all tokenize without error and restore
-// exactly on detokenize. Before nanpFakeAreaCodes, the 101st distinct
+// exactly on detokenize. Before fakeAreaCode, the 101st distinct
 // number in one engagement would fail-closed and block that request.
 func TestPhoneDetector_ManyDistinctNumbersRoundTripCleanly(t *testing.T) {
 	e := newTypesEngine(t)
@@ -969,7 +964,7 @@ func TestConnString_URLStyleRoundTripPreservesScheme(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out, "dbadmin") || strings.Contains(out, "S3cr3tP") {
+	if strings.Contains(out, "S3cr3tP") || strings.Contains(out, "10.0.0") {
 		t.Fatalf("real DB credentials leaked: %q", out)
 	}
 	if !strings.HasPrefix(out, "connect via mongodb://") {
@@ -992,7 +987,7 @@ func TestConnString_HTTPBasicAuthRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out, "admin") || strings.Contains(out, "Str0ngP") {
+	if strings.Contains(out, "Str0ngP") || strings.Contains(out, "widgetcorp") {
 		t.Fatalf("real HTTP Basic Auth credentials leaked: %q", out)
 	}
 	if !strings.HasPrefix(out, "curl -x http://") {
@@ -1588,7 +1583,7 @@ func TestADMachineAccount_OrdinaryUsernameNotClaimed(t *testing.T) {
 
 // TestGPPCPassword_RoundTrip covers a real Group Policy Preferences
 // cpassword value, trivially decryptable via Microsoft's published
-// MS14-025 AES key, so treated as exactly as sensitive as a plaintext
+// AES key (MS-GPPREF), so treated as exactly as sensitive as a plaintext
 // password.
 func TestGPPCPassword_RoundTrip(t *testing.T) {
 	e := newTypesEngine(t)
@@ -1761,8 +1756,8 @@ func TestPhone_ParenthesizedAreaCodeReplacedWhole(t *testing.T) {
 		}
 	}
 	out, _ := e.Tokenize("call (212) 734-2196 now")
-	if !strings.HasPrefix(out, "call ") || strings.Contains(out, "(") {
-		t.Errorf("expected both brackets replaced, got %q", out)
+	if e.Detokenize(out) != "call (212) 734-2196 now" || !strings.HasPrefix(out, "call (") {
+		t.Errorf("expected a placeholder in brackets, got %q", out)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
@@ -24,6 +25,14 @@ var unlabelledPasswords = []func(text string) [][2]int{
 	elementPasswords,
 	attributePasswords,
 	formPasswords,
+	loginAtHostPasswords,
+	prosePasswords,
+	loginLineEndPasswords,
+	crackedPasswords,
+	impacketQuotedPasswords,
+	ldapToolPasswords,
+	passwordOptions,
+	kerbrutePasswords,
 }
 
 // isLiteralPassword reports whether val, found by position, is a password
@@ -118,14 +127,14 @@ func loginLinePasswords(text string) (out [][2]int) {
 // toolFlagRe is the password flag of a tool whose -p can only be a
 // password. The tool's name must stand on the same command line, since
 // -p is a port to nmap and ssh.
-var toolFlagRe = regexp.MustCompile(`\b(?:evil-winrm|netexec|nxc|crackmapexec|cme|smbmap|certipy(?:-ad)?|bloodhound-python|ldapdomaindump)(?:\.py)?[ \t](?:[^\n|;&]|\\\r?\n){0,400}?[ \t](?:-p|--?password)(?:[ \t]+|=)`)
+var toolFlagRe = regexp.MustCompile(`\b(?:evil-winrm|netexec|nxc|crackmapexec|cme|smbmap|certipy(?:-ad)?|bloodhound-python|ldapdomaindump|hydra|medusa|bloodyAD)(?:\.py)?[ \t](?:[^\n|;&]|\\\r?\n){0,400}?[ \t](?:-p|--?password)(?:[ \t]+|=)`)
 
 // wordListRe is a file of passwords given to -p.
 var wordListRe = regexp.MustCompile(`(?i)\.(?:txt|lst|list|dic|dict)$`)
 
 func toolFlagPasswords(text string) [][2]int {
 	// Searching for the names first is far cheaper than the pattern.
-	if !containsAny(text, "evil-winrm", "netexec", "nxc", "crackmapexec", "cme", "smbmap", "certipy", "bloodhound-python", "ldapdomaindump") {
+	if !containsAny(text, "evil-winrm", "netexec", "nxc", "crackmapexec", "cme", "smbmap", "certipy", "bloodhound-python", "ldapdomaindump", "hydra", "medusa", "bloodyAD") {
 		return nil
 	}
 	return shellPasswords(text, toolFlagRe)
@@ -194,6 +203,13 @@ func impacketArgs(text string) (out [][2]int) {
 		end := start
 		for end < len(text) && end-start < 600 {
 			c := text[end]
+			if c == '\'' || c == '"' {
+				// A ";" in quotes ends no command.
+				if n := strings.IndexAny(text[end+1:min(len(text), start+600)], text[end:end+1]+"\n"); n >= 0 && text[end+1+n] == c {
+					end += n + 2
+					continue
+				}
+			}
 			if c == '|' || c == ';' || c == '\n' && text[end-1] != '\\' && !strings.HasSuffix(text[:end], "\\\r") {
 				break
 			}
@@ -250,6 +266,16 @@ func impacketArgs(text string) (out [][2]int) {
 // the password.
 var impacketTargetRe = regexp.MustCompile(`(?:^|[\s'"])([^\s/@:'"]*/)?[^\s/@:'"-][^\s/@:'"]*:`)
 
+// noHostScripts are the Impacket scripts that take "domain/user:password"
+// and no host behind it.
+var noHostScripts = []string{"getuserspns", "getnpusers", "getadusers", "getadcomputers", "gettgt", "getst", "finddelegation", "addcomputer", "rbcd", "dacledit", "owneredit"}
+
+// takesNoHost reports whether the command before its arguments is one.
+func takesNoHost(command string) bool {
+	command = strings.TrimSuffix(strings.ToLower(command[max(0, len(command)-30):]), ".py")
+	return slices.ContainsFunc(noHostScripts, func(name string) bool { return strings.HasSuffix(command, name) })
+}
+
 func impacketTargetPasswords(text string) (out [][2]int) {
 	for _, c := range impacketArgs(text) {
 		args := text[c[0]:c[1]]
@@ -263,13 +289,15 @@ func impacketTargetPasswords(text string) (out [][2]int) {
 				val, rest = val[:n], val[n+1:]
 			}
 			if !quote {
-				val = val[:valueEnd(val, 0, len(val))]
+				val = val[:withoutBracket(val, 0, valueEnd(val, 0, len(val)))]
 			}
 			// The password may hold an "@" itself: the last one ends it,
 			// which may stand after the quote ('user:pass'@host).
 			at := strings.LastIndexByte(val, '@')
 			if quote && strings.HasPrefix(rest, "@") {
 				at = len(val)
+			} else if m[2] >= 0 && takesNoHost(text[:c[0]]) {
+				at = -1 // an "@" is the password's own
 			}
 			if at >= 0 {
 				val = val[:at]
@@ -285,6 +313,177 @@ func impacketTargetPasswords(text string) (out [][2]int) {
 		}
 	}
 	return out
+}
+
+// impacketQuotedRe is a target with quotes around the password alone,
+// "domain/user:'password'@host", up to the first of them. Group 1 is the
+// domain, group 2 the quote, which a JSON string escapes.
+var impacketQuotedRe = regexp.MustCompile(`(?:^|[\s'"])([^\s/@:'"\\]*/)?[^\s/@:'"\\-][^\s/@:'"\\]*(?:\\*['"])?:(\\*['"])`)
+
+func impacketQuotedPasswords(text string) (out [][2]int) {
+	for _, c := range impacketArgs(text) {
+		for _, m := range impacketQuotedRe.FindAllStringSubmatchIndex(text[c[0]:c[1]], -1) {
+			start, end, next, ok := quotedWord(text, c[0]+m[4])
+			if !ok || !isOptionValue(text[start:end]) {
+				continue
+			}
+			// "@host", or nothing more after a domain (GetUserSPNs, getTGT).
+			if next < len(text) && text[next] == '@' || m[2] >= 0 && (next == len(text) || strings.IndexByte(" \t\r\n\\\"'`;|&)", text[next]) >= 0) {
+				out = append(out, [2]int{start, end})
+			}
+		}
+	}
+	return out
+}
+
+// quotedWord returns what stands between the quotes that open at pos, and
+// where the text goes on. A quote may be escaped, as in a JSON string; its
+// other end then is too.
+func quotedWord(text string, pos int) (start, end, next int, ok bool) {
+	start = pos
+	for start < len(text) && text[start] == '\\' {
+		start++
+	}
+	if start == len(text) || text[start] != '\'' && text[start] != '"' {
+		return 0, 0, 0, false
+	}
+	start++
+	quote, line := text[pos:start], text[start:]
+	if n := strings.IndexByte(line, '\n'); n >= 0 {
+		line = line[:n]
+	}
+	n := strings.Index(line, quote)
+	if n < 0 {
+		return 0, 0, 0, false
+	}
+	return start, start + n, start + n + len(quote), true
+}
+
+// --- OpenLDAP's tools ---
+
+var ldapToolRe = regexp.MustCompile(`\bldap(?:search|add|modify|modrdn|delete|compare|exop|whoami|passwd)[ \t]`)
+
+// ldapToolPasswords finds the password after -w, and ldappasswd's new and
+// old one after -s and -a.
+func ldapToolPasswords(text string) (out [][2]int) {
+	if !strings.Contains(text, "ldap") {
+		return nil
+	}
+	last := 0
+	for _, m := range ldapToolRe.FindAllStringIndex(text, -1) {
+		if m[0] < last {
+			continue
+		}
+		flags := "w"
+		if strings.HasPrefix(text[m[0]:], "ldappasswd") {
+			flags = "wsa"
+		}
+		pos := m[1]
+		for pos-m[1] < 2000 {
+			start, end, next, ok := nextArgument(text, pos)
+			if !ok {
+				break
+			}
+			pos = next
+			word := text[start:end]
+			// "-w x", "-wx", and "-xw x" after options without a value.
+			i := strings.IndexAny(word, flags)
+			if len(word) < 2 || word[0] != '-' || i < 1 || strings.Trim(word[1:i], "xvnZLMcP") != "" {
+				continue
+			}
+			from, to := start+i+1, end
+			if from == to {
+				if from, to, next, ok = nextArgument(text, pos); !ok {
+					break
+				}
+				pos = next
+			}
+			if isOptionValue(text[from:to]) {
+				out = append(out, [2]int{from, to})
+			}
+		}
+		last = pos
+	}
+	return out
+}
+
+// --- kerbrute ---
+
+var kerbruteRe = regexp.MustCompile(`\bkerbrute[\w.-]*[ \t]`)
+
+// kerbruteValued are kerbrute's options that take a value.
+var kerbruteValued = map[string]bool{"-d": true, "--domain": true, "--dc": true, "-o": true, "--output": true, "-t": true, "--threads": true, "--delay": true, "--hash-file": true}
+
+// kerbrutePasswords finds the password of "kerbrute passwordspray", which is
+// the word after the file of users.
+func kerbrutePasswords(text string) (out [][2]int) {
+	if !strings.Contains(text, "passwordspray") {
+		return nil
+	}
+	for _, m := range kerbruteRe.FindAllStringIndex(text, -1) {
+		words := 0
+		for pos := m[1]; pos-m[1] < 2000; {
+			start, end, next, ok := nextArgument(text, pos)
+			if !ok {
+				break
+			}
+			pos = next
+			word := text[start:end]
+			if kerbruteValued[word] {
+				if _, _, pos, ok = nextArgument(text, pos); !ok {
+					break
+				}
+				continue
+			}
+			if strings.HasPrefix(word, "-") {
+				continue
+			}
+			words++
+			if words == 1 && word != "passwordspray" {
+				break
+			}
+			if words == 3 {
+				if isOptionValue(word) {
+					out = append(out, [2]int{start, end})
+				}
+				break
+			}
+		}
+	}
+	return out
+}
+
+// nextArgument returns the next word of a command from pos on, without its
+// quotes. ok is false at the end of the command.
+func nextArgument(text string, pos int) (start, end, next int, ok bool) {
+	for pos < len(text) {
+		switch {
+		case text[pos] == ' ' || text[pos] == '\t':
+			pos++
+			continue
+		case strings.HasPrefix(text[pos:], "\\\n"):
+			pos += 2
+			continue
+		case strings.HasPrefix(text[pos:], "\\\r\n"):
+			pos += 3
+			continue
+		}
+		break
+	}
+	if pos == len(text) || strings.IndexByte("\r\n;|&<>", text[pos]) >= 0 {
+		return 0, 0, 0, false
+	}
+	if start, end, next, ok = quotedWord(text, pos); ok {
+		return start, end, next, true
+	}
+	n := strings.IndexAny(text[pos:], " \t\r\n;|&<>\"'")
+	if n < 0 {
+		n = len(text) - pos
+	}
+	if n == 0 {
+		return 0, 0, 0, false // a quote that closes the text around
+	}
+	return pos, withoutBracket(text, pos, valueEnd(text, pos, pos+n)), pos + n, true
 }
 
 // --- sshpass ---
@@ -344,6 +543,55 @@ func attributePasswords(text string) (out [][2]int) {
 		if isLiteralPassword(text[start:end]) && !controlTypeRe.MatchString(tag) {
 			out = append(out, [2]int{start, end})
 		}
+	}
+	return out
+}
+
+// --- user:password@host, user/password@host ---
+
+// loginAtHostRe is a login in front of a host, on its own. Written like an
+// email address, so the password has to look like one: capitals, small
+// letters and digits.
+var loginAtHostRe = regexp.MustCompile(`(?:^|[\s='"` + "`" + `(,;])([A-Za-z][\w.$-]{0,63})[:/]([^\s@'"` + "`" + `/:<>(){}\[\]|,;]{6,128})@`)
+
+// rsyncHostRe is a host with an rsync module behind it: "host::data".
+var rsyncHostRe = regexp.MustCompile(`^([A-Za-z0-9][\w.-]*)::\w`)
+
+// addressLabels are the words before an email address and a ":".
+var addressLabels = map[string]bool{
+	"mailto": true, "mail": true, "email": true, "e-mail": true, "to": true, "from": true, "cc": true, "bcc": true, "reply-to": true,
+	"smtp": true, "sip": true, "sips": true, "xmpp": true, "acct": true, "contact": true, "author": true, "owner": true, "sender": true,
+	"recipient": true, "user": true, "username": true, "login": true, "account": true, "upn": true, "userprincipalname": true,
+	"name": true, "id": true, "uid": true, "by": true, "npm": true,
+}
+
+func loginAtHostPasswords(text string) (out [][2]int) {
+	if !strings.Contains(text, "@") {
+		return nil
+	}
+	for _, m := range loginAtHostRe.FindAllStringSubmatchIndex(text, -1) {
+		if addressLabels[strings.ToLower(text[m[2]:m[3]])] {
+			continue
+		}
+		val := text[m[4]:m[5]]
+		if !strings.ContainsFunc(val, unicode.IsLower) || !strings.ContainsFunc(val, unicode.IsUpper) || !strings.ContainsFunc(val, unicode.IsDigit) ||
+			!isLiteralPassword(val) || strings.Contains(val, tokenstore.TokenEmailLocalPrefix) {
+			continue
+		}
+		rest := text[m[1]:min(len(text), m[1]+300)]
+		end := linkHostEnd(rest, 0)
+		if h := rsyncHostRe.FindStringSubmatchIndex(rest); h != nil {
+			end = h[3]
+		}
+		if end < 0 {
+			continue
+		}
+		if host := strings.ToLower(rest[:end]); !isDottedQuad(host) {
+			if _, _, ok := domainReplacement(host); !ok {
+				continue // "uses: Azure/Login2x@v1", "registry/Tool2x@sha256"
+			}
+		}
+		out = append(out, [2]int{m[4], m[5]})
 	}
 	return out
 }

@@ -1,6 +1,10 @@
 package redact
 
-import "regexp"
+import (
+	"regexp"
+	"slices"
+	"strings"
+)
 
 // CategoryAllowlist is the pseudo-detector category for this file's two
 // built-in, curated domain allowlists. "Pseudo" because, unlike every
@@ -119,6 +123,35 @@ var wellKnownPlatformDomains = []string{
 	"amazon.com", "microsoft.com", "office.com", "office365.com",
 	"outlook.com", "gmail.com", "yahoo.co.in", "facebook.com", "quora.com",
 	"wikipedia.org", "freepik.com", "geeksforgeeks.org", "wa.me",
+}
+
+// consumerMailDomains are mail providers anyone can have an address at. The
+// domain says nothing about the client, the name in front of it does: see
+// emailDetector.
+var consumerMailDomains = []string{
+	"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "hotmail.co.uk", "hotmail.fr", "hotmail.de", "hotmail.it", "hotmail.es",
+	"live.co.uk", "outlook.fr", "outlook.de", "outlook.in", "yahoo.com", "yahoo.co.uk", "yahoo.co.in", "yahoo.in", "yahoo.fr", "yahoo.de", "yahoo.co.jp",
+	"ymail.com", "rocketmail.com", "icloud.com", "me.com", "mac.com", "aol.com", "proton.me", "protonmail.com", "pm.me", "gmx.com", "gmx.de", "gmx.net", "web.de",
+	"t-online.de", "mail.com", "rediffmail.com", "yandex.com", "yandex.ru", "mail.ru", "qq.com", "163.com", "126.com", "fastmail.com", "tutanota.com", "tuta.io",
+	"zohomail.com", "libero.it", "orange.fr", "free.fr", "laposte.net", "btinternet.com", "comcast.net", "verizon.net", "naver.com",
+}
+
+var isConsumerMail = func() map[string]bool {
+	m := map[string]bool{}
+	for _, d := range consumerMailDomains {
+		m[d] = true
+	}
+	return m
+}()
+
+// roleNames are the names of addresses that belong to nobody, and those
+// that stand for one in documentation.
+var roleNames = map[string]bool{
+	"noreply": true, "no-reply": true, "no_reply": true, "donotreply": true, "do-not-reply": true, "support": true, "info": true, "help": true, "contact": true,
+	"sales": true, "admin": true, "administrator": true, "postmaster": true, "abuse": true, "security": true, "webmaster": true, "hello": true, "team": true,
+	"user": true, "username": true, "test": true, "example": true, "someone": true, "somebody": true, "name": true, "email": true, "mail": true, "you": true, "me": true,
+	"foo": true, "bar": true, "abc": true, "xyz": true, "yourname": true, "youremail": true, "myemail": true, "your-email": true, "your.email": true, "your_email": true, "your.name": true,
+	"john.doe": true, "johndoe": true, "john": true, "jane.doe": true, "janedoe": true, "user1": true, "user2": true, "test1": true, "firstname.lastname": true, "first.last": true, "git": true,
 }
 
 // securityTestingServiceDomains are out-of-band interaction/callback
@@ -272,6 +305,16 @@ func compileAllowPatterns(domains []string) []*regexp.Regexp {
 	return out
 }
 
+// builtinPatternDomain returns the domain of a pattern compileAllowPatterns
+// made, in lower case.
+func builtinPatternDomain(pattern string) (string, bool) {
+	d, ok := strings.CutPrefix(pattern, `(?i)^(.*\.)?`)
+	if !ok || !strings.HasSuffix(d, "$") {
+		return "", false
+	}
+	return strings.ToLower(strings.ReplaceAll(strings.TrimSuffix(d, "$"), `\`, "")), true
+}
+
 // builtinAllowlists pairs each CategoryAllowlist subcategory with its
 // compiled patterns, so BuiltinAllowPatterns is one loop over this
 // rather than one hand-written "not disabled at either level" condition
@@ -281,7 +324,7 @@ var builtinAllowlists = []struct {
 	subcategory string
 	patterns    []*regexp.Regexp
 }{
-	{SubcategoryWellKnownPlatforms, compileAllowPatterns(wellKnownPlatformDomains)},
+	{SubcategoryWellKnownPlatforms, compileAllowPatterns(append(slices.Clone(wellKnownPlatformDomains), consumerMailDomains...))},
 	{SubcategorySecurityTestingServices, compileAllowPatterns(securityTestingServiceDomains)},
 	{SubcategoryWebInfrastructure, compileAllowPatterns(webInfrastructureDomains)},
 	{SubcategoryThirdPartySaaS, compileAllowPatterns(thirdPartySaaSDomains)},

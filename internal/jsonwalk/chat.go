@@ -62,7 +62,7 @@ var chatTopLevelFields = map[string]bool{
 var chatMessageFields = map[string]bool{
 	"role": true, "content": true, "name": true, "tool_calls": true,
 	"tool_call_id": true, "refusal": true, "reasoning_content": true,
-	"reasoning": true, "annotations": true,
+	"reasoning": true, "annotations": true, "reasoning_details": true,
 	"function_call": true, "audio": true,
 }
 
@@ -485,6 +485,12 @@ func (c *chatPaths) message(msg gjson.Result, base string) string {
 	case !content.Exists() || content.Type == gjson.Null:
 	case content.IsArray():
 		content.ForEach(func(j, part gjson.Result) bool {
+			if part.Get("type").String() == "thinking" {
+				if p := c.thinkingPart(part, fmt.Sprintf("%s.content.%d", base, j.Int())); p != "" {
+					problem = fmt.Sprintf("content part %d %s", j.Int(), p)
+				}
+				return problem == ""
+			}
 			if p := c.contentPart(part, fmt.Sprintf("%s.content.%d", base, j.Int())); p != "" {
 				problem = fmt.Sprintf("content part %d %s", j.Int(), p)
 			}
@@ -519,6 +525,7 @@ func (c *chatPaths) message(msg gjson.Result, base string) string {
 			return fmt.Sprintf("has a %q that is not a string", f)
 		}
 	}
+	collectReasoningDetails(msg.Get("reasoning_details"), base+".reasoning_details", role.String() == "assistant", &c.text)
 	// Web citations a client sends back with the reply that had them.
 	if an := msg.Get("annotations"); an.Exists() {
 		collectAllStrings(an, base+".annotations", &c.text)
@@ -550,6 +557,18 @@ func (c *chatPaths) message(msg gjson.Result, base string) string {
 		})
 	}
 	return problem
+}
+
+// thinkingPart collects the text of a part with what the model thought,
+// as Mistral's reasoning models have it: a list of text parts, or a string.
+func (c *chatPaths) thinkingPart(part gjson.Result, base string) string {
+	if p := collectOddStrings(part.Get("thinking"), base+".thinking", &c.text); p != "" {
+		return "has " + p
+	}
+	if p := collectOtherFields(part, base, &c.text, "thinking"); p != "" {
+		return "has " + p
+	}
+	return ""
 }
 
 // contentPart collects one part of an array-form message content.
@@ -681,6 +700,9 @@ func (c *chatPaths) arguments(v gjson.Result, path string) string {
 // the tool still validates the same calls. A definition of a kind this
 // walker does not know blocks the request.
 func (c *chatPaths) tool(tool gjson.Result, base string) string {
+	if tool.Get("type").String() == "custom" {
+		return c.customTool(tool, base)
+	}
 	if p := shapeProblem(tool, "type", "function", "cache_control"); p != "" {
 		return "has " + p
 	}
@@ -699,6 +721,66 @@ func (c *chatPaths) tool(tool gjson.Result, base string) string {
 	}
 	collectSchemaPaths(fn.Get("parameters"), base+".function.parameters", &c.text)
 	return ""
+}
+
+// customTool is tool for one that takes free text instead of arguments:
+// its description, and the grammar that text has to follow.
+func (c *chatPaths) customTool(tool gjson.Result, base string) string {
+	if p := shapeProblem(tool, "type", "custom", "cache_control"); p != "" {
+		return "has " + p
+	}
+	custom := tool.Get("custom")
+	if p := shapeProblem(custom, "name", "description", "format"); p != "" {
+		return "has a custom tool with " + p
+	}
+	if d := custom.Get("description"); d.Type == gjson.String {
+		c.text = append(c.text, base+".custom.description")
+	} else if d.Exists() && d.Type != gjson.Null {
+		return "has a description that is not a string"
+	}
+	if p := collectOddStrings(custom.Get("format"), base+".custom.format", &c.text); p != "" {
+		return "has " + p
+	}
+	return ""
+}
+
+// sealedDetails are the fields of a reasoning detail that must go back as
+// they came: sealed text, what signs or names a part, and its kind.
+var sealedDetails = map[string]bool{"type": true, "id": true, "format": true, "index": true, "signature": true, "data": true}
+
+// collectReasoningDetails collects the readable text of reasoning_details, a
+// provider's list of what the model thought: "text" and "summary", and
+// anything unknown. Text with a signature is left to signedDetail.
+func collectReasoningDetails(details gjson.Result, base string, ofModel bool, out *[]string) {
+	if !details.IsArray() {
+		collectAllStrings(details, base, out)
+		return
+	}
+	details.ForEach(func(i, item gjson.Result) bool {
+		at := fmt.Sprintf("%s.%d", base, i.Int())
+		if !item.IsObject() {
+			collectAllStrings(item, at, out)
+			return true
+		}
+		_, _, signed := signedDetail(item)
+		signed = signed && ofModel // nobody else signs any
+		item.ForEach(func(k, v gjson.Result) bool {
+			name := k.String()
+			if sealedDetails[name] && !v.IsObject() && !v.IsArray() || signed && name == "text" {
+				return true
+			}
+			collectAllStrings(v, at+"."+escapeGJSONKey(name), out)
+			return true
+		})
+		return true
+	})
+}
+
+// signedDetail returns the text and signature of a detail that has both. It
+// is settled as a signed thinking block is; see originals.
+func signedDetail(item gjson.Result) (text, signature string, ok bool) {
+	text, signature = item.Get("text").String(), item.Get("signature").String()
+	return text, signature, signature != "" && item.Get("signature").Type == gjson.String && item.Get("text").Type == gjson.String
 }
 
 // responseFormatProblem checks a requested output format. Like a tool
@@ -743,6 +825,8 @@ func collectChatResponse(root gjson.Result) (c chatPaths) {
 			content.ForEach(func(j, part gjson.Result) bool {
 				if typ := part.Get("type").String(); (typ == "text" || typ == "refusal") && part.Get(typ).Type == gjson.String {
 					c.text = append(c.text, fmt.Sprintf("%s.content.%d.%s", base, j.Int(), typ))
+				} else if typ == "thinking" {
+					collectOddStrings(part.Get("thinking"), fmt.Sprintf("%s.content.%d.thinking", base, j.Int()), &c.text)
 				}
 				return true
 			})
@@ -753,9 +837,8 @@ func collectChatResponse(root gjson.Result) (c chatPaths) {
 				c.text = append(c.text, base+"."+f)
 			}
 		}
-		for _, f := range []string{"annotations", "reasoning_details"} {
-			collectAllStrings(m.Get(f), base+"."+f, &c.text)
-		}
+		collectAllStrings(m.Get("annotations"), base+".annotations", &c.text)
+		collectReasoningDetails(m.Get("reasoning_details"), base+".reasoning_details", true, &c.text)
 		c.arguments(m.Get("function_call.arguments"), base+".function_call.arguments")
 		m.Get("tool_calls").ForEach(func(j, tc gjson.Result) bool {
 			tb := fmt.Sprintf("%s.tool_calls.%d", base, j.Int())

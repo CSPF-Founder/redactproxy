@@ -2,6 +2,7 @@ package redact
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/CSPF-Founder/redactproxy/internal/debuglog"
@@ -15,8 +16,12 @@ import (
 // keeps its structure: "DC=corp,DC=tok<hex>,DC=com".
 
 const (
-	ldapDC    = `[Dd][Cc](?:\\{0,2}=|%3[Dd])`
-	ldapComma = `[ \t]*(?:\\{0,2},|%2[Cc])(?:[ \t]*|%20)`
+	// OpenSSL writes "DC = acme, DC = com", and in its old form
+	// "/DC=com/DC=acme". Other tools, nmap's among them, write the name in
+	// full: "/domainComponent=acme/domainComponent=com". With spaces only in capitals: "dc = x, dc = y" is
+	// code.
+	ldapDC    = `(?:[Dd][Cc](?:\\{0,2}=|%3[Dd])|DC = |[Dd]omainComponent(?: = |=))`
+	ldapComma = `[ \t]*(?:\\{0,2}[,/+]|%2[Cc])(?:[ \t]*|%20)`
 )
 
 var (
@@ -27,7 +32,30 @@ var (
 )
 
 func hasLDAPName(text string) bool {
-	return containsAny(text, "DC=", "dc=", "Dc=", `DC\`, `dc\`, "DC%3", "dc%3")
+	return containsAny(text, "DC=", "dc=", "Dc=", `DC\`, `dc\`, "DC%3", "dc%3", "DC = ", "omainComponent")
+}
+
+// ldapNames returns the labels of an LDAP domain name and where they stand
+// in it, the most general last. A certificate may have them the other way
+// round, "DC=com, DC=acme"; reversed is set then.
+func ldapNames(run string) (names []string, at [][2]int, reversed bool) {
+	for _, m := range ldapLabelRe.FindAllStringSubmatchIndex(run, -1) {
+		names = append(names, strings.ToLower(run[m[2]:m[3]]))
+		at = append(at, [2]int{m[2], m[3]})
+	}
+	isDomain := func() bool {
+		_, _, ok := domainReplacement(strings.Join(names, "."))
+		return ok
+	}
+	if !isDomain() {
+		slices.Reverse(names)
+		if reversed = isDomain(); reversed {
+			slices.Reverse(at)
+		} else {
+			slices.Reverse(names)
+		}
+	}
+	return names, at, reversed
 }
 
 // startsWord reports whether text[at] is not in the middle of a word:
@@ -46,11 +74,7 @@ func (e *Engine) tokenizeLDAPNames(text string) (result string, kept []string, e
 			continue
 		}
 		run := text[loc[0]:loc[1]]
-		labels := ldapLabelRe.FindAllStringSubmatchIndex(run, -1)
-		names := make([]string, len(labels))
-		for i, m := range labels {
-			names[i] = strings.ToLower(run[m[2]:m[3]])
-		}
+		names, labels, reversed := ldapNames(run)
 		plain := strings.Join(names, ".")
 		out, k, err := e.tokenizeKept(plain)
 		if err != nil {
@@ -63,27 +87,36 @@ func (e *Engine) tokenizeLDAPNames(text string) (result string, kept []string, e
 		changed := strings.Split(out, ".")
 		b.WriteString(text[last:loc[0]])
 		last = loc[1]
-		if len(changed) != len(names) {
-			// Labels were folded into the placeholder because they give the
-			// name away: no component can stand for it.
-			whole, _, err := e.applyDetections(run, []Detection{simpleDetection(0, len(run), run, tokenstore.EntityCustomBlock)})
+		// With fewer labels, some were folded into the placeholder because
+		// they give the name away: no component can stand for it.
+		opaque := len(changed) != len(names)
+		if !opaque {
+			changed, k, opaque, err = e.labelsAsWritten(run, names, changed, labels)
+			if err != nil {
+				return "", nil, err
+			}
+			kept = append(kept, k...)
+		}
+		if opaque {
+			whole, err := e.applyDetections(run, []Detection{labelledDetection(0, len(run), run, "domain")})
 			if err != nil {
 				return "", nil, err
 			}
 			b.WriteString(whole)
 			continue
 		}
+		if reversed { // back to the order they are written in
+			slices.Reverse(names)
+			slices.Reverse(labels)
+			slices.Reverse(changed)
+		}
 		at := 0
 		for i, m := range labels {
 			if changed[i] == names[i] {
 				continue
 			}
-			label := changed[i]
-			if was := run[m[2]:m[3]]; was != strings.ToLower(was) && was == strings.ToUpper(was) {
-				label = strings.ToUpper(label) // restored in capitals
-			}
-			b.WriteString(run[at:m[2]] + label)
-			at = m[3]
+			b.WriteString(run[at:m[0]] + changed[i])
+			at = m[1]
 		}
 		b.WriteString(run[at:])
 	}
@@ -92,6 +125,43 @@ func (e *Engine) tokenizeLDAPNames(text string) (result string, kept []string, e
 	}
 	b.WriteString(text[last:])
 	return b.String(), kept, nil
+}
+
+// labelsAsWritten returns changed, the labels of names with placeholders, for
+// the letter case they have in run. A domain's placeholder is written in
+// capitals for a label in capitals, and restored so. No other one is: a name
+// known as a Windows domain or at a provider has a placeholder for each
+// spelling, so that of the name as it is written is taken. opaque is set if
+// there is none.
+func (e *Engine) labelsAsWritten(run string, names, changed []string, at [][2]int) (out, kept []string, opaque bool, err error) {
+	out = slices.Clone(changed)
+	written := make([]string, len(names))
+	for i, m := range at {
+		written[i] = run[m[0]:m[1]]
+	}
+	var again []string // the labels of the name as it is written
+	for i, was := range written {
+		switch {
+		case changed[i] == names[i] || was == names[i]:
+		case ownDomainTokenLabelRe.MatchString(changed[i]):
+			if was == strings.ToUpper(was) {
+				out[i] = strings.ToUpper(changed[i])
+			}
+		default:
+			if again == nil {
+				text, k, err := e.tokenizeKept(strings.Join(written, "."))
+				if err != nil {
+					return nil, nil, false, err
+				}
+				again, kept = strings.Split(text, "."), k
+			}
+			if len(again) != len(names) || again[i] == was {
+				return nil, kept, true, nil
+			}
+			out[i] = again[i]
+		}
+	}
+	return out, kept, false, nil
 }
 
 // detokenizeLDAPNames restores a domain placeholder that is a component of

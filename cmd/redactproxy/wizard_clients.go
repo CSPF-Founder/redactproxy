@@ -170,7 +170,7 @@ func offerOpenCodeAPI(r *bufio.Reader) (messages bool) {
 func printMessagesSystemWarning(agent string) {
 	fmt.Printf("WARNING: with the Messages API, %s's system prompt is checked but not\n", agent)
 	fmt.Println("rewritten. OpenCode puts the working directory and the whole AGENTS.md there, so")
-	fmt.Println("a client name in either gets the request refused (or sent, if the proxy runs with")
+	fmt.Println("a company name in either gets the request refused (or sent, if the proxy runs with")
 	fmt.Println("--allow-unscanned-system). On Chat Completions it is redacted like everything else.")
 }
 
@@ -258,7 +258,7 @@ func checkZAIKey(key string, plan *zaiPlan) error {
 // reportZAIKeyCheck runs the key check and prints the outcome. A failure
 // is a warning, not a stop: the key may be fine and z.ai briefly down.
 func reportZAIKeyCheck(key string, plan *zaiPlan) {
-	fmt.Println("checking the key with one tiny request to z.ai (no client data)...")
+	fmt.Println("checking the key with one tiny request to z.ai (no sensitive data)...")
 	if err := zaiKeyCheck(key, plan); err != nil {
 		fmt.Printf("WARNING: the key check failed: %v\n", err)
 		if plan != nil && !plan.messages {
@@ -364,7 +364,7 @@ func printOpenCodeClaudeNotes() {
 	fmt.Println("opencode.json to use others.")
 	fmt.Println("WARNING: with Claude, OpenCode uses the Messages API, whose system prompt is")
 	fmt.Println("checked but not rewritten. OpenCode puts the working directory and the whole")
-	fmt.Println("AGENTS.md there, so keep client names out of both: a request with one is refused")
+	fmt.Println("AGENTS.md there, so keep company names out of both: a request with one is refused")
 	fmt.Println("(or sent, if the proxy runs with --allow-unscanned-system).")
 }
 
@@ -450,7 +450,7 @@ func writeOpenCodeConfig(r *bufio.Reader, cwd string, spec openCodeSpec) (wrote,
 		// The z.ai ids are this wizard's whatever their base URL or shape;
 		// an anthropic entry is only removed when it points at this proxy.
 		if other == openCodeAnthropicProvider {
-			if u, _ := o["baseURL"].(string); !strings.HasPrefix(u, "http://"+spec.listen+"/") {
+			if u, _ := o["baseURL"].(string); !pointsAt(u, spec.listen) {
 				continue
 			}
 		} else if k, ok := o["apiKey"].(string); ok && k != "" {
@@ -500,7 +500,7 @@ func writeOpenCodeConfig(r *bufio.Reader, cwd string, spec openCodeSpec) (wrote,
 	// text to a search service (Exa, Tavily, ...), not through the
 	// proxy, with the real values the proxy restored in the model's tool
 	// call. Off unless the operator allows it.
-	if promptYesNo(r, "Allow OpenCode's web search? It sends search text, with real client values,\nstraight to a search service (Exa, Tavily, ...), not through this proxy", false) {
+	if promptYesNo(r, "Allow OpenCode's web search? It sends search text, with real, sensitive values,\nstraight to a search service (Exa, Tavily, ...), not through this proxy", false) {
 		if cfg["websearch"] == false {
 			delete(cfg, "websearch")
 		}
@@ -569,6 +569,10 @@ func printOpenCodeValues(plan zaiPlan, provider, baseURL string) {
 // it into place, so an interrupted write never leaves a half-written
 // config behind.
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	// A link stays one: the file it leads to is written.
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp*")
 	if err != nil {
 		return err
@@ -624,29 +628,71 @@ func migrateLegacyZAIClaudeBaseURL(cwd, listen string) {
 	fmt.Printf("updated env.ANTHROPIC_BASE_URL in %s to http://%s%s, to match the new upstream\n", path, listen, zaiAnthropicPath)
 }
 
-// openCodeZAIThroughProxy reports whether cwd's OpenCode config has one of
-// the z.ai providers the wizard writes pointing at the proxy.
-func openCodeZAIThroughProxy(cwd, listen string) bool {
-	data, _ := openCodeConfigAt(cwd)
-	if data == nil {
-		return false
+// openCodeFile is the config file OpenCode has in cwd.
+func openCodeFile(cwd string) string {
+	for _, sub := range []string{"", ".opencode"} {
+		for _, name := range openCodeConfigFiles {
+			if path := filepath.Join(cwd, sub, name); fileExists(path) {
+				return path
+			}
+		}
 	}
+	return "OpenCode's config"
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// openCodeFits reports whether the providers in cwd's OpenCode config that
+// go through this proxy are for upstream. Under a provider entered by hand
+// an entry called "anthropic" may be the old one or the new one; r, if it
+// is not nil, asks.
+func openCodeFits(r *bufio.Reader, cwd, listen, upstream string) bool {
+	data, _ := openCodeConfigAt(cwd)
+	providers, _ := openCodeProviders(data)
+	for id, p := range providers {
+		if !pointsAt(p.baseURL, listen) {
+			continue
+		}
+		isZAI := id == openCodeZAICodingProvider || id == openCodeZAIGeneralProvider || id == openCodeOldMessagesProvider
+		isClaude := !isZAI && (id == openCodeAnthropicProvider || p.npm == openCodeAnthropicSDK)
+		switch upstream {
+		case "":
+			if !isClaude {
+				return false
+			}
+		case zaiUpstreamURL:
+			if !isZAI {
+				return false
+			}
+		default:
+			if isZAI || id == openCodeAnthropicProvider && (r == nil || !promptYesNo(r, fmt.Sprintf("Is %q in %s already set up for %s?", id, openCodeFile(cwd), upstream), false)) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// openCodeHoldsAnthropicKey reports whether cwd's opencode.json has an
+// Anthropic key that writeOpenCodeConfig would remove with its provider.
+func openCodeHoldsAnthropicKey(cwd, listen string) bool {
+	data, err := os.ReadFile(filepath.Join(cwd, "opencode.json"))
 	var cfg struct {
 		Provider map[string]struct {
 			Options struct {
 				BaseURL string `json:"baseURL"`
+				APIKey  string `json:"apiKey"`
 			} `json:"options"`
 		} `json:"provider"`
 	}
-	if json.Unmarshal(data, &cfg) != nil {
+	if err != nil || json.Unmarshal(data, &cfg) != nil || fileExists(filepath.Join(cwd, "opencode.jsonc")) {
 		return false
 	}
-	for _, id := range []string{openCodeZAICodingProvider, openCodeZAIGeneralProvider, openCodeOldMessagesProvider} {
-		if p, ok := cfg.Provider[id]; ok && strings.HasPrefix(p.Options.BaseURL, "http://"+listen+"/") {
-			return true
-		}
-	}
-	return false
+	o := cfg.Provider[openCodeAnthropicProvider].Options
+	return o.APIKey != "" && pointsAt(o.BaseURL, listen)
 }
 
 // openCodeThroughProxy reports whether cwd's OpenCode config has any
@@ -667,7 +713,7 @@ func openCodeThroughProxy(cwd, listen string) bool {
 		return false
 	}
 	for _, p := range cfg.Provider {
-		if strings.HasPrefix(p.Options.BaseURL, "http://"+listen+"/") {
+		if pointsAt(p.Options.BaseURL, listen) {
 			return true
 		}
 	}

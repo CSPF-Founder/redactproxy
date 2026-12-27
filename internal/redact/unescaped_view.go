@@ -1,9 +1,12 @@
 package redact
 
 import (
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
 )
 
 // Tool output is full of text inside other text: JSON in a JSON string,
@@ -19,10 +22,13 @@ import (
 // viewEscapeRe matches what an encoder writes in place of one ASCII
 // character, or a whole terminal color code. A backslash may be doubled
 // once per level of quoting.
-var viewEscapeRe = regexp.MustCompile(`(?:\x1b|\\{1,4}(?:u001[bB]|x1[bB]|033|e))\[[0-9;]*m` +
+var viewEscapeRe = regexp.MustCompile(viewEntity + `|(?:\x1b|\\{1,4}(?:u001[bB]|x1[bB]|033|e))\[[0-9;]*m` +
 	`|\\{1,4}(?:u00[0-7][0-9a-fA-F]|x[0-7][0-9a-fA-F]|["'/nrt])` +
-	`|%(?:25)?(?:0[9aAdD]|[2-7][0-9a-fA-F])` +
-	`|\\{0,4}&(?:quot|apos|lt|gt|amp|nbsp|#0*(?:34|39|47|60|62)|#[xX]0*(?:22|27|2[fF]|3[cCeE]));`)
+	`|%(?:25)?(?:0[9aAdD]|[2-7][0-9a-fA-F])`)
+
+// viewEntity is an HTML entity. The & of an HTML entity may itself be
+// escaped, in a page's script: \x26#39;.
+const viewEntity = `(?:\\{0,4}&|\\{1,4}(?:x26|u0026))(?:quot|apos|lt|gt|amp|nbsp|#0*(?:34|39|47|60|62)|#[xX]0*(?:22|27|2[fF]|3[cCeE]));`
 
 var viewEntities = map[string]byte{
 	"quot": '"', "34": '"', "22": '"', "apos": '\'', "39": '\'', "27": '\'',
@@ -36,7 +42,10 @@ func decodeViewEscape(m string) byte {
 	switch {
 	case last == ';':
 		m = strings.TrimLeft(m, `\`) // \&quot; is an escaped quote, then encoded
-		c = viewEntities[strings.TrimLeft(strings.ToLower(m[1:len(m)-1]), "#x0")]
+		for _, amp := range []string{"&", "x26", "u0026"} {
+			m = strings.TrimPrefix(m, amp)
+		}
+		c = viewEntities[strings.TrimLeft(strings.ToLower(m[:len(m)-1]), "#x0")]
 	case m[0] == '\x1b' || last == 'm':
 		return ' '
 	case strings.IndexByte(`"'/`, last) >= 0:
@@ -89,27 +98,67 @@ func unescapedView(text string) (view string, at []int, ok bool) {
 		}
 	}
 	for _, l := range locs {
+		if l[0] < last {
+			continue
+		}
 		copyTo(l[0])
-		b.WriteByte(decodeViewEscape(text[l[0]:l[1]]))
+		c := decodeViewEscape(text[l[0]:l[1]])
+		b.WriteByte(c)
 		at = append(at, l[0])
 		last = l[1]
+		if text[l[0]] != '%' || c != '+' && c != '(' && c != ')' {
+			continue
+		}
+		// Encoded as a form: a "+" in the number that follows is a space.
+		for ; last < len(text) && (isDigitByte(text[last]) || strings.IndexByte("+-.", text[last]) >= 0); last++ {
+			if c := text[last]; c == '+' {
+				b.WriteByte(' ')
+			} else {
+				b.WriteByte(c)
+			}
+			at = append(at, last)
+		}
 	}
 	copyTo(len(text))
 	return b.String(), append(at, len(text)), true
 }
 
-// viewDetections runs the detectors on text's unescaped view and returns
-// the matches in text's own offsets.
-func (e *Engine) viewDetections(text string) ([]Detection, error) {
-	view, at, ok := unescapedView(text)
-	if !ok {
-		return nil, nil
+// scanned is what the detectors find in a text and in its unescaped view.
+// It depends on nothing but the text, unlike the known values.
+type scanned struct {
+	dets     []Detection
+	view     string
+	at       []int // see unescapedView
+	hasView  bool
+	viewDets []Detection
+}
+
+func (e *Engine) scan(text string) (s scanned, err error) {
+	// Side by side: in a large text each takes a while.
+	var viewErr error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer panicAsError(&viewErr)
+		if s.view, s.at, s.hasView = unescapedView(text); s.hasView {
+			s.viewDets, viewErr = e.collectDetections(s.view)
+		}
+	}()
+	dets, err := e.collectDetections(text)
+	<-done
+	s.dets = dets
+	return s, errors.Join(err, viewErr)
+}
+
+// viewDetections returns the matches in text's unescaped view in text's own
+// offsets.
+func (e *Engine) viewDetections(text string, found scanned) []Detection {
+	if !found.hasView {
+		return nil
 	}
-	dets, err := e.collectDetections(view)
-	if err != nil {
-		return nil, err
-	}
-	dets = append(dets, e.knownValueDetections(view)...)
+	view, at := found.view, found.at
+	dets := slices.Clone(found.viewDets)
+	dets = append(dets, e.outsideAllowed(outsideDomains(e.knownValueDetections(view), view), dets, view)...)
 	out := dets[:0]
 	for _, d := range dets {
 		start, end := at[d.Start], at[d.End]
@@ -119,15 +168,26 @@ func (e *Engine) viewDetections(text string) ([]Detection, error) {
 			// of its text (a host, an address), or is stored in another
 			// form, would not come back the same; it is left to the scan
 			// of the text as written.
+			if isNumberType(d.Lookups[0].Type) {
+				out = append(out, e.escapedNumber(d, text, view, at))
+				continue
+			}
 			if d.Format != nil || len(d.Lookups) != 1 || d.Lookups[0].Real != view[d.Start:d.End] {
 				continue
 			}
-			d.Lookups = []lookup{{Real: written, Type: d.Lookups[0].Type}}
+			lk := d.Lookups[0]
+			lk.Real = written
+			d.Lookups = []lookup{lk}
+			if d.need != nil && d.need.address { // or it would have the address's placeholder, and come back without the escape
+				own := *d.need
+				own.address = false
+				d.need = &own
+			}
 		}
 		d.Start, d.End = start, end
 		out = append(out, d)
 	}
-	return out, nil
+	return out
 }
 
 // allDetections is what the main pass works on: every match in text and
@@ -136,17 +196,20 @@ func (e *Engine) viewDetections(text string) ([]Detection, error) {
 // (see resolveOverlaps): the view knows that "https:\/\/host" is a URL,
 // the text as written may take the host for a path segment.
 func (e *Engine) allDetections(text string) ([]Detection, error) {
-	dets, err := e.collectDetections(text)
+	found, err := e.scan(text)
 	if err != nil {
 		return nil, err
 	}
-	dets = append(dets, e.knownValueDetections(text)...)
-	viewDets, err := e.viewDetections(text)
-	if err != nil {
-		return nil, err
-	}
+	return e.withKnown(text, found), nil
+}
+
+// withKnown is allDetections for a text that was scanned already.
+func (e *Engine) withKnown(text string, found scanned) []Detection {
+	dets := slices.Clone(found.dets)
+	dets = append(dets, e.outsideAllowed(outsideDomains(e.knownValueDetections(text), text), dets, text)...)
+	viewDets := e.viewDetections(text, found)
 	if len(viewDets) == 0 {
-		return e.filterAllowed(dets, text), nil
+		return e.filterAllowed(dets, text)
 	}
 	dets = dropHidingAddress(dets, viewDets)
 	kept := e.filterAllowed(slices.Clone(dets), text)
@@ -165,7 +228,7 @@ func (e *Engine) allDetections(text string) ([]Detection, error) {
 			out = append(out, d)
 		}
 	}
-	return out, nil
+	return out
 }
 
 // dropHidingAddress drops a host match that took the last letter of an
@@ -190,6 +253,64 @@ func dropHidingAddress(dets, viewDets []Detection) []Detection {
 		out = append(out, d)
 	}
 	return out
+}
+
+// outsideDomains drops the known names of a client that are in a domain
+// written another way: "acmebank" in "DC=acmebank,DC=local" and in
+// "acmebank[.]local". The passes for those forms come later, and give the
+// whole domain the placeholder it has everywhere.
+func outsideDomains(known []Detection, text string) []Detection {
+	isName := func(d Detection) bool {
+		return d.Lookups[0].Type == tokenstore.EntityTenant || d.Lookups[0].Type == tokenstore.EntityWinDomain
+	}
+	if !slices.ContainsFunc(known, isName) {
+		return known
+	}
+	var domains []tokenstore.Span
+	for _, m := range dotFormRuns(text) {
+		domains = append(domains, tokenstore.Span{Start: m[0], End: m[1]})
+	}
+	if hasLDAPName(text) {
+		for _, m := range ldapDomainRe.FindAllStringIndex(text, -1) {
+			if startsWord(text, m[0]) {
+				domains = append(domains, tokenstore.Span{Start: m[0], End: m[1]})
+			}
+		}
+	}
+	if len(domains) == 0 {
+		return known
+	}
+	slices.SortFunc(domains, func(a, b tokenstore.Span) int { return a.Start - b.Start })
+	return slices.DeleteFunc(known, func(d Detection) bool {
+		// Of either kind, one can hold it: the last or the one before.
+		i, _ := slices.BinarySearchFunc(domains, d.Start+1, func(s tokenstore.Span, start int) int { return s.Start - start })
+		return isName(d) && withinAny(d, domains[max(0, i-2):i])
+	})
+}
+
+// outsideAllowed drops the known names that are in a host or an address of
+// dets which the allow list has: "acmebank" in the allowed
+// "vpn.acmebank.com". A known password there is still one, and so is a known
+// Windows domain.
+func (e *Engine) outsideAllowed(known, dets []Detection, text string) []Detection {
+	_, _, typ := e.known.current(e.store)
+	isName := func(d Detection) bool {
+		return d.Lookups[0].Type == tokenstore.EntityTenant && typ[loginDomain+strings.ToLower(d.Lookups[0].Real)] == "" || d.need != nil
+	}
+	if len(e.allowPatterns.Load().patterns) == 0 || !slices.ContainsFunc(known, isName) {
+		return known
+	}
+	kept := map[[2]int]bool{}
+	for _, d := range e.filterAllowed(slices.Clone(dets), text) {
+		kept[[2]int{d.Start, d.End}] = true
+	}
+	var gone []tokenstore.Span
+	for _, d := range dets {
+		if !kept[[2]int{d.Start, d.End}] {
+			gone = append(gone, tokenstore.Span{Start: d.Start, End: d.End})
+		}
+	}
+	return slices.DeleteFunc(known, func(d Detection) bool { return isName(d) && withinAny(d, gone) })
 }
 
 // dropInsideAllowed drops the view's matches that are the tail of one the

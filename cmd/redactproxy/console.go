@@ -89,6 +89,9 @@ func stdinIsTerminal() bool {
 	if err != nil {
 		return false
 	}
+	if null, err := os.Stat(os.DevNull); err == nil && os.SameFile(info, null) {
+		return false // a character device too, with nobody at it
+	}
 	return info.Mode()&os.ModeCharDevice != 0
 }
 
@@ -138,17 +141,20 @@ func (c coloredWarnWriter) Write(p []byte) (int, error) {
 
 func handleConsoleLine(store *tokenstore.Store, engagement, dbPath, rulesPath, line string) {
 	fields := strings.Fields(line)
+	if fields[0] == "tokens" && len(fields) > 1 && (fields[1] == "remove" || fields[1] == "show") {
+		fields = fields[1:] // as it is typed in a shell
+	}
 	switch fields[0] {
 	case "show", "tokens":
 		if err := printTokens(store, engagement, dbPath); err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 		}
 	case "remove":
-		if len(fields) != 2 {
+		if len(fields) < 2 {
 			fmt.Println(`usage: remove <real-value>`)
 			return
 		}
-		if err := removeToken(store, fields[1], "show"); err != nil {
+		if err := removeToken(store, unquote(strings.Join(fields[1:], " ")), "show"); err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 		}
 	case "rules":
@@ -158,8 +164,8 @@ func handleConsoleLine(store *tokenstore.Store, engagement, dbPath, rulesPath, l
 rules commands: rules show | rules enable <category> | rules disable <category>
                 | rules block <value> | rules allow <value> | rules remove <value>
                 | rules attachments|images|video|audio allow|block
-  (rules block/allow here take one plain value: no --regex, --domain or
-  --note, and the engagement is this proxy's; use the standalone
+  (rules block/allow here take one plain value: no --regex, --domain,
+  --label or --note, and the engagement is this proxy's; use the standalone
   "redactproxy rules block/allow" command for those)`)
 	default:
 		fmt.Printf("unknown command %q; type \"help\"\n", fields[0])
@@ -220,7 +226,7 @@ func handleRulesConsoleLine(engagement, rulesPath string, args []string) {
 }
 
 // isRuleFlag reports whether s is one of the standalone rules command's
-// flags (--regex, --domain, --note, --engagement, --data-dir, with any
+// flags (--regex, --domain, --label, --note, --force, --engagement, --data-dir, with any
 // number of dashes, any letter case, with or without "=value") or a bare
 // "--", none of which the console takes. Other values that start with
 // "-" stay allowed: Claude Code's project folder names look like
@@ -233,7 +239,7 @@ func isRuleFlag(s string) bool {
 	switch strings.ToLower(name) {
 	case "":
 		return len(s) > 1 // "--", but a lone "-" is ordinary text
-	case "regex", "domain", "note", "engagement", "data-dir":
+	case "regex", "domain", "label", "note", "engagement", "data-dir", "force":
 		return true
 	}
 	return false

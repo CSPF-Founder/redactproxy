@@ -99,7 +99,7 @@ func TestEntityTypeFormats(t *testing.T) {
 		{"555-123-4567", EntityPhone, func(tok string) error {
 			// Not HasPrefix: the token is now "<fake area code>-" +
 			// TokenPhonePrefix + two digits, not literally starting with
-			// TokenPhonePrefix itself; see nanpFakeAreaCodes' doc comment.
+			// TokenPhonePrefix itself; see fakeAreaCode's doc comment.
 			if !strings.Contains(tok, TokenPhonePrefix) {
 				return fmt.Errorf("missing phone prefix: %q", tok)
 			}
@@ -259,7 +259,7 @@ func TestConcurrentGetOrCreate_DistinctValues(t *testing.T) {
 // the old design's exhaustion problem: NANP phone tokens used to be
 // minted from a single fixed area code's 100-slot 555-01XX block, so a
 // 101st distinct real number in one engagement would fail-closed and
-// block that request. Tokens are now drawn from nanpFakeAreaCodes'
+// block that request. Tokens are now drawn from fakeAreaCode's
 // spread of area codes combined with that same reserved block, so 500
 // distinct real numbers -- five times the old hard limit -- must all
 // mint cleanly with no collisions.
@@ -449,5 +449,20 @@ func TestIsLockTimeout_FalseForOtherErrors(t *testing.T) {
 	}
 	if IsLockTimeout(err) {
 		t.Errorf("IsLockTimeout(%v) = true, want false", err)
+	}
+}
+
+// A US number's placeholder is an area code and 555-01XX.
+func TestPhoneTokenPool_Size(t *testing.T) {
+	taken := map[string]string{}
+	for i := range 60000 {
+		tok, err := nextRandom(taken, randomTokenShapes[EntityPhone])
+		if err != nil {
+			t.Fatalf("no placeholder left after %d numbers: %v", i, err)
+		}
+		if tok[1:3] == "11" {
+			t.Fatalf("%s has a service code", tok)
+		}
+		taken[tok] = "x"
 	}
 }

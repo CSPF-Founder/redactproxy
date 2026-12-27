@@ -33,7 +33,8 @@ backup. Deleting the directory deletes the engagement, and the next run
 under that name starts from nothing.
 
 `tokens.db` holds the values it has replaced, so that it can put them
-back. They are the same values already in your scan output, configs and
+back, and parts of the model's replies as it wrote them, with
+placeholders. They are the same values already in your scan output, configs and
 notes on this machine, and by default the file is kept in your home
 folder. Handle the directory like the rest of the engagement: keep it on
 an encrypted disk, and delete it when the engagement ends. It is separate
@@ -63,7 +64,9 @@ redactproxy rules show                       # and for subcommands
 Passing a different name overwrites the marker, and the folder's
 commands use the new engagement's token store from then on. Nothing
 asks first, so check the name before you pass it in a folder that
-already has one. The proxy writes the marker only once it is
+already has one. Commands that only show something (`rules show`,
+`rules validate`, `tokens show`) leave the marker as it is, and a name
+that does not exist is reported, not created. The proxy writes the marker only once it is
 listening, so a start that fails (a refused `--listen`, a port in use)
 leaves the folder on its old engagement. (The wizard asks only when you type an existing
 engagement's name at its prompt.) There is no default
@@ -78,9 +81,6 @@ mapping is written and flushed to it before the placeholder is used in a
 request, so the proxy can never be killed holding a token that isn't on
 disk. Everything minted in earlier runs is still there when you restart;
 only the request in flight is lost.
-
-This is also why minting a large batch of new values is slower than
-re-sending the same content: each value is its own committed write.
 
 ## One process per engagement
 

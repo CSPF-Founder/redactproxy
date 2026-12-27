@@ -8,8 +8,6 @@ import (
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
-
-	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
 )
 
 // Kubernetes secrets, config files piped through base64 and PowerShell's
@@ -31,7 +29,7 @@ const (
 )
 
 // Base64Warning is shown wherever the category is switched off.
-const Base64Warning = "Client data inside base64 will be sent to the provider as it is."
+const Base64Warning = "Sensitive data inside base64 will be sent to the provider as it is."
 
 // base64Detector stands for the check in the detector list, so that it is
 // a category like any other. It finds nothing itself: the check needs the
@@ -533,15 +531,9 @@ func (e *Engine) findBase64(text string, dets []Detection) (hits []base64Hit, ke
 	return hits, kept, err
 }
 
-// coveredBy returns a test for whether one of dets, any that is replaced
-// for certain, spans all of [start, end).
+// coveredBy returns a test for whether one of dets spans all of [start, end).
 func coveredBy(dets []Detection) func(start, end int) bool {
-	var certain []Detection
-	for _, d := range dets {
-		if !d.PreserveIfUnknown {
-			certain = append(certain, d)
-		}
-	}
+	certain := slices.Clone(dets)
 	slices.SortFunc(certain, func(a, b Detection) int { return a.Start - b.Start })
 	reach := make([]int, len(certain)) // the furthest end up to each
 	for i, d := range certain {
@@ -556,20 +548,6 @@ func coveredBy(dets []Detection) func(start, end int) bool {
 	}
 }
 
-// establishedBy returns the real values dets make known by being replaced;
-// see applyDetectionsOpen.
-func establishedBy(dets []Detection) map[string]bool {
-	out := map[string]bool{}
-	for _, d := range dets {
-		if !d.PreserveIfUnknown {
-			for _, lk := range d.Lookups {
-				out[lk.Real] = true
-			}
-		}
-	}
-	return out
-}
-
 // addBase64 adds a detection for each base64 run that holds client data,
 // and drops those inside or across it: part of a run is never replaced.
 func (e *Engine) addBase64(dets []Detection, text string) (out []Detection, kept []string, err error) {
@@ -580,11 +558,13 @@ func (e *Engine) addBase64(dets []Detection, text string) (out []Detection, kept
 	var own []Detection
 	for _, h := range hits {
 		for _, s := range h.run.spans() {
-			own = append(own, simpleDetection(s[0], s[1], text[s[0]:s[1]], tokenstore.EntityCustomBlock))
+			own = append(own, labelledDetection(s[0], s[1], text[s[0]:s[1]], "encoded"))
 		}
 	}
 	own = e.filterAlreadyTokenized(e.filterAllowed(own, text), text)
-	return append(slices.DeleteFunc(dets, func(d Detection) bool { return overlapsAny(own, d.Start, d.End) }), own...), kept, nil
+	return append(slices.DeleteFunc(dets, func(d Detection) bool {
+		return !isBlocked(d) && overlapsAny(own, d.Start, d.End) // see resolveBlocked for one that is cut
+	}), own...), kept, nil
 }
 
 // overlapsAny reports whether [start, end) overlaps one of dets, which are
@@ -612,6 +592,6 @@ func (e *Engine) SetLogger(l *slog.Logger) { e.logger.Store(l) }
 // warnBase64Cut says, once, that a run was too long to check whole.
 func (e *Engine) warnBase64Cut() {
 	if l := e.logger.Load(); l != nil && !e.base64CutLogged.Swap(true) {
-		l.Warn("a base64 text over 1 MB was checked for client data in its first 1 MB only; the rest was sent unchecked (said once)")
+		l.Warn("a base64 text over 1 MB was checked for sensitive data in its first 1 MB only; the rest was sent unchecked (said once)")
 	}
 }

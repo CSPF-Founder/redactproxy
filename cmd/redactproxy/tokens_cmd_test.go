@@ -48,6 +48,9 @@ func TestTokensShow_EmptyStoreSucceeds(t *testing.T) {
 	t.Chdir(t.TempDir())
 
 	base := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(base, "engagements", "xyz-example-corp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := tokensShow([]string{"-engagement", "xyz-example-corp", "-data-dir", base}); err != nil {
 		t.Fatalf("expected `tokens show` against a fresh, empty store to succeed, got %v", err)
 	}
@@ -147,12 +150,24 @@ func TestTokensRemove_RequiresExactlyOneValueArgument(t *testing.T) {
 	}
 }
 
+// homeWithEngagement gives the test a home folder of its own with an
+// engagement in it, so that it neither needs nor changes the real one.
+func homeWithEngagement(t *testing.T, name string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, ".redactproxy", "engagements", name), 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTokensRemove_FlagAfterValueErrorExplainsOrdering(t *testing.T) {
 	// Value-before-flags means the flag package stops parsing at the
 	// value, so -engagement is never seen and resolution falls back to
 	// this folder's marker. It needs one, or the command fails on "no
 	// engagement" long before reaching the argument-ordering check this
 	// test is actually about.
+	homeWithEngagement(t, "xyz-example-corp")
 	t.Chdir(t.TempDir())
 	if err := rememberEngagement("xyz-example-corp"); err != nil {
 		t.Fatal(err)

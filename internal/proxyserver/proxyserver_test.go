@@ -1456,49 +1456,6 @@ func TestProxy_Streaming_ToolUseInputAtCapIsStillDetokenized(t *testing.T) {
 	}
 }
 
-func TestProxy_Streaming_ThinkingBlockNeverModified(t *testing.T) {
-	dir := t.TempDir()
-	store, err := tokenstore.Open(filepath.Join(dir, "tokens.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-
-	token, err := store.GetOrCreateToken("widgetcorp-fixture.com", tokenstore.EntityDomain)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// A thinking block containing a token-looking substring must pass
-	// through completely untouched: never buffered, never rewritten,
-	// since any edit would invalidate its signature on replay.
-	thinkingText := "considering " + token
-	frames := []string{
-		sseFrame("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`),
-		sseFrame("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":%q}}`, thinkingText)),
-		sseFrame("content_block_stop", `{"type":"content_block_stop","index":0}`),
-	}
-	upstream := sseUpstream(t, frames)
-	defer upstream.Close()
-
-	engine := redact.New(store, redact.DefaultDetectors()...)
-	upstreamURL, _ := url.Parse(upstream.URL)
-	srv := New(Config{Upstream: upstreamURL, Engine: engine})
-	ts := httptest.NewServer(srv)
-	defer ts.Close()
-
-	resp, err := http.Post(ts.URL+"/v1/messages", "application/json", strings.NewReader(`{"stream":true,"messages":[]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-
-	raw, _ := io.ReadAll(resp.Body)
-	if !strings.Contains(string(raw), thinkingText) {
-		t.Fatalf("thinking block content was modified; expected byte-identical passthrough of %q, got: %s", thinkingText, raw)
-	}
-}
-
 // TestProxy_Streaming_CompactionBlockNeverModified is the compaction
 // counterpart of the thinking test above: a server-side compaction
 // block is signed, so its streamed summary must reach the client
@@ -2065,7 +2022,7 @@ func TestSSEFrame_MultiLineDataSurvivesPassThrough(t *testing.T) {
 	var wire bytes.Buffer
 	writeSSEFrame(&wire, wantEvent, wantData)
 
-	gotEvent, gotData, ok, err := readSSEFrame(bufio.NewReader(&wire))
+	gotEvent, gotData, ok, err := readSSEFrame(bufio.NewReader(&wire), nil)
 	if err != nil || !ok {
 		t.Fatalf("re-reading the emitted frame: ok=%v err=%v", ok, err)
 	}
@@ -2099,7 +2056,7 @@ func TestHandleBlockDelta_PEMPlaceholderRestoredAtEveryChunkSize(t *testing.T) {
 	for size := 1; size <= 20; size++ {
 		rec := httptest.NewRecorder()
 		blocks := map[int]*blockState{}
-		srv.handleBlockStart(rec, rec, "content_block_start", `{}`, map[string]any{"index": float64(0), "content_block": map[string]any{"type": "text"}}, blocks)
+		srv.handleBlockStart(rec, rec, "content_block_start", `{}`, map[string]any{"index": float64(0), "content_block": map[string]any{"type": "text"}}, blocks, "")
 		for i := 0; i < len(wire); i += size {
 			srv.handleBlockDelta(rec, rec, "content_block_delta", `{}`, map[string]any{"index": float64(0), "delta": map[string]any{"type": "text_delta", "text": wire[i:min(i+size, len(wire))]}}, blocks, "/v1/messages")
 		}

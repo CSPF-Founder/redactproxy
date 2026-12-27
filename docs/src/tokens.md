@@ -16,8 +16,6 @@ tokens for engagement "eng-2026-014"
 
 aws_key (1):
   AKIAIOSFODNN7EXAMPLE                     -> AKIAFAKEA7F002EFA477  (first seen 2026-09-05 11:20:14 IST)
-conn_string (1):
-  appuser:s3cr3tpw@db.xyzcorp-fixture.internal:5432 -> REDACTED-CREDS-26d467f58e4caccccca3eda7  (first seen 2026-09-05 11:20:14 IST)
 domain (1):
   xyzcorp-fixture.internal                 -> tok5198ede8bdbb1ada  (first seen 2026-09-05 11:20:14 IST)
 email_local (1):
@@ -26,6 +24,8 @@ ip_network (1):
   10.42.7                                  -> 198.18.0  (first seen 2026-09-05 11:20:14 IST)
 mac (1):
   00:1b:44:11:3a:b7                        -> 02:00:00:aa:14:b7  (first seen 2026-09-05 11:20:14 IST)
+password (1):
+  s3cr3tpw                                 -> FAKE-PASSWORD-309a9a8476a680fb4a61481c  (first seen 2026-09-05 11:20:14 IST)
 
 6 total
 ```
@@ -36,7 +36,7 @@ org placeholder, with the real public suffix appended outside the
 mapping. An IPv4 entry is a /24 network, not a host address, which is
 why one entry covers every host you touched on that subnet.
 
-This is the cheapest way to see what the model has actually been shown,
+This is the quickest way to see what the model has actually been shown,
 and it needs no debug logging, so nothing extra is written to disk.
 
 ## Undoing one mapping
@@ -100,6 +100,7 @@ rules disable <category>
 rules block <value>
 rules allow <value>
 rules remove <value>
+rules attachments|images|video|audio allow|block
 help
 ```
 
@@ -109,8 +110,8 @@ CLI, so they behave identically. Two differences worth knowing:
 - The console's `block`/`allow` are the simplified form. Everything
   after the verb is one literal value, so `rules block XYZ Another Corp`
   works without quoting (one pair of quotes around the value, typed
-  from habit, is removed), but there is no `--regex`, `--domain` or
-  `--note`, and no `--engagement` or `--data-dir` (the console always
+  from habit, is removed), but there is no `--regex`, `--domain`,
+  `--label` or `--note`, and no `--engagement` or `--data-dir` (the console always
   works on its own proxy's engagement). The console refuses any of
   these, wherever they appear in the line, rather than saving them as
   text. Use the standalone CLI in a second terminal for those.
@@ -143,8 +144,9 @@ otherwise. The ones worth reacting to:
 - `allowlist category disabled: values normally exempted by this
   allowlist will now be redacted instead`: the inverted case, more gets
   redacted rather than less.
-- `rules.json reload failed; keeping previous rules active`: your edit
-  is invalid. Run `redactproxy rules validate` to see why. The proxy is
+- `rules.json could not be read again; the previous rules stay active`,
+  or `rules.json reload failed; keeping previous rules active`: the file
+  is damaged or gone, or your edit is invalid. Run `redactproxy rules validate` to see why. The proxy is
   still running on the last good ruleset.
 - `block entry marked "is_domain" doesn't look like a real domain`: a
   hand edit set `is_domain` on something that isn't one. It has fallen

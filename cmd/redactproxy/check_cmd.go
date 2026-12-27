@@ -8,11 +8,13 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 
 	"github.com/CSPF-Founder/redactproxy/internal/redact"
@@ -170,12 +172,8 @@ func checkRules(explicit, dataDir string) (*rules.Compiled, error) {
 		}
 		name = marked
 	}
-	known, err := listExistingEngagements(dataDir)
-	if err != nil {
+	if err := mustExist(dataDir, name); err != nil {
 		return nil, err
-	}
-	if !slices.Contains(known, name) {
-		return nil, fmt.Errorf("no engagement %q; run `redactproxy wizard` to set one up", name)
 	}
 	path, err := rulesPathFor(dataDir, name)
 	if err != nil {
@@ -199,8 +197,18 @@ func checkText(text string, compiled *rules.Compiled, diff bool, out, info io.Wr
 	if err != nil {
 		return false, err
 	}
-	// It holds the real values found, so failing to remove it is an error.
+	// It holds the real values found, so failing to remove it is an error,
+	// and it must go when the output is cut off or on Ctrl-C too.
 	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
+	signal.Ignore(syscall.SIGPIPE) // a closed pipe is a failed write, below
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(stop)
+	go func() {
+		<-stop
+		_ = os.RemoveAll(dir)
+		os.Exit(130)
+	}()
 	store, err := tokenstore.Open(filepath.Join(dir, "tokens.db"))
 	if err != nil {
 		return false, err
@@ -222,7 +230,9 @@ func checkText(text string, compiled *rules.Compiled, diff bool, out, info io.Wr
 	} else {
 		_, _ = w.WriteString(sent) // Flush reports a failed write
 	}
-	if err := w.Flush(); err != nil {
+	if err := w.Flush(); errors.Is(err, syscall.EPIPE) {
+		return false, nil // whoever read it has seen enough
+	} else if err != nil {
 		return false, err
 	}
 
@@ -248,7 +258,7 @@ func checkText(text string, compiled *rules.Compiled, diff bool, out, info io.Wr
 			_, _ = fmt.Fprintf(info, "  %-20s %d\n", t, counts[t])
 		}
 	}
-	_, _ = fmt.Fprintln(info, "Read the text for client data that is still there: only what a detector or a rule")
+	_, _ = fmt.Fprintln(info, "Read the text for sensitive data that is still there: only what a detector or a rule")
 	_, _ = fmt.Fprintln(info, "finds is replaced. The placeholders differ from the ones a running proxy uses.")
 	return len(types) > 0, nil
 }

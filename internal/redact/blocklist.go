@@ -2,6 +2,7 @@ package redact
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -22,11 +23,76 @@ import (
 // engagement needs redacted that no built-in detector covers (a
 // customer name variant, an internal project codename, ...).
 func NewBlockDetector(patterns []*regexp.Regexp) Detector {
-	return blockDetector{patterns: patterns}
+	return NewLabelledBlockDetector(patterns, nil)
 }
+
+// NewLabelledBlockDetector is NewBlockDetector with a label for each pattern,
+// which its placeholders show: "tok-blocked-name-<hex>". "" is for none.
+func NewLabelledBlockDetector(patterns []*regexp.Regexp, labels []string) Detector {
+	d := blockDetector{patterns: patterns, labels: labels}
+	for _, re := range patterns {
+		whole, err := regexp.Compile(`\A(?:` + re.String() + `)\z`)
+		if err != nil {
+			whole = nothingRe // too long with the ends added
+		}
+		d.whole = append(d.whole, whole)
+	}
+	return d
+}
+
+var nothingRe = regexp.MustCompile(`[^\x{0}-\x{10FFFF}]`)
 
 type blockDetector struct {
 	patterns []*regexp.Regexp
+	whole    []*regexp.Regexp // the same, for a text that is nothing else
+	labels   []string         // of the pattern with the same index; may be shorter
+}
+
+func (d blockDetector) label(i int) string {
+	if i < len(d.labels) {
+		return d.labels[i]
+	}
+	return ""
+}
+
+// blockRules returns the block entries of all active detectors.
+func (e *Engine) blockRules() (all blockDetector) {
+	for _, d := range *e.detectors.Load() {
+		if bd, ok := d.(blockDetector); ok {
+			all.labels = append(all.labels, make([]string, len(all.patterns)-len(all.labels))...)
+			all.patterns = append(all.patterns, bd.patterns...)
+			all.whole = append(all.whole, bd.whole...)
+			all.labels = append(all.labels, bd.labels...)
+		}
+	}
+	return all
+}
+
+// typeToMint is lk's type with what its placeholder is to show: the label, or
+// the prefix of a key.
+func (e *Engine) typeToMint(lk lookup) tokenstore.EntityType {
+	if lk.label == "" && lk.Type != tokenstore.EntityBearerToken {
+		return tokenstore.KeyType(lk.Type, lk.Real)
+	}
+	if _, ok := e.store.LookupToken(lk.Real); ok {
+		return lk.Type // it keeps the one it has
+	}
+	if lk.label == "" {
+		return tokenKind(lk.Real)
+	}
+	rules, label := e.blockRules(), lk.label
+	if !lk.byRule && (lk.Type == tokenstore.EntityCustomBlock || lk.Type == tokenstore.EntityTenant) {
+		// What the user says about the value goes first, also if it is nothing.
+		if i := slices.IndexFunc(rules.whole, func(re *regexp.Regexp) bool { return re.MatchString(lk.Real) }); i >= 0 {
+			label = rules.label(i)
+		}
+	}
+	if slices.ContainsFunc(rules.patterns, func(re *regexp.Regexp) bool { return re.MatchString(label) }) {
+		if label = ""; lk.Type != tokenstore.EntityCustomBlock && lk.Type != tokenstore.EntityTenant {
+			return lk.Type
+		}
+	}
+	return tokenstore.LabelledType(lk.Type, label)
 }
 
 // invisibleChars are characters that show nothing but break a match: a
@@ -61,7 +127,7 @@ func (d blockDetector) Detect(text string) ([]Detection, error) {
 	if strings.ContainsAny(text, invisibleChars) {
 		scan, offsets = withoutInvisible(text)
 	}
-	for _, re := range d.patterns {
+	for i, re := range d.patterns {
 		for _, loc := range re.FindAllStringIndex(scan, -1) {
 			if offsets != nil {
 				loc = []int{offsets[loc[0]], offsets[loc[1]]}
@@ -70,7 +136,10 @@ func (d blockDetector) Detect(text string) ([]Detection, error) {
 			if strings.HasPrefix(val, tokenstore.TokenCustomBlockPrefix) {
 				continue // already a token
 			}
-			out = append(out, simpleDetection(loc[0], loc[1], val, tokenstore.EntityCustomBlock))
+			det := simpleDetection(loc[0], loc[1], val, tokenstore.EntityCustomBlock)
+			det.Lookups[0].byRule = true
+			det.Lookups[0].label = d.label(i)
+			out = append(out, det)
 		}
 	}
 	return out, nil
@@ -137,7 +206,7 @@ func (d domainBackstop) backstopDetections(text string) []Detection {
 				})
 				continue
 			}
-			out = append(out, simpleDetection(loc[0], loc[1], val, tokenstore.EntityCustomBlock))
+			out = append(out, labelledDetection(loc[0], loc[1], val, "domain"))
 		}
 	}
 	return out

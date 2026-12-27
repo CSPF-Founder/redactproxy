@@ -1,6 +1,6 @@
 # Detector categories
 
-There are 50 detector categories. Each can be enabled or disabled per
+There are 54 detector categories. Each can be enabled or disabled per
 engagement:
 
 ```bash
@@ -41,7 +41,7 @@ the same source. This page is that list, grouped.
 
 | Category | Detects |
 |---|---|
-| `cicd.circleci` | CircleCI API tokens. |
+| `cicd.circleci` | CircleCI API tokens, personal and project. |
 | `cicd.snyk` | Snyk API tokens. |
 | `cicd.terraform` | Terraform Cloud/Enterprise API tokens. |
 | `cicd.vault` | HashiCorp Vault tokens. |
@@ -70,14 +70,14 @@ the same source. This page is that list, grouped.
 | Category | Detects |
 |---|---|
 | `comms.sendgrid` | SendGrid API keys. |
-| `comms.twilio` | Twilio account SIDs. |
+| `comms.twilio` | Twilio account SIDs and API key SIDs. |
 
 ### `contact`
 
 | Category | Detects |
 |---|---|
-| `contact.email` | Email addresses. Off, an address at a redacted domain still has its name replaced. |
-| `contact.intl_phone` | Non-NANP international phone numbers. |
+| `contact.email` | Email addresses. At Gmail, Outlook and similar the name is replaced and the domain stays. Off, an address at a redacted domain still has its name replaced. |
+| `contact.intl_phone` | Non-NANP international phone numbers, and UK numbers without +44 next to a word such as tel or mobile. |
 | `contact.phone` | NANP-shaped (US/Canada) phone numbers, without separators only when written with +1 (+14155550100). |
 
 ### `encoded`
@@ -86,11 +86,18 @@ the same source. This page is that list, grouped.
 |---|---|
 | `encoded.base64` | Base64 text of 24 characters or more (also base64url, wrapped lines and PowerShell -EncodedCommand) that holds anything the other categories or your block entries would replace. The whole piece becomes one placeholder. |
 
+### `financial`
+
+| Category | Detects |
+|---|---|
+| `financial.card` | Payment card numbers: a known issuer's prefix and length, and a valid check digit (Luhn). |
+| `financial.iban` | Bank account numbers (IBAN) with valid check digits. |
+
 ### `india_pii`
 
 | Category | Detects |
 |---|---|
-| `india_pii.aadhaar` | Indian Aadhaar numbers (12-digit, Verhoeff-checksum validated). |
+| `india_pii.aadhaar` | Indian Aadhaar numbers (12 digits, with a valid check digit). Without spaces only near the word Aadhaar or UID. |
 | `india_pii.pan` | Indian PAN numbers (Permanent Account Number, 10-character alphanumeric). |
 
 ### `network`
@@ -101,7 +108,7 @@ the same source. This page is that list, grouped.
 | `network.internal_host` | Internal hostnames with no dot (appdbnode02), when they contain a digit and stand as the host of a URL or before a port after "@". |
 | `network.ipv4` | IPv4 addresses. |
 | `network.ipv6` | IPv6 addresses. |
-| `network.mac` | MAC addresses, with colons or dashes. Cisco's form (0050.56a1.b2c3) only next to a word such as mac or arpa, or once the address is known. |
+| `network.mac` | MAC addresses, with colons or dashes, also without leading zeros as macOS prints them (0:50:56:b9:1c:7e). Cisco's form (0050.56a1.b2c3) only next to a word such as mac or arpa, or once the address is known. |
 
 ### `packages`
 
@@ -113,22 +120,28 @@ the same source. This page is that list, grouped.
 
 | Category | Detects |
 |---|---|
-| `payments.razorpay` | Razorpay API keys. |
-| `payments.stripe` | Stripe API keys. |
+| `payments.razorpay` | Razorpay API keys, live and test. |
+| `payments.stripe` | Stripe API keys, live and test, and webhook signing secrets (whsec_). |
 
 ### `secrets`
 
 | Category | Detects |
 |---|---|
-| `secrets.bearer_token` | Opaque Bearer/API tokens and HTTP Basic credentials following an Authorization header. |
+| `secrets.bearer_token` | Opaque Bearer/API tokens and HTTP Basic credentials following an Authorization header, and application secrets by their names (JWT_SECRET, ENCRYPTION_KEY, refresh_token, machineKey). |
 | `secrets.connection_string` | Database/service connection strings with embedded credentials. |
-| `secrets.itsdangerous_token` | Flask itsdangerous-signed tokens (session/CSRF tokens). |
+| `secrets.itsdangerous_token` | Flask itsdangerous-signed tokens (session/CSRF tokens), and Django sessions: the stored data and the session key. |
 | `secrets.jwt` | JSON Web Tokens (JWTs). |
-| `secrets.password` | Plaintext passwords labeled by a password-like key (DB_PASSWORD=..., "password": "...", password: ...), and unlabeled ones where a known tool or format puts them: a netexec login line ([+] DOMAIN\user:pass), -p on evil-winrm, netexec and similar tools, an Impacket target (domain/user:pass@host), sshpass -p, <password>...</password>, and key="DbPassword" value="...". Also the formats of curl -u, mysql -p, xfreerdp and rdesktop, cmdkey, net use, smbclient and other Samba tools (-U user%pass), ConvertTo-SecureString, wp-config.php, .netrc, .pgpass (on PostgreSQL ports), Oracle JDBC URLs, ipsec.secrets, Cisco type 7, SNMP community names, saved Wi-Fi keys, Windows autologon, LSA secrets from secretsdump, otpauth URLs, Jenkins secrets and Docker logins. |
-| `secrets.password_hash` | Password hashes (MD5/NTLM/SHA-1/SHA-256), only when labeled by a nearby keyword, in an LM:NT pair, after a pass-the-hash flag (-H, -hashes) after DOMAIN\user:, NetNTLMv1/v2 responses (user::DOMAIN:...), and crypt(3) hashes ($2b$, $1$, $5$, $6$, $y$, $argon2, $apr1$, $P$, $krb5tgs$, $DCC2$, MySQL, SQL Server). A cracked password written after a hash, as hashcat --show writes it (hash:password, an NT/MD5 hash alone on its line included), is replaced too. |
+| `secrets.password` | Plaintext passwords labeled by a password-like key (DB_PASSWORD=..., "password": "...", password: ...), and unlabeled ones where a known tool or format puts them: a netexec login line ([+] DOMAIN\user:pass), -p on evil-winrm, netexec and similar tools, an Impacket target (domain/user:pass@host), sshpass -p, <password>...</password>, and key="DbPassword" value="...". Also the formats of curl -u, mysql -p, xfreerdp and rdesktop, cmdkey, net use, smbclient and other Samba tools (-U user%pass), ConvertTo-SecureString, wp-config.php, .netrc, .pgpass (on PostgreSQL ports), Oracle JDBC URLs, ipsec.secrets, Cisco type 7, SNMP community names, saved Wi-Fi keys, Windows autologon, LSA secrets from secretsdump, otpauth URLs, Jenkins secrets and Docker logins, and those in the output or options of LAPS, kerbrute, hydra, Metasploit, mimikatz, net user, psexec, schtasks, Redis and the OpenLDAP tools (ldapsearch -w). |
+| `secrets.password_hash` | Password hashes (MD5/NTLM/SHA-1/SHA-256), only when labeled by a nearby keyword, in an LM:NT pair, after a pass-the-hash flag (-H, -hashes) after DOMAIN\user:, NetNTLMv1/v2 responses (user::DOMAIN:...), and crypt(3) hashes ($2b$, $1$, $5$, $6$, $y$, $argon2, $apr1$, $P$, $krb5tgs$, $DCC2$, MySQL, SQL Server, Cisco 8 and 9, SCRAM). Also NT hashes and Kerberos keys as Rubeus and mimikatz print or take them. A cracked password written after a hash, as hashcat --show writes it (hash:password, an NT/MD5 hash alone on its line included), is replaced too. |
 | `secrets.pem_key` | PEM-armored private key blocks, also with the end cut off, and the private lines of a PuTTY key file. |
 | `secrets.session_cookie` | Session cookie values after a well-known cookie name (JSESSIONID=, PHPSESSID=, connect.sid=, sessionid=, ..._session=), CSRF tokens (X-CSRF-Token, XSRF-TOKEN, csrfmiddlewaretoken, __RequestVerificationToken) and X-Amz-Security-Token. |
 | `secrets.vendor_keys` | Other vendor-prefixed keys: Google OAuth, Hugging Face, Shopify, PyPI, Databricks, Slack app, Telegram and Discord bot tokens, Microsoft Entra client secrets, and the signature of an Azure SAS URL. |
+
+### `us_pii`
+
+| Category | Detects |
+|---|---|
+| `us_pii.ssn` | US social security numbers next to a label such as SSN, and everywhere after that. |
 
 ### `vcs`
 
@@ -136,13 +149,14 @@ the same source. This page is that list, grouped.
 |---|---|
 | `vcs.bitbucket` | Bitbucket app passwords/tokens. |
 | `vcs.github` | GitHub personal access / OAuth tokens. |
-| `vcs.gitlab` | GitLab personal access tokens. |
+| `vcs.gitlab` | GitLab tokens: personal, project and group access tokens, and deploy, runner, CI job, trigger and other tokens. |
 
 ### `windows_ad`
 
 | Category | Detects |
 |---|---|
-| `windows_ad.gpp_cpassword` | Group Policy Preferences `cpassword` values, trivially decryptable via Microsoft's published MS14-025 AES key. |
+| `windows_ad.gpp_cpassword` | Group Policy Preferences `cpassword` values, which anyone can decrypt: Microsoft published the AES key in its MS-GPPREF specification. |
+| `windows_ad.login` | The domain and user name of a Windows login (`ACMEBANK\jdoe`), and both on their own once a tool, a label, a password or a hash proves that it is one. Names that are the same everywhere (administrator, NT AUTHORITY) stay readable. |
 | `windows_ad.machine_account` | `$`-suffixed Active Directory machine/computer account names (e.g. `WORKSTATION01$`) in a `secretsdump.py`/pwdump line. |
 
 ## The allowlist categories
@@ -155,8 +169,7 @@ infrastructure that carries no client identity: that a domain is GitHub
 and it can therefore use the `gh` CLI, that a hostname is Google Tag
 Manager rather than client infrastructure, that a callback domain is
 Burp Collaborator and therefore your own tooling, likely an SSRF or RCE
-test. Tokenize those and the model loses context it would otherwise have
-for free.
+test. Tokenize those and the model loses useful context.
 
 Most engagements should leave all five enabled. The one worth
 considering individually is `allowlist.third_party_saas`, since a vendor
@@ -219,7 +232,7 @@ redactproxy rules disable allowlist.version_numbers
 ## What is deliberately not detected
 
 Some things are excluded on purpose, because a detector that fires on
-innocent text costs more than one that misses an edge case:
+innocent text does more harm than one that misses an edge case:
 
 - **Bare apex domains on file-extension TLDs** (`.do`, `.ai`, `.rs`,
   `.sh`, `.py`). `main.rs` and `logo.ai` are far more often filenames.

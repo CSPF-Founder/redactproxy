@@ -29,7 +29,7 @@ The wizard is a normal, separate invocation of the binary. It doesn't
 need a running proxy, and you can re-run it at any time, including
 mid-session against an engagement whose proxy is already up.
 
-### 1. Customer name variations
+### 1. Company name variations
 
 Names have no detectable shape, so nothing finds them automatically.
 This is where you list them: the legal name, the trading name,
@@ -37,10 +37,13 @@ abbreviations, product names, internal codenames. One per line, blank
 line to move on.
 
 ```text
-Customer name variations (legal name, abbreviations, product names, one per line, blank line to move on):
+Company name variations (legal name, abbreviations, product names, one per line, blank line to move on):
 > XYZCorp
 > XYZ Corporation
 >
+
+For people's names, addresses or other private text, run:
+  redactproxy rules block --engagement eng-2026-014 --label name "Maria Quill"
 ```
 
 These become case-insensitive **substring** matches, so `XYZCorp`
@@ -65,8 +68,7 @@ structure-preserving domain treatment described in
 
 The wizard then offers the other forms of what you typed: a multi-word
 name as one word, and the name inside a domain, which otherwise stays
-readable in places such as `acmecorp.sharepoint.com`, a bucket name or a
-login:
+readable in places such as a bucket name or a login:
 
 ```text
 Other forms of these names. An entry also matches inside longer words.
@@ -93,7 +95,7 @@ as at the top of this page.
 
 ```text
 File attachments (PDFs and other files) and images can't be redacted: the
-proxy can't read inside them, so a client name in a PDF or a screenshot
+proxy can't read inside them, so a company name in a PDF or a screenshot
 reaches the provider. Titles, file names and plain-text documents are
 redacted either way. Blocking one refuses any request that carries it.
 Block file attachments? [Y/n]
@@ -110,7 +112,7 @@ All default to block. After these comes the question about base64 (see
 Config files, Kubernetes secrets and PowerShell commands often carry base64.
 When a piece is replaced, the model cannot read it directly, but it can still
 decode it with a shell command.
-Check base64 text for client data, and replace it if any is found? [Y/n]
+Check base64 text for sensitive data, and replace it if any is found? [Y/n]
 ```
 
 Keep the media blocked unless you need the agent to read
@@ -167,8 +169,8 @@ wrote ./.claude/settings.local.json
 
 Optional: a per-prompt reminder. In a long session Claude can drift from the
 CLAUDE.md note (retyping a placeholder wrongly, commenting on fake IP ranges).
-This adds a one-line reminder of the rules to every prompt you send. It costs
-about 60 words of input per prompt, and you can remove it from the settings later.
+This adds a one-line reminder of the rules to every prompt you send. It adds
+about 60 words to each prompt, and you can remove it from the settings later.
 Add the per-prompt reminder? [y/N]
 ```
 
@@ -182,7 +184,7 @@ Add a note explaining the redaction placeholders to AGENTS.md (./AGENTS.md)? [Y/
 appended the redaction-placeholder note to ./AGENTS.md
 
 Configure OpenCode in this folder to use the proxy (writes ./opencode.json)? [Y/n] y
-Allow OpenCode's web search? It sends search text, with real client values,
+Allow OpenCode's web search? It sends search text, with real, sensitive values,
 straight to a search service (Exa, Tavily, ...), not through this proxy [y/N]
 wrote ./opencode.json (provider zai-coding-plan through http://127.0.0.1:8787, sharing off, web search off)
 ```
@@ -244,25 +246,6 @@ That's it. The agent reads this folder's settings and its traffic now
 goes through the proxy. With z.ai and OpenCode, save your key first with
 `opencode auth login` if you didn't type it into the wizard.
 
-## Without the wizard
-
-You can also set up Claude Code by hand. Add the `CLAUDE.md` note and the
-settings from [Configuring Claude Code](./claude-code.md), then point it
-at the proxy:
-
-```bash
-redactproxy --engagement eng-2026-014    # terminal 1
-export ANTHROPIC_BASE_URL=http://127.0.0.1:8787    # terminal 2
-claude
-```
-
-`ANTHROPIC_BASE_URL` only applies to the shell you set it in. Close that
-terminal when you're done with the engagement, or `unset` it, so an
-unrelated session later doesn't go through the same proxy by accident.
-
-For OpenCode, write `opencode.json` by hand from
-[Configuring OpenCode](./opencode.md).
-
 ## Check it's working
 
 The agent's own answers can't tell you: replies come back with real
@@ -285,6 +268,25 @@ To see each substitution as it happens, restart the proxy once with
 `--debug-level replacements`. That writes real values to `debug.log`,
 so turn it off again afterwards (see
 [Debug logging](./security/debug-logging.md)).
+
+## Without the wizard
+
+You can also set up Claude Code by hand. Add the `CLAUDE.md` note and the
+settings from [Configuring Claude Code](./claude-code.md), then point it
+at the proxy:
+
+```bash
+redactproxy --engagement eng-2026-014    # terminal 1
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8787    # terminal 2
+claude
+```
+
+`ANTHROPIC_BASE_URL` only applies to the shell you set it in. Close that
+terminal when you're done with the engagement, or `unset` it, so an
+unrelated session later doesn't go through the same proxy by accident.
+
+For OpenCode, write `opencode.json` by hand from
+[Configuring OpenCode](./opencode.md).
 
 ## What next
 

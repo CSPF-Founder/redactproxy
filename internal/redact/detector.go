@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -40,6 +41,14 @@ import (
 type lookup struct {
 	Real string
 	Type tokenstore.EntityType
+	// was, if set, is the form older versions stored the value in. One
+	// that is in the store keeps its token.
+	was string
+	// label says what the value is, in the placeholder of a type that shows
+	// it. byRule is set on a match of a block entry, whose label it is, if
+	// it has one.
+	label  string
+	byRule bool
 }
 
 // Detection is a single real-value match found in text, in byte offsets
@@ -70,6 +79,13 @@ type Detection struct {
 	// otherwise it's left as literal text. See domainDetector.Detect
 	// for how the position is classified.
 	PreserveIfUnknown bool
+	// ofDomain, if set, is the value that has to be known in place of the
+	// first lookup's: the Windows domain, or block entry, in front of a
+	// user name that could be something else.
+	ofDomain string
+	// loginOf is the domain of a login known by its form alone. If that is
+	// a known one, the login is proven; see settle.
+	loginOf string
 	// hostIP is set on a domain or email detection whose host carries an
 	// IPv4 address, for the allow list; see withHostIP and filterAllowed.
 	hostIP *hostIP
@@ -77,12 +93,29 @@ type Detection struct {
 	// over a longer one from the same start. In "alice:Pass2024@host.com"
 	// after an Impacket script the password is no email's local part.
 	exact bool
+	// also are values that go with the match and are stored, though the
+	// replacement does not show them; see resolveBlocked.
+	also []lookup
+	// need, if set, is a name that has to be known; see settleNames.
+	need *need
+	// written is the address, or the domain, the match stands for, where the
+	// text does not show it as one; for the allow list.
+	written string
+	// cased is a domain with capitals as it is written, if it can be a name in
+	// code as well; see writtenCase.
+	cased string
 }
 
 // simpleDetection builds a Detection with exactly one lookup and no
 // reconstruction: the token itself is the whole replacement.
 func simpleDetection(start, end int, real string, typ tokenstore.EntityType) Detection {
 	return Detection{Start: start, End: end, Lookups: []lookup{{Real: real, Type: typ}}}
+}
+
+// labelledDetection is one for a value that has no type of its own; label
+// says in its placeholder what it is.
+func labelledDetection(start, end int, real, label string) Detection {
+	return Detection{Start: start, End: end, Lookups: []lookup{{Real: real, Type: tokenstore.EntityCustomBlock, label: label}}}
 }
 
 // wholeMatchDetector covers the shape most vendor-credential detectors
@@ -111,11 +144,39 @@ type wholeMatchDetector struct {
 	tokenMarker string
 }
 
+// keyEnd matches the last part of a key: min to max characters of class, or
+// any number from min if max is 0. A random one can end in "-", which is no
+// character of a word, so that \b does not match behind it.
+func keyEnd(class string, min, max int) string {
+	upTo := ""
+	if max > 0 {
+		upTo = strconv.Itoa(max - 1)
+	}
+	return class + `{` + strconv.Itoa(min-1) + `,` + upTo + `}(?:-|[A-Za-z0-9_]\b)`
+}
+
+// withoutLine returns a match of re without the line of dashes behind it,
+// which keyEnd takes for a part of the key, or "" if there is no key then.
+func withoutLine(re *regexp.Regexp, val string) string {
+	if !strings.HasSuffix(val, "---") {
+		return val
+	}
+	key := strings.TrimRight(val, "-")
+	if re.FindString(key) != key {
+		return ""
+	}
+	return key
+}
+
 func (d wholeMatchDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
 	for _, loc := range d.re.FindAllStringIndex(text, -1) {
-		val := text[loc[0]:loc[1]]
-		if strings.Contains(val, d.tokenMarker) {
+		val := withoutLine(d.re, text[loc[0]:loc[1]])
+		if val == "" {
+			continue
+		}
+		loc[1] = loc[0] + len(val)
+		if tokenstore.IsKeyPlaceholder(d.entity, val, d.tokenMarker) {
 			continue // already a token
 		}
 		out = append(out, simpleDetection(loc[0], loc[1], val, d.entity))
@@ -181,6 +242,22 @@ var ownEmailLocalTokenRe = regexp.MustCompile(`^` + regexp.QuoteMeta(tokenstore.
 
 type emailDetector struct{}
 
+var linkEscapeRe = regexp.MustCompile(`%(?:25)?[0-9A-Fa-f]{2}`)
+
+// lowerAddress is an address in small letters, but for the escapes in it
+// ("jane%2Bx@acme.com"), which come back as they were written.
+func lowerAddress(address string) string {
+	low := strings.ToLower(address)
+	if len(low) != len(address) {
+		return low
+	}
+	b := []byte(low)
+	for _, m := range linkEscapeRe.FindAllStringIndex(address, -1) {
+		copy(b[m[0]:m[1]], address[m[0]:m[1]])
+	}
+	return string(b)
+}
+
 // escapedLocalRe is the front of an email name written with its dots
 // escaped, as in a regex ("jane\." in "jane\.roe@acme.com"), up to where
 // emailUnicodeRe's match starts.
@@ -198,6 +275,19 @@ func escapedLocalStart(text string, start int) int {
 	return start - len(before) + loc[0]
 }
 
+// writtenRuneRe is the rest of a "\u003c" or "\x3c" in front of a name, as
+// JSON and code write a "<".
+var writtenRuneRe = regexp.MustCompile(`^(u00[0-7][0-9a-fA-F]|x[2-7][0-9a-fA-F])[A-Za-z0-9]`)
+
+// afterWrittenRune returns how much of name, behind a backslash, belongs to
+// the escape.
+func afterWrittenRune(name string) int {
+	if m := writtenRuneRe.FindStringSubmatchIndex(name); m != nil {
+		return m[3]
+	}
+	return 0
+}
+
 // An email is redacted as (local-part token) + "@" + (structure-
 // preserving domain reconstruction; see domainReplacement). The local
 // part is kept fully opaque even though subdomain labels aren't: a
@@ -205,7 +295,7 @@ func escapedLocalStart(text string, start int) int {
 // an email local part is very often a real person's name, and preserving
 // it would buy nothing.
 func (emailDetector) Detect(text string) ([]Detection, error) {
-	var out []Detection
+	out := append(mailNames(text), personalPaths(text)...)
 	for _, cand := range findEmailCandidates(text) {
 		// Validate against Clean (invisible/format characters stripped):
 		// the domain-part split below, and domainReplacement's own
@@ -251,7 +341,22 @@ func (emailDetector) Detect(text string) ([]Detection, error) {
 		// see domainCandidate's doc comment.
 		start := escapedLocalStart(text, cand.ToOrig(0))
 		end := cand.ToOrig(len(cand.Clean))
-		lowerOrigWhole := strings.ToLower(text[start:end])
+		if start > 0 && text[start-1] == '\\' {
+			n := afterWrittenRune(localPart) // "\u003cjane@acme.com\u003e"
+			start += n
+			localPart = localPart[n:]
+		}
+		if isKeyBeforeAt(text, start, cand.ToOrig(at)) {
+			continue // left to the key's detector and the domain's
+		}
+		lowerOrigWhole := lowerAddress(text[start:end])
+
+		if isConsumerMail[domainPart] {
+			if !roleNames[localPart] {
+				out = append(out, simpleDetection(start, cand.ToOrig(at), lowerOrigWhole, tokenstore.EntityEmailLocal))
+			}
+			continue
+		}
 
 		// Label-counted, not a bare len(domainRepl.registrable) byte
 		// subtraction: domainRepl.registrable came from domainPart
@@ -269,21 +374,44 @@ func (emailDetector) Detect(text string) ([]Detection, error) {
 		regStart := len(cand.Clean) - len(registrableOrigCase)
 		origRegistrable := strings.ToLower(text[cand.ToOrig(regStart):cand.ToOrig(len(cand.Clean))])
 
-		out = append(out, withHostIP(Detection{
+		out = append(out, withTenant(withHostIP(Detection{
 			Start: start, End: end,
 			Lookups: []lookup{
 				// Keyed by the full address, not just the local part, so
 				// two different mailboxes that happen to share a local
 				// part at different organizations never collide.
-				{Real: lowerOrigWhole, Type: tokenstore.EntityEmailLocal},
+				{Real: lowerOrigWhole, Type: tokenstore.EntityEmailLocal, was: strings.ToLower(lowerOrigWhole)},
 				{Real: origRegistrable, Type: tokenstore.EntityDomain},
 			},
 			Format: func(tokens []string) string {
 				return tokens[0] + "@" + domainRepl.format(tokens[1])
 			},
-		}, dparts.subdomainPrefix))
+		}, dparts.subdomainPrefix), dparts))
 	}
 	return out, nil
+}
+
+// isKeyBeforeAt reports whether the name of an address, text[start:at], is the
+// key of a vendor in front of a host ("glpat-...@git.acme.com"). As a name it
+// would come back in small letters.
+func isKeyBeforeAt(text string, start, at int) bool {
+	if at-start < 16 || !strings.ContainsAny(text[start:at], "0123456789") {
+		return false
+	}
+	isKey := func(from int) bool {
+		val := text[from:at]
+		return tokenKind(val) != tokenstore.EntityBearerToken || jwtRe.FindString(val) == val || awsKeyRe.FindString(val) == val || bitbucketRe.FindString(val) == val
+	}
+	if start > 0 && text[start-1] == '\\' && strings.IndexByte("nrt", text[start]) >= 0 && isKey(start+1) {
+		return true // behind a line break written out
+	}
+	if start > 0 && text[start-1] == ':' { // a Telegram key has its number in front
+		number := strings.TrimRight(text[max(0, start-11):start-1], "0123456789")
+		if from := max(0, start-11) + len(number); isKey(from) {
+			return true
+		}
+	}
+	return isKey(start)
 }
 
 // --- domain / hostname (bare or embedded in a URL) ----------------------
@@ -393,13 +521,17 @@ func (d domainDetector) Detect(text string) ([]Detection, error) {
 		var parts domainParts
 		var ok bool
 		for {
-			trial := strings.ToLower(candidate)
-			if !isReservedDomain(trial) {
-				if repl, parts, ok = domainReplacement(trial); ok {
-					break
+			idx := strings.LastIndexByte(candidate, '.')
+			// The end alone is looked at first: a long dotted run has as
+			// many ends as dots, and looking at all of it for each would
+			// take time in the square of its length.
+			if tld := strings.ToLower(candidate[idx+1:]); knownTLDs[tld] || tld == "arpa" {
+				if !isReservedDomain(strings.ToLower(lastNLabels(candidate, 3))) {
+					if repl, parts, ok = domainReplacement(strings.ToLower(candidate)); ok {
+						break
+					}
 				}
 			}
-			idx := strings.LastIndexByte(candidate, '.')
 			if idx == -1 {
 				break // nothing shorter left to try
 			}
@@ -442,12 +574,31 @@ func (d domainDetector) Detect(text string) ([]Detection, error) {
 			if internalTLDs[parts.suffix] && !d.forceAsDomain[registrable] && isPackageName(text, matchStart, parts) {
 				continue
 			}
-			out = append(out, withHostIP(Detection{
-				Start: matchStart, End: end,
+			// An address in front of a domain shows a host name, also in a
+			// path: "/loot/10.20.30.40.acme.com/". A file named after an
+			// address keeps the rest of its name: "10.20.30.40.report.sh".
+			inPath := isPathSegmentPosition(text, matchStart)
+			if addressInFrontRe.MatchString(parts.subdomainPrefix) {
+				bare := parts
+				bare.subdomainPrefix = ""
+				inPath = hostDottedIPRe.MatchString(parts.subdomainPrefix) && !companyTLDs[parts.suffix] &&
+					!d.forceAsDomain[registrable] && looksLikeBareFilename(text, matchStart, end, bare)
+			}
+			cased := ""
+			if !d.forceAsDomain[registrable] {
+				cased = casedCodeName(text[matchStart:end], registrable, parts.suffix)
+			}
+			out = append(out, withTenant(withHostIP(Detection{
+				Start: matchStart, End: end, cased: cased,
 				Lookups:           []lookup{{Real: registrable, Type: tokenstore.EntityDomain}},
 				Format:            func(tokens []string) string { return repl.format(tokens[0]) },
-				PreserveIfUnknown: isPathSegmentPosition(text, matchStart) || !d.forceAsDomain[registrable] && looksLikeCodeMember(text, matchStart, end) || member,
-			}, parts.subdomainPrefix))
+				PreserveIfUnknown: inPath || !d.forceAsDomain[registrable] && looksLikeCodeMember(text, matchStart, end) || member,
+			}, parts.subdomainPrefix), parts))
+			continue
+		}
+
+		if det, found := domainInFileName(text, cand); found {
+			out = append(out, det)
 			continue
 		}
 
@@ -481,6 +632,38 @@ func (d domainDetector) Detect(text string) ([]Detection, error) {
 	return out, nil
 }
 
+// domainInFileName finds the domain a file is named after with a "-" behind
+// it: "acmebank.com-backup.sql". It counts only if the domain is known.
+func domainInFileName(text string, cand domainCandidate) (Detection, bool) {
+	for from := 0; ; {
+		i := strings.IndexByte(cand.Clean[from:], '-')
+		if i < 0 {
+			return Detection{}, false
+		}
+		host := cand.Clean[:from+i]
+		from += i + 1
+		dot := strings.LastIndexByte(host, '.')
+		if dot < 0 || !knownTLDs[strings.ToLower(host[dot+1:])] || isReservedDomain(strings.ToLower(lastNLabels(host, 3))) {
+			continue
+		}
+		repl, _, ok := domainReplacement(strings.ToLower(host))
+		if !ok {
+			continue
+		}
+		name := lastNLabels(host, strings.Count(repl.registrable, ".")+1)
+		if at := len(host) - len(name); at > 1 && isDigitByte(name[0]) && isDigitByte(host[at-2]) {
+			continue // a version: "go1.999testmod.linux-arm"
+		}
+		start, end := cand.ToOrig(0), cand.ToOrig(len(host))
+		return Detection{
+			Start: start, End: end,
+			Lookups:           []lookup{{Real: strings.ToLower(text[cand.ToOrig(len(host)-len(name)):end]), Type: tokenstore.EntityDomain}},
+			Format:            func(tokens []string) string { return repl.format(tokens[0]) },
+			PreserveIfUnknown: true,
+		}, true
+	}
+}
+
 func isDottedQuad(s string) bool {
 	addr, err := netip.ParseAddr(s)
 	return err == nil && addr.Is4()
@@ -497,6 +680,9 @@ var (
 	hostDashedIPRe = regexp.MustCompile(`(?:^|[.\-])(\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3})[.\-]`)
 	hostDottedIPRe = regexp.MustCompile(`(?:^|[.\-])(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\.`)
 )
+
+// addressInFrontRe is an address right in front of the domain.
+var addressInFrontRe = regexp.MustCompile(`(?:^|[.\-])\d{1,3}(?:\.\d{1,3}\.\d{1,3}\.|-\d{1,3}-\d{1,3}-)\d{1,3}\.$`)
 
 // withHostIP adds to a domain detection the IPv4 network of an address
 // written in its subdomain prefix, and formats that address the way the
@@ -629,7 +815,7 @@ func doubleSlashBefore(before string) int {
 	}
 	r, _ := utf8.DecodeLastRuneInString(rest)
 	switch {
-	case r == ':':
+	case r == ':', r == '@': // "scott/tiger@//db01.acme.com:1521/ORCL" has no scheme
 		return afterScheme
 	case unicode.IsSpace(r) || strings.ContainsRune("\"'`(<[{=,;", r):
 		return atWordStart
@@ -810,10 +996,12 @@ func DomainRegistrablePart(value string) (registrable string, isBare bool, ok bo
 //   - cab: a 2014 new-gTLD (taxi firms) vs. Windows cabinet files, the
 //     form Windows updates and language packs ship in ("en.cab",
 //     "kb5005565-x64.cab"); seen by the dozen in real sessions.
+//   - pm: Saint Pierre and Miquelon's ccTLD vs. Perl modules
+//     ("Shell.pm"), which would come back in small letters.
 var filenameCollisionTLDs = map[string]bool{
 	"md": true, "sh": true, "style": true, "do": true,
 	"so": true, "pl": true, "cc": true, "rs": true, "ai": true, "mov": true,
-	"in": true, "gs": true, "py": true, "cab": true,
+	"in": true, "gs": true, "py": true, "cab": true, "pm": true,
 }
 
 // looksLikeBareFilename reports whether a domain candidate whose suffix is
@@ -1145,6 +1333,9 @@ func (d ipv4Detector) Detect(text string) ([]Detection, error) {
 		if run.start < loc[0] && run.start > 0 && text[run.start-1] == '_' {
 			continue // "_10.1.2.3.4.5": \b passed over the "10", so the match starts at the second number
 		}
+		if !d.redactVersions && browserRe.MatchString(text[max(0, loc[0]-20):loc[0]]) {
+			continue // "Chrome/118.0.0.0"
+		}
 
 		// Tokenize the /24 network (first three octets), preserve the
 		// host octet: two real addresses in the same /24 (e.g.
@@ -1206,6 +1397,9 @@ func (d ipv4Detector) Detect(text string) ([]Detection, error) {
 			})
 		}
 	}
+	out = append(out, ipv4Forms(text)...)
+	out = append(out, underscoreDetections(text)...)
+	out = append(out, reverseZoneDetections(text)...)
 	for _, m := range cloudHostIPRe.FindAllStringSubmatchIndex(text, -1) {
 		addr, err := netip.ParseAddr(strings.ReplaceAll(text[m[2]:m[3]], "-", "."))
 		if err != nil || !addr.Is4() || tokenstore.IsIPv4PlaceholderAddr(addr) || isReservedIP(addr) {
@@ -1445,6 +1639,9 @@ var (
 // "10.20.30.40 and older hosts".
 var versionAfterRe = regexp.MustCompile(`(?i)^(?:[-.](?:RELEASE|SNAPSHOT|Final|GA|RC\d*|beta\d*|alpha\d*|M\d+)\b|[ \x{00A0}]+(?:versions\b|(?:and|or)[ \x{00A0}]+(?:earlier|below|prior|later)\b))`)
 
+// browserRe is the name of a browser in a User-Agent, up to its version.
+var browserRe = regexp.MustCompile(`(?:^|[^\w.-])(?:Chrome|Chromium|HeadlessChrome|CriOS|Edge?|EdgA|EdgiOS|OPR|OPiOS|Opera|Safari|Firefox|FxiOS|Vivaldi|YaBrowser|SamsungBrowser|UCBrowser|Brave|Whale|Electron)/$`)
+
 // isVersionNumber reports whether the dotted quad text[start:end] is
 // written as a version; see versionBeforeRe.
 //
@@ -1593,7 +1790,45 @@ func isPairGroups(v string) bool {
 // superficially similar (hex groups separated by colons) but is
 // syntactically invalid IPv6 (6 groups of exactly 2 hex digits, no valid
 // "::" compression), so it fails to parse and is skipped for free.
-var ipv6CandidateRe = regexp.MustCompile(`[0-9A-Fa-f:]{2,45}`)
+var ipv6CandidateRe = regexp.MustCompile(`[0-9A-Fa-f:]{2,64}`)
+
+// ipv6StartRe is how the addresses in use begin: global, unique local,
+// link-local, multicast, and NAT64.
+var ipv6StartRe = regexp.MustCompile(`(?i)^(?:[23][0-9a-f]{3}|f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]|ff[0-9a-f]{2}|64:ff9b):`)
+
+// isIPv6 reports whether s is an IPv6 address.
+func isIPv6(s string) bool {
+	addr, err := netip.ParseAddr(s)
+	return err == nil && addr.Is6()
+}
+
+// trimIPv6 returns the part of val that is the address, where a line
+// number, a column or a label stands before it ("hosts.txt:7:2a03:...") or
+// a port after it. val is returned whole if it is an address, unless it
+// begins as none does and one that does is inside.
+func trimIPv6(val string) (from, to int) {
+	if isIPv6(val) && (ipv6StartRe.MatchString(val) || strings.HasPrefix(val, "::") || strings.IndexByte(val, ':') > 3) {
+		return 0, len(val)
+	}
+	for from := 0; from < len(val); {
+		if rest := val[from:]; ipv6StartRe.MatchString(rest) {
+			if isIPv6(rest) {
+				return from, len(val)
+			}
+			// Eight groups and a port.
+			if i := strings.LastIndexByte(rest, ':'); i > 0 && len(rest)-i <= 6 &&
+				strings.Trim(rest[i+1:], "0123456789") == "" && isIPv6(rest[:i]) {
+				return from, from + i
+			}
+		}
+		i := strings.IndexByte(val[from:], ':')
+		if i < 0 {
+			break
+		}
+		from += i + 1
+	}
+	return 0, len(val)
+}
 
 // formatIPv6Groups renders an even-length byte slice as colon-separated
 // 4-hex-digit groups, e.g. formatIPv6Groups([]byte{0,0,0,0,0,0,0x12,0x34})
@@ -1638,6 +1873,9 @@ func countHexDigits(s string) int {
 
 type ipv6Detector struct{}
 
+// mappedHexRe is an IPv4 address in IPv6 notation, in hex.
+var mappedHexRe = regexp.MustCompile(`(?i)^::ffff:[0-9a-f]{1,4}:[0-9a-f]{1,4}$`)
+
 func (ipv6Detector) Detect(text string) ([]Detection, error) {
 	var out []Detection
 	for _, loc := range ipv6CandidateRe.FindAllStringIndex(text, -1) {
@@ -1657,12 +1895,17 @@ func (ipv6Detector) Detect(text string) ([]Detection, error) {
 				loc[1] = loc[0] + i + 1
 			}
 		}
+		from, to := trimIPv6(text[loc[0]:loc[1]])
+		loc[0], loc[1] = loc[0]+from, loc[0]+to
 		val := text[loc[0]:loc[1]]
 		if strings.Count(val, ":") < 2 {
 			continue
 		}
 		if countHexDigits(val) < minIPv6HexDigits {
 			continue // e.g. "::" or "d::": syntactically valid but far more likely a code/protocol separator than a real address
+		}
+		if strings.HasPrefix(val, "::") && !mappedHexRe.MatchString(val) && loc[0] > 0 && isAlnumByte(text[loc[0]-1]) && !afterEscape(text, loc[0]) {
+			continue // "backup.acme.local::1234": a name, and what follows it
 		}
 		if isPairGroups(val) {
 			continue // "50:01:43:80:12:34:56:78": a fibre-channel WWN, not an address
@@ -1688,19 +1931,22 @@ func (ipv6Detector) Detect(text string) ([]Detection, error) {
 		// input, so there's no manual compression-parsing needed.
 		b := addr.As16()
 		networkKey := hex.EncodeToString(b[:8])
-		hostPart := formatIPv6Groups(b[8:])
-
+		lookups := []lookup{{Real: networkKey, Type: tokenstore.EntityIPv6Network}}
+		host := ipv6HostLookup(b[8:])
+		if host.Real != "" {
+			lookups = append(lookups, host)
+		}
 		out = append(out, Detection{
 			Start: loc[0], End: loc[1],
-			Lookups: []lookup{{Real: networkKey, Type: tokenstore.EntityIPv6Network}},
+			Lookups: lookups,
 			Format: func(tokens []string) string {
+				hostPart := formatIPv6Groups(b[8:])
+				if len(tokens) > 1 {
+					hostPart = ipv6HostToken(tokens[1])
+				}
 				full := tokens[0] + ":" + hostPart
-				// Re-parse and re-render through netip so the visible
-				// token uses Go's canonical "::"-compressed form instead
-				// of the fully-expanded 8-group form built above; pure
-				// readability, functionally identical either way.
 				if addr, err := netip.ParseAddr(full); err == nil {
-					return addr.String()
+					return writeIPv6Like(addr, val)
 				}
 				return full
 			},
@@ -1719,13 +1965,82 @@ func (ipv6Detector) Detect(text string) ([]Detection, error) {
 // number with no separators at all counts only as "+1" and ten digits
 // that can be a US number ("+14155550100"), and not after a letter or
 // digit, where the "+" is a sum.
-var phoneRe = regexp.MustCompile(`\b(?:\+1[-.\s]?)?\(?(?:\d{3}\)[-.\s]?|\d{3}[-.\s])\d{3}[-.\s]\d{4}\b|\+\d{1,3}\.\d{6,14}\b|\+1[2-9]\d{2}[2-9]\d{6}\b`)
+var phoneRe = regexp.MustCompile(`\b(?:\+1[-. \t]?)?\(?(?:\d{3}\)[-. \t]?|\d{3}[-. \t])\d{3}[-. \t]\d{4}\b|\+1\.\d{10}\b|\+1[2-9]\d{2}[2-9]\d{6}\b`)
+
+// phoneExtensionRe is one with an extension joined to it, "415-555-0100x12",
+// which is group 1 and stays.
+var phoneExtensionRe = regexp.MustCompile(`(?:\b(?:\+1[-. \t]?)?\(?(?:\d{3}\)[-. \t]?|\d{3}[-. \t])\d{3}[-. \t]\d{4}|\+1\.\d{10}|\+1[2-9]\d{2}[2-9]\d{6})((?i:x|ext)\d{0,6})\b`)
+
+// phoneWrappedRe is one that a line break cuts in two: with its area code in
+// brackets (group 1), or written another way.
+var phoneWrappedRe = regexp.MustCompile(`((?:\+1[-. \t]?)?\(\d{3}\)|\+1[-. \t]?\d{3}[-. \t]?)(?:[-. ]?\r?\n[ \t]*\d{3}[-. \t]|[-. \t]?\d{3}[-. ]?\r?\n[ \t]*)\d{4}\b|\b\d{3}(?:[-. ]?\r?\n[ \t]*\d{3}[-. ]|[-. ]\d{3}[-. ]?\r?\n[ \t]*)\d{4}\b`)
+
+// digitBreaks returns the pairs of lines with a digit or a ")" at the end of
+// the first and a digit at the start of the second.
+func digitBreaks(text string) (out [][2]int) {
+	for pos := 0; ; {
+		i := strings.IndexByte(text[pos:], '\n')
+		if i < 0 {
+			return out
+		}
+		i += pos
+		pos = i + 1
+		before, after := strings.TrimRight(text[max(0, i-4):i], " \t\r.-"), strings.TrimLeft(text[i+1:min(len(text), i+200)], " \t(")
+		if before == "" || after == "" || !isDigitByte(after[0]) || !isDigitByte(before[len(before)-1]) && before[len(before)-1] != ')' {
+			continue
+		}
+		start, _ := lineAt(text, i)
+		_, end := lineAt(text, i+1)
+		out = append(out, [2]int{start, end})
+	}
+}
+
+// wrappedPhones finds the numbers cut in two by a line break. Lists of ports
+// look alike, so one without brackets or "+1" needs a word before it on its
+// line, and no usual port in it.
+func wrappedPhones(text string) (out [][]int) {
+	for _, m := range matchLines(phoneWrappedRe, text, digitBreaks(text)) {
+		if m[2] < 0 {
+			line := text[max(strings.LastIndexByte(text[:m[0]], '\n')+1, m[0]-200):m[0]]
+			groups := strings.FieldsFunc(text[m[0]:m[1]], func(r rune) bool { return r < '0' || r > '9' })
+			if !strings.ContainsFunc(line, unicode.IsLetter) || slices.ContainsFunc(groups, func(g string) bool { return listNumbers[g] }) {
+				continue
+			}
+		}
+		out = append(out, []int{m[0], m[1]})
+	}
+	return out
+}
+
+// hasExtension reports whether an "x" or an "e" stands right behind four
+// digits somewhere.
+func hasExtension(text string) bool {
+	digits := 0
+	for i := range len(text) {
+		c := text[i]
+		if isDigitByte(c) {
+			digits++
+			continue
+		}
+		if digits >= 4 && (c|0x20 == 'x' || c|0x20 == 'e') {
+			return true
+		}
+		digits = 0
+	}
+	return false
+}
 
 type phoneDetector struct{}
 
 func (phoneDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
-	for _, loc := range phoneRe.FindAllStringIndex(text, -1) {
+	locs := append(phoneRe.FindAllStringIndex(text, -1), wrappedPhones(text)...)
+	if hasExtension(text) {
+		for _, m := range phoneExtensionRe.FindAllStringSubmatchIndex(text, -1) {
+			locs = append(locs, []int{m[0], m[2]})
+		}
+	}
+	for _, loc := range locs {
 		// "\b" cannot sit before "(", so "(212) 734-2196" matches from
 		// the "2" and its ")" would be replaced while the "(" stayed.
 		// Take the "(" in too when the area code is closed by ")".
@@ -1737,11 +2052,16 @@ func (phoneDetector) Detect(text string) ([]Detection, error) {
 			strings.Trim(val[1:], "0123456789") == "" {
 			continue // "x+14152670137"
 		}
-		normalized := strings.ReplaceAll(strings.ReplaceAll(val, ".", "-"), " ", "-")
-		if strings.Contains(normalized, tokenstore.TokenPhonePrefix) {
-			continue // already a token
+		digits := stripNonDigits(val)
+		digits = digits[len(digits)-10:]
+		if !isUSNumber(digits) || digits[3:8] == "55501" && len(val) > 12 || isNumberList(text, loc[0], loc[1]) {
+			continue // no number in use, already a token, or a list of ports
 		}
-		out = append(out, simpleDetection(loc[0], loc[1], val, tokenstore.EntityPhone))
+		out = append(out, Detection{
+			Start: loc[0], End: loc[1],
+			Lookups: []lookup{{Real: canonicalUS(digits), Type: tokenstore.EntityPhone, was: val}},
+			Format:  func(tokens []string) string { return fillDigits(val, stripNonDigits(tokens[0])) },
+		})
 	}
 	return out, nil
 }
@@ -1776,7 +2096,7 @@ func (phoneDetector) Detect(text string) ([]Detection, error) {
 // Snyk/Azure-key above, whose capture group insulates them from this),
 // that would silently drop "\n3" from the output, corrupting the list
 // numbering below.
-var intlPhoneCandidateRe = regexp.MustCompile(`\+[1-9](?:[ \t().-]?\d){6,14}`)
+var intlPhoneCandidateRe = regexp.MustCompile(`\+[1-9](?:[ \t]?\(0\)[ \t]?\d|[ \t]\(\d|\)[ \t]\d|[ \t().-]?\d){6,14}`)
 
 // ownIntlPhoneTokenRe matches this detector's OWN emitted output shape:
 // "+<real country code>-" followed by the minted subscriber token
@@ -1810,7 +2130,11 @@ type intlPhoneDetector struct{}
 
 func (intlPhoneDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
-	for _, loc := range intlPhoneCandidateRe.FindAllStringIndex(text, -1) {
+	locs := intlPhoneCandidateRe.FindAllStringIndex(text, -1)
+	for _, loc := range locs {
+		loc[1] = intlPhoneEnd(text, loc[0], loc[1])
+	}
+	for _, loc := range append(locs, wrappedIntlPhones(text)...) {
 		val := text[loc[0]:loc[1]]
 
 		if ownIntlPhoneTokenRe.MatchString(val) {
@@ -1821,12 +2145,24 @@ func (intlPhoneDetector) Detect(text string) ([]Detection, error) {
 		if !ok {
 			continue
 		}
-		real := "+" + cc + subscriber // canonical E.164-style form, restored verbatim on Detokenize
+		if writtenDateRe.MatchString(val) || plusIPv4Re.MatchString(val) || strings.Contains(val, ".") && exponentRe.MatchString(text[loc[1]:]) {
+			continue
+		}
+		if (loc[0] == 0 || strings.IndexByte(" \t\n", text[loc[0]-1]) >= 0) && isSpacedAadhaar(val[1:]) {
+			continue // a diff's "+" in front of another number
+		}
+		real, typ := "+"+cc+subscriber, tokenstore.IntlPhoneType(len(subscriber))
+		if typ == tokenstore.EntityIntlPhone {
+			real = val // too short for a placeholder of its length
+		}
 
 		out = append(out, Detection{
 			Start: loc[0], End: loc[1],
-			Lookups: []lookup{{Real: real, Type: tokenstore.EntityIntlPhone}},
+			Lookups: []lookup{{Real: real, Type: typ}},
 			Format: func(tokens []string) string {
+				if !strings.HasPrefix(tokens[0], tokenstore.TokenIntlPhonePrefix) {
+					return fillDigits(val, tokens[0])
+				}
 				// The real country calling code is preserved literally,
 				// the same principle as a domain's public suffix, so Claude
 				// retains the number's country/region context; only the
@@ -1835,12 +2171,12 @@ func (intlPhoneDetector) Detect(text string) ([]Detection, error) {
 			},
 		})
 	}
-	return out, nil
+	return append(out, ukPhones(text)...), nil
 }
 
 // --- JWT -------------------------------------------------------------------
 
-var jwtRe = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`)
+var jwtRe = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.` + keyEnd(`[A-Za-z0-9_-]`, 10, 0))
 
 var jwtDetector = wholeMatchDetector{jwtRe, tokenstore.EntityJWT, tokenstore.TokenJWTPrefix}
 
@@ -1876,7 +2212,7 @@ var jwtDetector = wholeMatchDetector{jwtRe, tokenstore.EntityJWT, tokenstore.Tok
 // signature segments require a meaningful minimum length; requiring 10+
 // on all three (a generic "3 long segments" assumption) would miss the
 // real-world shape entirely.
-var itsdangerousRe = regexp.MustCompile(`(?i:csrf_token|csrftoken|session|itsdangerous)(?:.|[\n\r]){0,20}?\b([A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{4,10}\.[A-Za-z0-9_-]{15,})\b`)
+var itsdangerousRe = regexp.MustCompile(`(?i:csrf_token|csrftoken|session|itsdangerous)(?:.|[\n\r]){0,20}?\b([A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{4,10}\.` + keyEnd(`[A-Za-z0-9_-]`, 15, 0) + `)`)
 
 type itsdangerousDetector struct{}
 
@@ -1885,13 +2221,25 @@ func (itsdangerousDetector) Detect(text string) ([]Detection, error) {
 	for _, m := range itsdangerousRe.FindAllStringSubmatchIndex(text, -1) {
 		start, end := m[2], m[3]
 		val := text[start:end]
-		if strings.HasPrefix(val, tokenstore.TokenItsdangerousPrefix) || strings.HasPrefix(val, tokenstore.TokenJWTPrefix) {
+		if tokenstore.IsSecretPlaceholder(val) || strings.HasPrefix(val, tokenstore.TokenJWTPrefix) {
 			continue // already a token
 		}
 		if jwtRe.MatchString(val) {
 			continue // JWT-shaped (starts with eyJ); let jwtDetector claim it instead
 		}
-		out = append(out, simpleDetection(start, end, val, tokenstore.EntityItsdangerousToken))
+		d := simpleDetection(start, end, val, tokenstore.EntityItsdangerousToken)
+		switch strings.ToLower(text[m[0] : m[0]+4]) {
+		case "csrf":
+			d.Lookups[0].label = "csrf"
+		case "sess":
+			d.Lookups[0].label = "session"
+		}
+		out = append(out, d)
+	}
+	for _, sp := range djangoSessions(text) {
+		d := simpleDetection(sp[0], sp[1], text[sp[0]:sp[1]], tokenstore.EntityItsdangerousToken)
+		d.Lookups[0].label = "session"
+		out = append(out, d)
 	}
 	return out, nil
 }
@@ -1904,7 +2252,7 @@ func (itsdangerousDetector) Detect(text string) ([]Detection, error) {
 // JWT-shaped bearer tokens are deliberately left to jwtDetector instead of
 // being claimed here too, so each secret is redacted by exactly one
 // detector rather than two overlapping ones fighting over the same span.
-var bearerRe = regexp.MustCompile(`(?i)\bBearer[ \t]+([A-Za-z0-9_\-.~+/]{20,}={0,2})\b`)
+var bearerRe = regexp.MustCompile(`(?i)\bBearer[ \t]+([A-Za-z0-9_\-.~+/]{20,}={1,2}\b|` + keyEnd(`[A-Za-z0-9_\-.~+/]`, 20, 0) + `)`)
 
 // bareCredentialKeywordRe is a real leak found live: bearerRe alone only
 // catches a token framed as an HTTP Authorization header ("Bearer
@@ -1974,7 +2322,10 @@ var bearerRe = regexp.MustCompile(`(?i)\bBearer[ \t]+([A-Za-z0-9_\-.~+/]{20,}={0
 // API keys above. session_secret/session_key/cookie_secret are the
 // signing secret of Flask/Express/Rails sessions, and app_key Laravel's
 // encryption key, as written in .env files.
-var bareCredentialKeywordRe = regexp.MustCompile(`(?i:(?:^|[^a-z0-9])(?:api[ _-]?key|access[ _-]?token|auth[ _-]?token|secret[ _-]?key|client[ _-]?secret|client[ _-]?id|consumer[ _-]?(?:key|secret)|auth[ _-]?key|access[ _-]?key|api[ _-]?secret|session[ _-]?(?:secret|key)|cookie[ _-]?secret|app[ _-]?key)(?:$|[^a-z0-9]))(?:.|[\n\r]){0,200}?\b([A-Za-z0-9_-]{20,})\b`)
+var bareCredentialKeywordRe = regexp.MustCompile(`(?i:(?:^|[^a-z0-9])(?:api[ _-]?key|access[ _-]?token|auth[ _-]?token|secret[ _-]?key|client[ _-]?secret|client[ _-]?id|consumer[ _-]?(?:key|secret)|auth[ _-]?key|access[ _-]?key|api[ _-]?secret|session[ _-]?(?:secret|key)|cookie[ _-]?secret|app[ _-]?key)(?:$|[^a-z0-9]))(?:.|[\n\r]){0,200}?\b(` + keyEnd(`[A-Za-z0-9_-]`, 20, 0) + `)`)
+
+// labelledKeyRe is a value long enough for the two above.
+var labelledKeyRe = regexp.MustCompile(`^.{20,}$`)
 
 // bareCredentialAdjacentRe is bareCredentialKeywordRe's keyword list
 // with the value straight after the label ("secret_key: X",
@@ -2082,11 +2433,14 @@ func (bearerDetector) Detect(text string) ([]Detection, error) {
 
 	claim := func(start, end int) {
 		val := text[start:end]
-		if strings.HasPrefix(val, tokenstore.TokenBearerPrefix) || strings.HasPrefix(val, tokenstore.TokenJWTPrefix) {
+		if tokenstore.IsSecretPlaceholder(val) || strings.HasPrefix(val, tokenstore.TokenJWTPrefix) {
 			return // already a token
 		}
 		if jwtRe.MatchString(val) {
 			return // JWT-shaped; let jwtDetector claim it instead
+		}
+		if slices.ContainsFunc(ownKeyDetectors, func(d wholeMatchDetector) bool { return tokenstore.IsKeyPlaceholder(d.entity, val, d.tokenMarker) }) {
+			return // the placeholder of a key; see tokenKind
 		}
 		if awsKeyRe.MatchString(val) {
 			return // AWS-key-ID shaped; let awsKeyDetector claim it instead
@@ -2097,7 +2451,10 @@ func (bearerDetector) Detect(text string) ([]Detection, error) {
 		out = append(out, simpleDetection(start, end, val, tokenstore.EntityBearerToken))
 	}
 	for _, m := range bearerRe.FindAllStringSubmatchIndex(text, -1) {
-		claim(m[2], m[3]) // capture group 1: the token, not "Bearer "
+		// Capture group 1: the token, not "Bearer ".
+		if val := withoutLine(labelledKeyRe, text[m[2]:m[3]]); val != "" {
+			claim(m[2], m[2]+len(val))
+		}
 	}
 	for _, m := range basicAuthRe.FindAllStringSubmatchIndex(text, -1) {
 		if isBasicCredential(text[m[2]:m[3]]) {
@@ -2105,9 +2462,12 @@ func (bearerDetector) Detect(text string) ([]Detection, error) {
 		}
 	}
 	for _, m := range bareCredentialKeywordRe.FindAllStringSubmatchIndex(text, -1) {
-		start, end := m[2], m[3]
+		start, end := m[2], m[2]+len(withoutLine(labelledKeyRe, text[m[2]:m[3]]))
 		if !strings.ContainsAny(text[start:end], "0123456789") {
 			continue // no digit at all -- an ordinary identifier/slug/name, not a generated secret
+		}
+		if isCodeName(text, start, end) {
+			continue
 		}
 		claim(start, end)
 	}
@@ -2115,6 +2475,14 @@ func (bearerDetector) Detect(text string) ([]Detection, error) {
 		if isAdjacentSecret(text, m[2], m[3]) {
 			claim(m[2], m[3])
 		}
+	}
+	if containsAny(text, "ession_", "ESSION_", "ecurity_", "ECURITY_", "ecurity-", "essionT") {
+		for _, m := range awsSessionTokenRe.FindAllStringSubmatchIndex(text, -1) {
+			claim(m[2], m[3])
+		}
+	}
+	for _, sp := range appSecrets(text) {
+		claim(sp[0], sp[1])
 	}
 	for _, m := range djangoSecretKeyRe.FindAllStringSubmatchIndex(text, -1) {
 		start, end := m[2], m[3]
@@ -2127,6 +2495,11 @@ func (bearerDetector) Detect(text string) ([]Detection, error) {
 	}
 	return out, nil
 }
+
+// awsSessionTokenRe is the token of temporary AWS credentials, by the
+// names the CLI, the SDKs and requests use. It is hundreds of characters
+// of base64.
+var awsSessionTokenRe = regexp.MustCompile(`(?i)\b(?:aws_session_token|aws_security_token|sessiontoken|x-amz-security-token)["']?[ \t]*(?:=>|[:=])[ \t]*["']?([A-Za-z0-9+/_=-]{80,})`)
 
 // djangoSecretKeyRe is Django's SECRET_KEY, whose generated value
 // (django-admin startproject) draws on "!@#$%^&*(-_=+)" as well as
@@ -2204,6 +2577,7 @@ func (sessionCookieDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
 	matches := sessionCookieRe.FindAllStringSubmatchIndex(text, -1)
 	matches = append(matches, sessionCookieHARRe.FindAllStringSubmatchIndex(text, -1)...)
+	kinds := slices.Repeat([]string{"session"}, len(matches))
 	var requestTokens []*regexp.Regexp
 	if containsAny(text, "csrf", "CSRF", "Csrf", "xsrf", "XSRF", "Xsrf", "erificationToken", "verificationtoken", "authenticity_token") {
 		requestTokens = append(requestTokens, csrfTokenRe, csrfFieldRe)
@@ -2225,9 +2599,14 @@ func (sessionCookieDetector) Detect(text string) ([]Detection, error) {
 				}
 			}
 			matches = append(matches, m)
+			if re == amzTokenRe {
+				kinds = append(kinds, "aws-session")
+			} else {
+				kinds = append(kinds, "csrf")
+			}
 		}
 	}
-	for _, m := range matches {
+	for i, m := range matches {
 		start, end := m[2], m[3]
 		for end > start && text[end-1] == '.' {
 			end-- // a sentence's full stop, not part of the value
@@ -2236,7 +2615,7 @@ func (sessionCookieDetector) Detect(text string) ([]Detection, error) {
 		if len(val) < 16 || !strings.ContainsAny(val, "0123456789") {
 			continue
 		}
-		if strings.HasPrefix(val, tokenstore.TokenBearerPrefix) || strings.HasPrefix(val, tokenstore.TokenJWTPrefix) || strings.HasPrefix(val, tokenstore.TokenItsdangerousPrefix) {
+		if tokenstore.IsSecretPlaceholder(val) || strings.HasPrefix(val, tokenstore.TokenJWTPrefix) {
 			continue // already a token
 		}
 		if val[0] == '/' || val[0] == '~' || val[0] == '.' || slugRe.MatchString(val) && !uuidRe.MatchString(val) {
@@ -2245,7 +2624,9 @@ func (sessionCookieDetector) Detect(text string) ([]Detection, error) {
 		if jwtRe.MatchString(val) || itsdangerousValueRe.MatchString(val) {
 			continue // a signed token; its own detector claims it
 		}
-		out = append(out, simpleDetection(start, end, val, tokenstore.EntityBearerToken))
+		d := simpleDetection(start, end, val, tokenstore.EntityBearerToken)
+		d.Lookups[0].label = kinds[i]
+		out = append(out, d)
 	}
 	return out, nil
 }
@@ -2288,7 +2669,7 @@ func (awsKeyDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
 	for _, loc := range awsKeyRe.FindAllStringIndex(text, -1) {
 		val := text[loc[0]:loc[1]]
-		if strings.HasPrefix(val, tokenstore.TokenAWSKeyPrefix) {
+		if tokenstore.IsKeyPlaceholder(tokenstore.EntityAWSKey, val, tokenstore.TokenAWSKeyPrefix) {
 			continue // already a token
 		}
 		out = append(out, simpleDetection(loc[0], loc[1], val, tokenstore.EntityAWSKey))
@@ -2401,6 +2782,8 @@ var cryptHashRe = regexp.MustCompile(`\$2[abxy]?\$\d{2}\$[./A-Za-z0-9]{53}` +
 	`|\$y\$[./A-Za-z0-9]+\$[./A-Za-z0-9]+\$[./A-Za-z0-9]{43}` +
 	`|\$apr1\$[./A-Za-z0-9]{1,8}\$[./A-Za-z0-9]{22}` + // Apache htpasswd
 	`|\$[PH]\$[./A-Za-z0-9]{31}` + // phpass: WordPress, phpBB
+	`|\$[89]\$[./A-Za-z0-9]{14}\$[./A-Za-z0-9]{43}` + // Cisco's types 8 and 9
+	`|SCRAM-SHA-(?:1|256)\$\d+:[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+` + // PostgreSQL
 	`|\$krb5(?:tgs|asrep|pa)\$[^\s'"]{30,}` + // Kerberoast, AS-REP roast
 	`|\$argon2(?:id|i|d)\$v=\d+\$m=\d+,t=\d+,p=\d+\$[A-Za-z0-9+/]+\$[A-Za-z0-9+/]+`)
 
@@ -2417,7 +2800,7 @@ var (
 type hashDetector struct{}
 
 func (hashDetector) Detect(text string) ([]Detection, error) {
-	var out []Detection
+	out := userHashes(text)
 	claim := func(start, end int) {
 		val := text[start:end]
 		if strings.HasPrefix(val, tokenstore.TokenPasswordHashPrefix) {
@@ -2425,26 +2808,39 @@ func (hashDetector) Detect(text string) ([]Detection, error) {
 		}
 		out = append(out, simpleDetection(start, end, val, tokenstore.EntityPasswordHash))
 	}
+	hexes := hexLines(text, 32) // where most of these can match
 	for _, re := range []*regexp.Regexp{dcc2HashRe, mysqlHashRe, mssqlHashRe} {
-		for _, m := range re.FindAllStringSubmatchIndex(text, -1) {
+		for _, m := range matchLines(re, text, hexes) {
 			claim(m[2], m[3])
 		}
 	}
-	for _, m := range hashKeywordRe.FindAllStringSubmatchIndex(text, -1) {
-		claim(m[2], m[3])
+	if len(hexes) > 0 {
+		for _, m := range hashKeywordRe.FindAllStringSubmatchIndex(text, -1) { // over more lines
+			claim(m[2], m[3])
+		}
 	}
-	for _, m := range secretsdumpPairRe.FindAllStringSubmatchIndex(text, -1) {
+	if containsAny(text, "hash", "Hash", "HASH") {
+		for _, m := range matchLines(passwordHashKeyRe, text, linesWith(lowerASCII(text), "hash")) {
+			if isHashValue(text[m[2]:m[3]]) {
+				claim(m[2], m[3])
+			}
+		}
+	}
+	for _, m := range matchLines(secretsdumpPairRe, text, hexes) {
 		claim(m[2], m[3]) // LM hash
 		claim(m[4], m[5]) // NT hash
 	}
-	for _, m := range lmNTPairRe.FindAllStringSubmatchIndex(text, -1) {
+	for _, m := range matchLines(lmNTPairRe, text, hexes) {
 		claim(m[2], m[3])
 		claim(m[4], m[5])
 	}
 	for _, re := range []*regexp.Regexp{hashFlagRe, domainUserHashRe} {
-		for _, m := range re.FindAllStringSubmatchIndex(text, -1) {
+		for _, m := range matchLines(re, text, hexes) {
 			claim(m[2], m[3])
 		}
+	}
+	for _, sp := range hashFormSpans(text) {
+		claim(sp[0], sp[1])
 	}
 	// A cracked password, as hashcat --show and its potfile write it
 	// after the hash ("<hash>:<password>"): the rest of the line.
@@ -2488,6 +2884,14 @@ func (hashDetector) Detect(text string) ([]Detection, error) {
 			cracked(m[3])
 		}
 	}
+	if len(text) > 44 {
+		for _, m := range crackedSHA1Re.FindAllStringSubmatchIndex(text, -1) {
+			if v := text[m[4]:m[5]]; knownValueEligible(v) && !fileNameRe.MatchString(v) {
+				claim(m[2], m[3])
+				cracked(m[3])
+			}
+		}
+	}
 	return out, nil
 }
 
@@ -2496,6 +2900,34 @@ func (hashDetector) Detect(text string) ([]Detection, error) {
 // 32 hex digits alone could be anything; the line shape is what marks
 // them as a hash.
 var crackedHexHashRe = regexp.MustCompile(`(?m)^([0-9a-fA-F]{32}):[^\r\n]`)
+
+// crackedSHA1Re is the same for a SHA-1 hash. Forty hex digits are a git
+// commit too, and "<commit>:<file>" is how git names a file in one, so what
+// follows has to look like a password.
+var crackedSHA1Re = regexp.MustCompile(`(?m)^([0-9a-fA-F]{40}):([^\s:/]{4,128})\r?$`)
+
+var fileNameRe = regexp.MustCompile(`^[\w-]+(?:\.[A-Za-z][A-Za-z0-9]{0,9})+$`)
+
+// passwordHashKeyRe is a field that holds a password's hash.
+var passwordHashKeyRe = regexp.MustCompile(`(?i)(?:password|passwd|pwd)_?hash["']?[ \t]*(?:=>|[:=])[ \t]*["']?([^\s"'` + "`" + `,;(){}\[\]<>]{16,300})`)
+
+// isHashValue reports whether the value of such a field is a hash, not a
+// name in code.
+func isHashValue(v string) bool {
+	if strings.HasPrefix(v, "$") && strings.Count(v, "$") < 3 {
+		return false // a variable
+	}
+	digits := strings.Count(strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return '0'
+		}
+		return r
+	}, v), "0")
+	if digits < 3 {
+		return false
+	}
+	return strings.ContainsAny(v, "$+/=") || strings.Trim(v, "0123456789abcdefABCDEF") == "" || len(v) >= 24 && digits >= 4
+}
 
 // --- AD machine account name (secretsdump.py/pwdump line shape) --------
 
@@ -2521,7 +2953,7 @@ var adMachineAccountDetector = capturedMatchDetector{machineAccountSecretsdumpRe
 // attribute value -- a base64, AES-256-CBC "encrypted" password that is,
 // in practice, exactly as sensitive as a plaintext one: Microsoft
 // published the fixed AES key used for EVERY GPP cpassword value in
-// MS14-025, so any real GPP-password-cracking tool (Get-GPPPassword.ps1,
+// the MS-GPPREF specification, so any real GPP-password-cracking tool (Get-GPPPassword.ps1,
 // gpp-decrypt, etc.) decrypts it directly with that same published key.
 // The "cpassword=" attribute name itself is distinctive enough alone
 // (a fixed, literal XML attribute name that appears in exactly this one
@@ -2608,14 +3040,20 @@ func isPasswordCode(val string) bool {
 	return true
 }
 
+// passwdLineRe is the start of a line of a passwd file or a dump.
+var passwdLineRe = regexp.MustCompile(`^(?:\d+:)?[^\s:]{1,100}:(?:[^\s:]*:)?\d{1,10}:(?:\d*:|[0-9a-fA-F]{32}:)`)
+
 type passwordDetector struct{}
 
 func (passwordDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
-	for _, m := range passwordKeyRe.FindAllStringIndex(text, -1) {
-		start, end, ok := passwordValueSpan(text, m[1])
-		if !ok {
-			continue
+	for _, m := range matchLines(passwordKeyRe, text, linesWith(lowerASCII(text), "pass", "pwd")) {
+		start, end, ok := passwordValueSpan(text, joinedString(text, m[1]))
+		if !ok || strings.HasPrefix(text[start:end], `{\"`) {
+			continue // the second is JSON in a string: LAPS; see passwordForms
+		}
+		if strings.HasSuffix(text[m[0]:m[1]], "passwd:") && passwdLineRe.MatchString(text[start:end]) {
+			continue // a line grep found in the file of that name; see crackedPasswords
 		}
 		out = append(out, simpleDetection(start, end, text[start:end], tokenstore.EntityPassword))
 	}
@@ -2633,6 +3071,8 @@ func (passwordDetector) Detect(text string) ([]Detection, error) {
 // characters a password may have, each of up to 4 bytes and a backslash.
 const maxPasswordBytes = 1000
 
+var escapedEntityRe = regexp.MustCompile(`^` + viewEntity)
+
 // passwordValueSpan returns the value that starts at pos (right after a
 // passwordKeyRe match), or ok=false when what's there isn't a literal
 // password (see passwordNonValues, passwordCodeIdentRe and the
@@ -2640,6 +3080,9 @@ const maxPasswordBytes = 1000
 func passwordValueSpan(text string, pos int) (start, end int, ok bool) {
 	if pos >= len(text) {
 		return 0, 0, false
+	}
+	if escapedEntityRe.MatchString(text[pos:min(len(text), pos+24)]) {
+		return 0, 0, false // a quote; the unescaped view has the value behind it
 	}
 	quoted := false
 	switch q := text[pos]; q {
@@ -2697,11 +3140,22 @@ func passwordValueSpan(text string, pos int) (start, end int, ok bool) {
 	if isPasswordPlaceholder(val) {
 		return 0, 0, false
 	}
-	if !quoted && isPasswordCode(val) {
+	if !quoted && (isPasswordCode(val) || isMemberName(val)) {
 		return 0, 0, false // a variable, call or index expression, not a literal
 	}
 	return start, end, true
 }
+
+// isSlashPassword reports whether val, which starts with a "/", is no path:
+// it has no other "/", and both a digit and a symbol that names of files do
+// not have.
+func isSlashPassword(val string) bool {
+	return len(val) >= 6 && !strings.Contains(val[1:], "/") && strings.ContainsAny(val, "0123456789") && strongRe.MatchString(val) &&
+		!strings.ContainsAny(val, `[](){}\|`) && !queryRe.MatchString(val) && !variableRe.MatchString(val[1:])
+}
+
+// queryRe is the start of a query: "/reset?token=".
+var queryRe = regexp.MustCompile(`\?[\w.-]*=`)
 
 // isPasswordPlaceholder reports a value that stands in for a password
 // rather than being one: a mask ("********", "xxxx"), a template or
@@ -2712,13 +3166,16 @@ func isPasswordPlaceholder(val string) bool {
 	if strings.Trim(val, val[:1]) == "" {
 		return true // one repeated character
 	}
+	if len(val) > 3 && isASCIILetter(val[0]) && val[1:3] == `:\` && isASCIILetter(val[3]) {
+		return true // "C:\Users\bob"
+	}
 	switch {
 	case strings.Contains(val, "${"), strings.Contains(val, "{{"), strings.Contains(val, "%("),
 		strings.Contains(val, "$("),
 		strings.HasPrefix(val, "$"),
 		strings.HasPrefix(val, "%") && strings.HasSuffix(val, "%"),
 		strings.HasPrefix(val, "<") && strings.HasSuffix(val, ">"),
-		strings.HasPrefix(val, "/"), strings.HasPrefix(val, "~/"),
+		strings.HasPrefix(val, "/") && !isSlashPassword(val), strings.HasPrefix(val, "~/"),
 		strings.HasPrefix(val, "./"), strings.HasPrefix(val, "../"):
 		return true
 	}
@@ -2812,7 +3269,38 @@ func (pemKeyDetector) Detect(text string) ([]Detection, error) {
 
 // --- MAC address ---------------------------------------------------------
 
-var macRe = regexp.MustCompile(`\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b`)
+// macRunRe is a row of pairs, and maybe the line break it goes on after, as
+// openssl prints long ones.
+var macRunRe = regexp.MustCompile(`\b[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5,}\b(?::[ \t]*(?:\r?\n|$))?`)
+
+// colonPairs returns the addresses among the rows of pairs in text. A row of
+// 16 or more is a fingerprint, a key or a serial number. In a row of seven the
+// first pair may be the number of a line or the type of a DHCP client.
+func colonPairs(text string) (out [][2]int) {
+	goesOn := -1 // where a row that a line break cuts goes on
+	for _, loc := range macRunRe.FindAllStringIndex(text, -1) {
+		start, row := loc[0], strings.TrimRight(text[loc[0]:loc[1]], " \t\r\n:")
+		before := goesOn >= 0 && strings.TrimLeft(text[goesOn:start], " \t") == ""
+		cut := loc[1] > start+len(row)+1 || loc[1] == len(text) && loc[1] > start+len(row)
+		goesOn = -1
+		n := (len(row) + 1) / 3
+		if cut && (before || n >= 10) {
+			goesOn = loc[1]
+		}
+		if n >= 16 || before || goesOn >= 0 {
+			continue
+		}
+		if n == 7 && pairBeforeMACRe.MatchString(row) && (row[0] == '0' || start == 0 || strings.IndexByte("\n:-", text[start-1]) >= 0) {
+			start, row = start+3, row[3:]
+		}
+		for ; len(row) >= 17; start, row = start+18, row[min(len(row), 18):] {
+			out = append(out, [2]int{start, start + 17})
+		}
+	}
+	return out
+}
+
+var pairBeforeMACRe = regexp.MustCompile(`^(?:01|[1-9][0-9]):`)
 
 type macDetector struct{}
 
@@ -2836,9 +3324,10 @@ func (macDetector) Detect(text string) ([]Detection, error) {
 		}
 		out = append(out, d)
 	}
-	for _, loc := range macRe.FindAllStringIndex(text, -1) {
+	for _, loc := range colonPairs(text) {
 		add(loc[0], loc[1], false)
 	}
+	out = append(out, shortMACs(text)...)
 	for _, loc := range dashedMACRe.FindAllStringIndex(text, -1) {
 		if loc[0] > 0 && text[loc[0]-1] == '-' || loc[1] < len(text) && text[loc[1]] == '-' {
 			continue // a longer run: a fingerprint, a serial number
@@ -2853,6 +3342,51 @@ func (macDetector) Detect(text string) ([]Detection, error) {
 		add(loc[0], loc[1], true) // the shape of many numbers in tables
 	}
 	return out, nil
+}
+
+// shortMACRe is what macOS and BSD print: no leading zeros.
+var shortMACRe = regexp.MustCompile(`[0-9A-Fa-f]{1,2}(?::[0-9A-Fa-f]{1,2}){5}`)
+
+// shortMACCueRe is what stands before one in "arp -a" and ifconfig.
+var shortMACCueRe = regexp.MustCompile(`(?i)\b(?:at|ether)[ \t]+$`)
+
+func shortMACs(text string) (out []Detection) {
+	if !strings.Contains(text, ":") {
+		return nil
+	}
+	for _, loc := range shortMACRe.FindAllStringIndex(text, -1) {
+		start, end := loc[0], loc[1]
+		written := text[start:end]
+		if len(written) == 17 || !standsAsShortMAC(text, start, end) {
+			continue // colonPairs has the full ones
+		}
+		mac, ok := canonicalMAC(written)
+		if !ok || strings.HasPrefix(mac, tokenstore.TokenMACPrefix) {
+			continue
+		}
+		d := simpleDetection(start, end, mac, tokenstore.EntityMAC)
+		d.Format = func(tokens []string) string { return writeMACLike(tokens[0], written) }
+		if writeMACLike(mac, written) != written {
+			// Only some zeros left out: it would not come back like that.
+			d.Lookups = append(d.Lookups, lookup{Real: written, Type: tokenstore.EntityCustomBlock, label: "mac"})
+			d.Format = func(tokens []string) string { return tokens[1] }
+		}
+		// Digits alone may be a time or a ratio, letters alone a list.
+		if strings.Trim(written, "0123456789:") == "" || strings.Trim(written, "abcdefABCDEF:") == "" {
+			d.PreserveIfUnknown = !shortMACCueRe.MatchString(text[max(0, start-12):start])
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// standsAsShortMAC reports whether nothing next to text[start:end] makes it
+// a part of something longer, an IPv6 address or a fingerprint.
+func standsAsShortMAC(text string, start, end int) bool {
+	if start > 0 && (text[start-1] == ':' || isAlnumByte(text[start-1]) && !afterEscape(text, start)) {
+		return false
+	}
+	return end == len(text) || text[end] != ':' && !isAlnumByte(text[end])
 }
 
 // dashedMACRe is Windows' form, ciscoMACRe that of Cisco's devices.
@@ -2875,6 +3409,15 @@ func lineAround(text string, start, end, n int) string {
 // canonicalMAC returns a MAC address in lower case with colons, and false
 // for the broadcast and all-zero ones, which name no device.
 func canonicalMAC(written string) (string, bool) {
+	if len(written) < 17 && strings.Count(written, ":") == 5 {
+		groups := strings.Split(written, ":")
+		for i, g := range groups {
+			if len(g) == 1 {
+				groups[i] = "0" + g
+			}
+		}
+		written = strings.Join(groups, "")
+	}
 	digits := strings.ToLower(strings.NewReplacer(":", "", "-", "", ".", "").Replace(written))
 	if len(digits) != 12 || strings.Trim(digits, "0") == "" || strings.Trim(digits, "f") == "" {
 		return "", false
@@ -2891,6 +3434,14 @@ func writeMACLike(mac, like string) string {
 	case strings.Contains(like, "."):
 		d := strings.ReplaceAll(mac, ":", "")
 		mac = d[:4] + "." + d[4:8] + "." + d[8:]
+	case len(like) < len(mac): // without leading zeros
+		groups := strings.Split(mac, ":")
+		for i, g := range groups {
+			if g[0] == '0' {
+				groups[i] = g[1:]
+			}
+		}
+		mac = strings.Join(groups, ":")
 	}
 	if like != strings.ToLower(like) && like == strings.ToUpper(like) {
 		return strings.ToUpper(mac)
@@ -2927,11 +3478,17 @@ func (aadhaarDetector) Detect(text string) ([]Detection, error) {
 		// convention) rather than the exact matched text, so a
 		// continuous and a spaced mention of the SAME number share one
 		// token, the same principle as lowercasing a domain before using it
-		// as the store key. This also means Detokenize always restores
-		// the conventional spaced form, not necessarily byte-identical
-		// to however the original was written.
-		canonical := digits[:4] + " " + digits[4:8] + " " + digits[8:]
-		out = append(out, simpleDetection(loc[0], loc[1], canonical, tokenstore.EntityAadhaar))
+		// as the store key.
+		// Twelve digits in a row are more often an account number, a
+		// timestamp or an id.
+		if len(val) == 12 && !aadhaarCueRe.MatchString(text[max(0, loc[0]-200):loc[0]]) {
+			continue
+		}
+		out = append(out, Detection{
+			Start: loc[0], End: loc[1],
+			Lookups: []lookup{{Real: spacedAadhaar(digits), Type: tokenstore.EntityAadhaar}},
+			Format:  func(tokens []string) string { return fillDigits(val, stripNonDigits(tokens[0])) },
+		})
 	}
 	return out, nil
 }
@@ -3025,15 +3582,31 @@ var githubTokenRe = regexp.MustCompile(`\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[a-
 
 var githubTokenDetector = wholeMatchDetector{githubTokenRe, tokenstore.EntityGitHubToken, tokenstore.TokenGitHubPrefix}
 
-var gitlabTokenRe = regexp.MustCompile(`\bglpat-[a-zA-Z0-9\-=_]{20,22}\b`)
+// gitlabTokenRe matches a GitLab token of any type: a personal, project or
+// group access token (glpat-), a deploy token (gldt-), a runner's (glrt-), a
+// trigger token (glptt-) and the others of GitLab's token overview. A newer one
+// is longer and ends in its version and checksum, behind a dot.
+var gitlabTokenRe = regexp.MustCompile(`\bgl(?:pat|dt|rtr?|cbt|jsrt|ptt|ft|imt|agent|oas|wt|soat|ffct|hcat)-(?:[a-zA-Z0-9\-=_]{20,300}\.(?:[0-9a-z]{2}\.)?[0-9a-z]{9}\b|` + keyEnd(`[a-zA-Z0-9\-=_]`, 20, 300) + `)`)
 
-var gitlabTokenDetector = wholeMatchDetector{gitlabTokenRe, tokenstore.EntityGitLabToken, tokenstore.TokenGitLabPrefix}
+var gitlabTokenDetector = gitlabDetector{wholeMatchDetector{gitlabTokenRe, tokenstore.EntityGitLabToken, tokenstore.TokenGitLabPrefix}}
+
+type gitlabDetector struct{ wholeMatchDetector }
+
+// Detect leaves out names in small letters ("glrt-the-build-runner"), which
+// a random token never is, but for glpat-.
+func (d gitlabDetector) Detect(text string) ([]Detection, error) {
+	dets, err := d.wholeMatchDetector.Detect(text)
+	return slices.DeleteFunc(dets, func(d Detection) bool {
+		val := text[d.Start:d.End]
+		return !strings.HasPrefix(val, "glpat-") && !strings.ContainsAny(val, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+	}), err
+}
 
 // slackTokenRe covers all four Slack token sub-types (xoxb/xoxp/xoxa/
 // xoxr: bot/user/workspace-access/workspace-refresh) in one pattern,
 // since RE2 character classes make that a safe merge (the shapes are
-// otherwise identical) and this tool doesn't need to distinguish the
-// sub-type.
+// otherwise identical); the placeholder keeps the sub-type's prefix (see
+// tokenstore.KeyType).
 var slackTokenRe = regexp.MustCompile(`\bxox[bpar]-[0-9]{10,13}-[0-9]{10,13}[a-zA-Z0-9-]*\b`)
 
 var slackTokenDetector = wholeMatchDetector{slackTokenRe, tokenstore.EntitySlackToken, tokenstore.TokenSlackTokenPrefix}
@@ -3066,14 +3639,16 @@ var slackWebhookDetector = wholeMatchDetector{slackWebhookRe, tokenstore.EntityS
 // .env/config dumps at least as often as live ones since they're
 // handled less carefully: a real Stripe account credential either way,
 // just scoped to Stripe's test environment instead of production.
-var stripeKeyRe = regexp.MustCompile(`\b[rs]k_(?:live|test)_[a-zA-Z0-9]{20,247}\b`)
+// whsec_ is the secret a webhook is signed with, at Stripe and others; the
+// part behind it can be base64, with "+", "/" and "=".
+var stripeKeyRe = regexp.MustCompile(`\b(?:[rs]k_(?:live|test)_[a-zA-Z0-9]{20,247}\b|whsec_(?:[a-zA-Z0-9+/]{32,100}={1,2}|[a-zA-Z0-9+/]{31,99}(?:[+/]|[a-zA-Z0-9]\b)))`)
 
 var stripeKeyDetector = wholeMatchDetector{stripeKeyRe, tokenstore.EntityStripeKey, tokenstore.TokenStripePrefix}
 
 // googleAPIKeyRe matches the "AIzaSy"-prefixed key shape, used broadly
 // across Google Cloud API keys (not just Gemini/Generative Language API
 // keys, which is where this prefix is most commonly seen leaked).
-var googleAPIKeyRe = regexp.MustCompile(`\bAIzaSy[A-Za-z0-9_-]{33}\b`)
+var googleAPIKeyRe = regexp.MustCompile(`\bAIzaSy` + keyEnd(`[A-Za-z0-9_-]`, 33, 33))
 
 var googleAPIKeyDetector = wholeMatchDetector{googleAPIKeyRe, tokenstore.EntityGoogleAPIKey, tokenstore.TokenGoogleAPIKeyPrefix}
 
@@ -3087,50 +3662,28 @@ var npmTokenDetector = wholeMatchDetector{npmTokenRe, tokenstore.EntityNPMToken,
 // blob-ish string, any random hex blob constantly present in pentest
 // output) and would be a real false-positive-flood risk. The SID alone,
 // with its "AC" prefix and fixed length, is distinctive enough to keep.
-var twilioSIDRe = regexp.MustCompile(`\bAC[0-9a-f]{32}\b`)
+// So is "SK", an API key's.
+var twilioSIDRe = regexp.MustCompile(`\b(?:AC|SK)[0-9a-f]{32}\b`)
 
 var twilioSIDDetector = wholeMatchDetector{twilioSIDRe, tokenstore.EntityTwilioSID, tokenstore.TokenTwilioSIDPrefix}
 
-var sendGridKeyRe = regexp.MustCompile(`\bSG\.[\w-]{20,24}\.[\w-]{39,50}\b`)
+var sendGridKeyRe = regexp.MustCompile(`\bSG\.[\w-]{20,24}\.` + keyEnd(`[\w-]`, 39, 50))
 
 var sendGridKeyDetector = wholeMatchDetector{sendGridKeyRe, tokenstore.EntitySendGridKey, tokenstore.TokenSendGridPrefix}
 
 // --- connection strings with embedded credentials --------------------------
 //
-// Two distinct shapes, both genuinely common in pentest recon (config
-// dumps, .env files, appsettings.json, web.config):
-//
-//  1. URL-style: scheme://user:pass@host[:port]: mongodb(+srv),
-//     postgres(ql), mysql, redis(s), amqp(s), ldap(s), ftp, sqlserver,
-//     http(s), optionally jdbc: prefixed (jdbc:mysql://...). The real
-//     scheme is preserved outside the detection span (via a submatch,
-//     same technique as bearerDetector). Like "Bearer ", it's useful
-//     context ("this is a MongoDB connection") that isn't itself
-//     sensitive. http(s) is included alongside the DB/service schemes
-//     since credentials embedded in a plain http(s) URL (e.g.
-//     "curl -x http://user:pass@host:port", HTTP Basic Auth embedded in
-//     a URL) are at least as common a real leak shape. Note this means
-//     the host portion of a credential-
-//     bearing URL loses domain-structure preservation (the whole
-//     "user:pass@host[:port]" becomes one opaque block, same as it
-//     already did for the DB schemes), consistent with, not a new
-//     exception to, the existing behavior for this detector.
-//  2. ADO.NET/ODBC-style: semicolon-separated "Key=Value;..." pairs, e.g.
-//     "Server=10.0.0.5;Database=erp;User Id=sa;Password=...;", common in
-//     .NET/Windows environments. There's no fixed scheme prefix to anchor
-//     on here, only a "Password="/"Pwd=" keyword. A bare "password=" is
-//     only treated as a connection-string credential if a server/host-
-//     identifying key (Server=/Data Source=/Uid=/User Id=) also appears
-//     nearby in the same string, i.e. this only fires on the specific
-//     DB-connection-string shape. Any other labeled password is
-//     passwordDetector's (secrets.password); where both match the same
-//     value, this detector wins the tie (it is registered first; see
-//     resolveOverlaps), keeping the connection-string placeholder.
-var connStringURLRe = regexp.MustCompile(`\b((?:jdbc:)?(?:mongodb(?:\+srv)?|postgres(?:ql)?|mysql|rediss?|amqps?|ldaps?|ftp|sqlserver|https?)://)([^\s:@/'"]{1,64}:[^\s@'"]{1,128}@[^\s/'"]+)`)
-
+// ADO.NET/ODBC-style: semicolon-separated "Key=Value;..." pairs, e.g.
+// "Server=10.0.0.5;Database=erp;User Id=sa;Password=...;", common in
+// .NET/Windows environments. A value here is a password whatever it looks
+// like, a plain word included, because of the server or user key near it;
+// passwordDetector is stricter. (A login in a link is in link_login.go.)
 var adoPasswordRe = regexp.MustCompile(`(?i)\b(?:password|pwd)\s*=\s*([^;'"\s]{1,128})`)
 
 var adoContextRe = regexp.MustCompile(`(?i)(?:server|data source|uid|user id)\s*=`)
+
+// folderRe is a path as PWD holds it.
+var folderRe = regexp.MustCompile(`^(?:~|[A-Za-z]:)?[/\\][^;]*$|^~$`)
 
 // adoContextWindow is how far around a "password=" match this looks for
 // a server/host-identifying key before treating it as a genuine
@@ -3141,29 +3694,23 @@ const adoContextWindow = 150
 type connStringDetector struct{}
 
 func (connStringDetector) Detect(text string) ([]Detection, error) {
-	var out []Detection
-
-	for _, m := range connStringURLRe.FindAllStringSubmatchIndex(text, -1) {
-		credStart, credEnd := m[4], valueEnd(text, m[4], m[5]) // group 2: "user:pass@host[:port]"
-		val := text[credStart:credEnd]
-		if strings.Contains(val, tokenstore.TokenConnStringMarker) {
-			continue // already a token
-		}
-		out = append(out, simpleDetection(credStart, credEnd, val, tokenstore.EntityConnString))
-	}
+	out := linkLoginDetections(text)
 
 	for _, m := range adoPasswordRe.FindAllStringSubmatchIndex(text, -1) {
 		valStart, valEnd := m[2], valueEnd(text, m[2], m[3])
 		val := text[valStart:valEnd]
-		if strings.Contains(val, tokenstore.TokenConnStringMarker) {
+		if strings.Contains(val, tokenstore.TokenConnStringMarker) || strings.HasPrefix(val, tokenstore.TokenPasswordPrefix) {
 			continue // already a token
+		}
+		if strings.HasPrefix(text[m[0]:m[1]], "PWD") && folderRe.MatchString(val) {
+			continue // the shell's current folder; id prints "uid=" near it
 		}
 		winStart := max(valStart-adoContextWindow, 0)
 		winEnd := min(valEnd+adoContextWindow, len(text))
 		if !adoContextRe.MatchString(text[winStart:winEnd]) {
 			continue // no nearby Server=/Data Source=/Uid=, so not a connection string
 		}
-		out = append(out, simpleDetection(valStart, valEnd, val, tokenstore.EntityConnString))
+		out = append(out, simpleDetection(valStart, valEnd, val, tokenstore.EntityPassword))
 	}
 
 	return out, nil
@@ -3205,11 +3752,11 @@ var artifactoryRe = regexp.MustCompile(`\b(?:AKCp[a-zA-Z0-9]{69}|cmVmdGtu[A-Za-z
 
 var artifactoryDetector = wholeMatchDetector{artifactoryRe, tokenstore.EntityArtifactory, tokenstore.TokenArtifactoryPrefix}
 
-var dockerHubRe = regexp.MustCompile(`\b(?:dckr_pat_[a-zA-Z0-9_-]{27}|dckr_oat_[a-zA-Z0-9_-]{32})\b`)
+var dockerHubRe = regexp.MustCompile(`\b(?:dckr_pat_` + keyEnd(`[a-zA-Z0-9_-]`, 27, 27) + `|dckr_oat_` + keyEnd(`[a-zA-Z0-9_-]`, 32, 32) + `)`)
 
 var dockerHubDetector = wholeMatchDetector{dockerHubRe, tokenstore.EntityDockerHub, tokenstore.TokenDockerHubPrefix}
 
-var circleCIRe = regexp.MustCompile(`\bCCIPAT_[a-zA-Z0-9]{22}_[a-fA-F0-9]{40}\b`)
+var circleCIRe = regexp.MustCompile(`\bCCIP(?:AT|RJ)_[a-zA-Z0-9]{22}_[a-fA-F0-9]{40}\b`)
 
 var circleCIDetector = wholeMatchDetector{circleCIRe, tokenstore.EntityCircleCI, tokenstore.TokenCircleCIPrefix}
 
@@ -3236,14 +3783,14 @@ var bitbucketDetector = wholeMatchDetector{bitbucketRe, tokenstore.EntityBitbuck
 // shapes (hvs. service tokens, hvb. batch tokens). Deliberately excludes
 // the legacy "s." + 18-40 char form: "s." is far too short and common a
 // substring to safely anchor on.
-var vaultRe = regexp.MustCompile(`\bhv[sb]\.[A-Za-z0-9_.-]{50,300}\b`)
+var vaultRe = regexp.MustCompile(`\bhv[sb]\.` + keyEnd(`[A-Za-z0-9_.-]`, 50, 300))
 
 var vaultDetector = wholeMatchDetector{vaultRe, tokenstore.EntityVault, tokenstore.TokenVaultPrefix}
 
 // openAIRe requires the literal "T3BlbkFJ" infix (base64 of a fixed
 // byte sequence OpenAI always embeds), the distinctive anchor, not the
 // surrounding alnum runs.
-var openAIRe = regexp.MustCompile(`\bsk-(?:(?:proj|svcacct|service)-[A-Za-z0-9_-]+|[a-zA-Z0-9]+)T3BlbkFJ[A-Za-z0-9_-]+\b`)
+var openAIRe = regexp.MustCompile(`\bsk-(?:(?:proj|svcacct|service)-[A-Za-z0-9_-]+|[a-zA-Z0-9]+)T3BlbkFJ` + keyEnd(`[A-Za-z0-9_-]`, 1, 0))
 
 var openAIDetector = wholeMatchDetector{openAIRe, tokenstore.EntityOpenAI, tokenstore.TokenOpenAIPrefix}
 
@@ -3255,12 +3802,12 @@ var anthropicKeyRe = regexp.MustCompile(`\bsk-ant-(?:admin01|api03)-[\w-]{93}AA\
 
 var anthropicKeyDetector = wholeMatchDetector{anthropicKeyRe, tokenstore.EntityAnthropicKey, tokenstore.TokenAnthropicPrefix}
 
-// razorpayRe matches only the key ID (rzp_live_...), not a paired
+// razorpayRe matches only the key ID (rzp_live_..., rzp_test_...), not a paired
 // "secret" pattern: a generic 24-char alnum secret (like Twilio's
 // generic auth-token half) is indistinguishable from any other 24-char
 // alnum string and would be a false-positive-flood risk on its own, so
 // it's deliberately left out here.
-var razorpayRe = regexp.MustCompile(`(?i)\brzp_live_[A-Za-z0-9]{14}\b`)
+var razorpayRe = regexp.MustCompile(`(?i)\brzp_(?:live|test)_[A-Za-z0-9]{14}\b`)
 
 var razorpayDetector = wholeMatchDetector{razorpayRe, tokenstore.EntityRazorpay, tokenstore.TokenRazorpayPrefix}
 
@@ -3273,50 +3820,82 @@ var razorpayDetector = wholeMatchDetector{razorpayRe, tokenstore.EntityRazorpay,
 // sentence. Where a pattern has a capture group, only the group is the
 // secret.
 //
-// They share one opaque token shape (tokenstore.EntityBearerToken)
-// instead of a look-alike each. The model rarely needs to know which
-// vendor a redacted key belongs to beyond what the text around it says,
-// and one shape keeps a new entry here to a single line.
-var vendorKeyPatterns = []*regexp.Regexp{
+// They share one opaque token shape (tokenstore.EntityBearerToken) with the
+// vendor's name in it, instead of a look-alike each, which keeps a new entry
+// here to a single line.
+var vendorKeyPatterns = []struct {
+	kind string // see tokenstore.SecretKinds
+	re   *regexp.Regexp
+}{
 	// Google OAuth client secret and access token.
-	regexp.MustCompile(`\bGOCSPX-[A-Za-z0-9_-]{28}\b`),
-	regexp.MustCompile(`\bya29\.[A-Za-z0-9_-]{30,}`),
+	{"google-oauth", regexp.MustCompile(`\bGOCSPX-` + keyEnd(`[A-Za-z0-9_-]`, 28, 28))},
+	{"google-oauth", regexp.MustCompile(`\bya29\.[A-Za-z0-9_-]{30,}`)},
 	// Hugging Face user access token.
-	regexp.MustCompile(`\bhf_[A-Za-z0-9]{34,40}\b`),
+	{"huggingface", regexp.MustCompile(`\bhf_[A-Za-z0-9]{34,40}\b`)},
 	// Shopify access tokens (private app, custom app, shared secret, partner).
-	regexp.MustCompile(`\bshp(?:at|ca|pa|ss)_[0-9a-fA-F]{32}\b`),
+	{"shopify", regexp.MustCompile(`\bshp(?:at|ca|pa|ss)_[0-9a-fA-F]{32}\b`)},
 	// PyPI upload token: the fixed prefix is base64 of "pypi.org".
-	regexp.MustCompile(`\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}`),
+	{"pypi", regexp.MustCompile(`\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}`)},
 	// Databricks personal access token.
-	regexp.MustCompile(`\bdapi[0-9a-f]{32}\b`),
+	{"databricks", regexp.MustCompile(`\bdapi[0-9a-f]{32}\b`)},
 	// Slack app-level token (xox?- tokens have their own detector).
-	regexp.MustCompile(`\bxapp-\d-[A-Z0-9]{8,}-\d{10,}-[A-Za-z0-9]{32,}\b`),
+	{"slack-app", regexp.MustCompile(`\bxapp-\d-[A-Z0-9]{8,}-\d{10,}-[A-Za-z0-9]{32,}\b`)},
 	// Telegram bot token: numeric bot id, then a 35-character secret.
-	regexp.MustCompile(`\b\d{8,10}:AA[A-Za-z0-9_-]{33}\b`),
+	{"telegram", regexp.MustCompile(`\b\d{8,10}:AA` + keyEnd(`[A-Za-z0-9_-]`, 33, 33))},
 	// Discord bot token: base64 user id, timestamp, HMAC.
-	regexp.MustCompile(`\b[MNO][A-Za-z0-9_-]{23,25}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,38}\b`),
+	{"discord", regexp.MustCompile(`\b[MNO][A-Za-z0-9_-]{23,25}\.[A-Za-z0-9_-]{6}\.` + keyEnd(`[A-Za-z0-9_-]`, 27, 38))},
 	// Microsoft Entra (Azure AD) client secret.
-	regexp.MustCompile(`(?:^|[^A-Za-z0-9_~.-])([A-Za-z0-9_~.-]{3}\dQ~[A-Za-z0-9_~.-]{31,34})(?:$|[^A-Za-z0-9_~.-])`),
+	{"entra", regexp.MustCompile(`(?:^|[^A-Za-z0-9_~.-])([A-Za-z0-9_~.-]{3}\dQ~[A-Za-z0-9_~.-]{31,34})(?:$|[^A-Za-z0-9_~.-])`)},
 	// Azure Storage shared access signature: the sig parameter is the
 	// credential; the rest of the URL is redacted as a URL already.
-	regexp.MustCompile(`[?&]sig=([A-Za-z0-9%+/]{40,}(?:=|%3[Dd]){0,2})`),
+	{"azure-sas", regexp.MustCompile(`[?&]sig=([A-Za-z0-9%+/]{40,}(?:=|%3[Dd]){0,2})`)},
 }
 
 type vendorKeyDetector struct{}
 
+// ownKeyDetectors have a type each for the key of one vendor.
+var ownKeyDetectors = []wholeMatchDetector{githubTokenDetector, gitlabTokenDetector.wholeMatchDetector, slackTokenDetector, stripeKeyDetector, googleAPIKeyDetector,
+	npmTokenDetector, twilioSIDDetector, sendGridKeyDetector, digitalOceanDetector, cloudflareDetector, artifactoryDetector, dockerHubDetector,
+	circleCIDetector, terraformDetector, vaultDetector, openAIDetector, anthropicKeyDetector, razorpayDetector}
+
+// tokenKind is EntityBearerToken with what real shows to be the key of one
+// vendor: "Bearer ghp_..." is found by its label, as any token.
+func tokenKind(real string) tokenstore.EntityType {
+	isWhole := func(loc []int) bool {
+		return loc != nil && (loc[0] == 0 && loc[1] == len(real) || len(loc) == 4 && loc[2] == 0 && loc[3] == len(real))
+	}
+	for _, d := range ownKeyDetectors {
+		if isWhole(d.re.FindStringIndex(real)) {
+			return tokenstore.ShownAs(tokenstore.EntityBearerToken, tokenstore.KeyType(d.entity, real))
+		}
+	}
+	for _, vendor := range vendorKeyPatterns {
+		if isWhole(vendor.re.FindStringSubmatchIndex(real)) {
+			return tokenstore.LabelledType(tokenstore.EntityBearerToken, vendor.kind)
+		}
+	}
+	return tokenstore.EntityBearerToken
+}
+
 func (vendorKeyDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
-	for _, re := range vendorKeyPatterns {
-		for _, loc := range re.FindAllStringSubmatchIndex(text, -1) {
+	for _, vendor := range vendorKeyPatterns {
+		for _, loc := range vendor.re.FindAllStringSubmatchIndex(text, -1) {
 			start, end := loc[0], loc[1]
 			if len(loc) >= 4 && loc[2] >= 0 {
 				start, end = loc[2], loc[3]
 			}
 			val := text[start:end]
-			if strings.Contains(val, tokenstore.TokenBearerPrefix) {
-				continue // already a token
+			if len(loc) == 2 {
+				val = withoutLine(vendor.re, val)
+				end = start + len(val)
 			}
-			out = append(out, simpleDetection(start, end, val, tokenstore.EntityBearerToken))
+			if val == "" || strings.Contains(val, tokenstore.TokenBearerPrefix) {
+				continue // no key, or already a token
+			}
+			d := simpleDetection(start, end, val, tokenstore.EntityBearerToken)
+			d.Lookups[0].label = vendor.kind
+			out = append(out, d)
 		}
 	}
 	return out, nil

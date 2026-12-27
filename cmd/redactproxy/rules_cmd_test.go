@@ -312,6 +312,7 @@ func TestRulesAdd_FlagAfterValueErrorExplainsOrdering(t *testing.T) {
 	// this folder's marker. It needs one, or the command fails on "no
 	// engagement" before reaching the argument-ordering check this test
 	// is about.
+	homeWithEngagement(t, "ordering-test")
 	t.Chdir(t.TempDir())
 	if err := rememberEngagement("ordering-test"); err != nil {
 		t.Fatal(err)
@@ -338,6 +339,7 @@ func TestRulesToggleCategory_FlagAfterValueErrorExplainsOrdering(t *testing.T) {
 	// this folder's marker. It needs one, or the command fails on "no
 	// engagement" before reaching the argument-ordering check this test
 	// is about.
+	homeWithEngagement(t, "ordering-test")
 	t.Chdir(t.TempDir())
 	if err := rememberEngagement("ordering-test"); err != nil {
 		t.Fatal(err)
@@ -358,6 +360,7 @@ func TestRulesRemove_FlagAfterValueErrorExplainsOrdering(t *testing.T) {
 	// this folder's marker. It needs one, or the command fails on "no
 	// engagement" before reaching the argument-ordering check this test
 	// is about.
+	homeWithEngagement(t, "ordering-test")
 	t.Chdir(t.TempDir())
 	if err := rememberEngagement("ordering-test"); err != nil {
 		t.Fatal(err)

@@ -1,6 +1,9 @@
 package redact
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // Hand-rolled international phone number validation, deliberately NOT a
 // full libphonenumber-equivalent dependency. A "find numbers in free
@@ -33,7 +36,7 @@ import "strings"
 // through.
 
 const (
-	minNationalDigits = 4
+	minNationalDigits = 6
 	maxNationalDigits = 12
 )
 
@@ -108,6 +111,124 @@ func splitCallingCode(digits string) (cc string, rest string, ok bool) {
 	return "", "", false
 }
 
+// nationalLen is the length of the national number, shortest and longest,
+// in the countries where it is fixed or has a narrow range. Digits past it
+// are not part of the number ("+91 98450 12345 2 times"), and fewer are no
+// number at all ("+49152 65535 tcp").
+var nationalLen = map[string][2]int{
+	"7": {10, 10}, "20": {8, 10}, "27": {9, 9}, "30": {10, 10}, "31": {9, 9}, "32": {8, 9}, "33": {9, 9}, "34": {9, 9}, "36": {8, 9},
+	"39": {6, 11}, "40": {9, 9}, "41": {9, 9}, "43": {7, 12}, "44": {9, 10}, "45": {8, 8}, "46": {7, 9}, "47": {8, 8}, "48": {9, 9}, "49": {7, 11},
+	"51": {8, 9}, "52": {10, 10}, "54": {10, 11}, "55": {10, 11}, "56": {9, 9}, "57": {8, 10}, "58": {10, 10}, "60": {8, 10}, "61": {9, 9},
+	"62": {8, 12}, "63": {8, 10}, "64": {8, 10}, "65": {8, 8}, "66": {8, 9}, "81": {9, 10}, "82": {8, 10}, "84": {9, 10}, "86": {10, 11},
+	"90": {10, 10}, "91": {10, 10}, "92": {9, 10}, "93": {9, 9}, "94": {9, 9}, "95": {7, 10}, "98": {10, 10}, "212": {9, 9}, "213": {8, 9},
+	"233": {9, 9}, "234": {8, 10}, "254": {9, 10}, "351": {9, 9}, "352": {6, 9}, "353": {7, 9}, "358": {6, 10}, "359": {8, 9}, "370": {8, 8},
+	"371": {8, 8}, "372": {7, 8}, "380": {9, 9}, "381": {8, 9}, "385": {8, 9}, "420": {9, 9}, "421": {9, 9}, "852": {8, 8}, "880": {8, 10},
+	"886": {8, 9}, "961": {7, 8}, "962": {8, 9}, "965": {8, 8}, "966": {9, 9}, "968": {8, 8}, "971": {8, 9}, "972": {8, 9}, "973": {8, 8},
+	"974": {8, 8}, "977": {8, 10},
+}
+
+// trunks are what is dialled before a number inside its country, where that
+// is not a "0". People write it behind the country code as well, where it
+// does not belong: "+52 1 55 1234 5678".
+var trunks = map[string][]string{"52": {"01", "044", "045", "1"}, "36": {"06"}, "7": {"8"}, "370": {"8"}, "373": {"8"}, "375": {"80", "8"}, "992": {"8"}, "993": {"8"}, "994": {"8"}, "998": {"8"}}
+
+// keepsZero are the countries where the first zero is part of the number.
+var keepsZero = map[string]bool{"39": true, "378": true}
+
+// nationalRange is how many digits a national number has.
+func nationalRange(cc string) (least, most int) {
+	if n, ok := nationalLen[cc]; ok {
+		return n[0], n[1]
+	}
+	return minNationalDigits, maxNationalDigits
+}
+
+// withoutTrunk returns a national number without what is dialled before it
+// inside its country: "09845012345" is "9845012345".
+func withoutTrunk(cc, national string) string {
+	least, most := nationalRange(cc)
+	for _, p := range trunks[cc] {
+		if rest, ok := strings.CutPrefix(national, p); ok && len(national) > most && len(rest) >= least && len(rest) <= most {
+			return rest
+		}
+	}
+	rest, ok := strings.CutPrefix(national, "0")
+	if !ok || keepsZero[cc] || len(rest) < least || nationalLen[cc][1] == 0 && len(national) <= most {
+		return national // the last: not known how long it is
+	}
+	return rest
+}
+
+var (
+	// extensionRe is an extension right behind a number: "x12".
+	extensionRe = regexp.MustCompile(`^[xX]\d{1,6}(?:[^A-Za-z0-9]|$)`)
+	// unitRe is what makes the last digits a count of something else: "2x",
+	// "3rd", "10ms", or a time or an address: "10:30".
+	unitRe = regexp.MustCompile(`^(?:\d{1,3}[A-Za-z]{1,2}(?:[^A-Za-z0-9]|$)|\d{1,4}:[0-9a-fA-F])`)
+)
+
+// intlPhoneEnd returns where the number that starts at start ends, given
+// where the candidate does. The candidate takes in whatever digits follow:
+// a count, a date, the start of an address.
+func intlPhoneEnd(text string, start, end int) int {
+	fits := func(end int) (ok, tooLong bool) {
+		cc, national, ok := splitCallingCode(stripNonDigits(strings.Replace(text[start:end], "(0)", "", 1)))
+		if !ok {
+			return false, false
+		}
+		national = withoutTrunk(cc, national)
+		least, most := nationalRange(cc)
+		return len(national) >= least && len(national) <= most, len(national) > most
+	}
+	for {
+		val := text[start:end]
+		sep := strings.LastIndexAny(val, " \t().-")
+		if sep <= 0 {
+			return end // one run of digits, nothing to cut at
+		}
+		shorter := start + len(strings.TrimRight(val[:sep], " \t().-"))
+		_, cut := fits(end)
+		if !cut && unitRe.MatchString(text[start+sep+1:]) && !extensionRe.MatchString(text[end:]) {
+			cut, _ = fits(shorter) // the last digits are the start of something else
+		}
+		if !cut {
+			return end
+		}
+		end = shorter
+	}
+}
+
+// intlWrappedRe is a "+" and digits with a line break between them.
+var intlWrappedRe = regexp.MustCompile(`\+[1-9](?:[ \t().-]{0,2}\d){1,13}[ \t().-]{0,2}\r?\n[ \t]*\(?\d(?:[ \t().-]{0,2}\d){1,12}`)
+
+// wrappedIntlPhones finds the numbers cut in two by a line break: what is
+// before it is no number, and with what is behind it, it is one. The next
+// line of a diff has a sign or a space of its own.
+func wrappedIntlPhones(text string) (out [][]int) {
+	if !strings.Contains(text, "+") {
+		return nil
+	}
+	for _, loc := range matchLines(intlWrappedRe, text, digitBreaks(text)) {
+		lineEnd := loc[0] + strings.IndexByte(text[loc[0]:loc[1]], '\n')
+		if _, _, ok := parseIntlPhone(text[loc[0]:lineEnd]); ok || loc[0] > 0 && text[loc[0]-1] == '\n' && text[lineEnd+1] == ' ' {
+			continue
+		}
+		for end := loc[1]; end > lineEnd+1; {
+			cc, _, ok := parseIntlPhone(text[loc[0]:end])
+			if ok && nationalLen[cc][1] > 0 && (end == len(text) || !isAlnumByte(text[end]) || end == loc[1] && !isDigitByte(text[end])) {
+				out = append(out, []int{loc[0], end})
+				break
+			}
+			cut := strings.LastIndexAny(text[lineEnd+1:end], " \t().-")
+			if cut < 0 {
+				break
+			}
+			end = lineEnd + 1 + len(strings.TrimRight(text[lineEnd+1:lineEnd+1+cut], " \t().-"))
+		}
+	}
+	return out
+}
+
 // parseIntlPhone validates a "+"-prefixed candidate and, if it's a
 // plausible non-NANP international number, returns the real calling code
 // and the subscriber digits separately (never combined; the caller
@@ -117,12 +238,18 @@ func parseIntlPhone(candidate string) (cc string, subscriber string, ok bool) {
 	if !strings.HasPrefix(candidate, "+") {
 		return "", "", false
 	}
-	digits := stripNonDigits(candidate[1:])
+	// Without the trunk zero, which is not dialled from abroad.
+	digits := stripNonDigits(strings.Replace(candidate[1:], "(0)", "", 1))
 	cc, rest, ok := splitCallingCode(digits)
-	if !ok {
-		return "", "", false
+	if !ok || !strings.HasPrefix(candidate[1:], cc) {
+		return "", "", false // the second: "+3.57112053817521" is a decimal
 	}
-	if len(rest) < minNationalDigits || len(rest) > maxNationalDigits {
+	rest = withoutTrunk(cc, rest)
+	least, most := nationalRange(cc)
+	if cc == "49" && rest[0] == '1' {
+		least = 10 // a mobile number
+	}
+	if len(rest) < least || len(rest) > most {
 		return "", "", false
 	}
 	if isDegenerateDigitRun(rest) {

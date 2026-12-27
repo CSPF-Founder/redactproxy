@@ -49,7 +49,6 @@ var wrappers = []struct {
 // not restore as it was.
 var wrapperGaps = map[string]bool{
 	"network.ipv6 in URL-encoded":          true,
-	"contact.intl_phone in URL-encoded":    true,
 	"secrets.pem_key in URL-encoded":       true,
 	"secrets.password_hash in URL-encoded": true,
 }

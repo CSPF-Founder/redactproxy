@@ -24,13 +24,18 @@ var structurePreservingEntities = map[tokenstore.EntityType]struct {
 	wire func(token string) string
 	want string
 }{
+	tokenstore.EntityCard: {wire: func(token string) string { return strings.ReplaceAll(token, "-", "") }, want: "4539578763621486"},
 	tokenstore.EntityIPNetwork: {
 		wire: func(token string) string { return token + ".42" },
 		want: "10.11.12.42",
 	},
 	tokenstore.EntityIPv6Network: {
 		wire: func(token string) string { return token + ":0000:0000:0000:1234" },
-		want: "fd12:3456:7890:1::1234",
+		want: "fd12:3456:7890:0001:0000:0000:0000:1234",
+	},
+	tokenstore.EntityIPv6Host: {
+		wire: func(token string) string { return "fd00:c0de:0:1:" + token }, // in the network minted first
+		want: "fd12:3456:7890:1:a8b1:77e2:19c4:5d3f",
 	},
 	tokenstore.EntityIntlPhone: {
 		wire: func(token string) string { return "+91-" + token },
@@ -62,6 +67,9 @@ func TestDetokenize_EveryEntityTypeRoundTrips(t *testing.T) {
 	defer store.Close()
 	e := New(store)
 
+	if _, err := store.GetOrCreateToken(realValueFor(t, tokenstore.EntityIPv6Network, 0), tokenstore.EntityIPv6Network); err != nil {
+		t.Fatal(err)
+	}
 	for i, et := range tokenstore.AllEntityTypes() {
 		real := realValueFor(t, et, i)
 		token, err := store.GetOrCreateToken(real, et)
@@ -97,6 +105,14 @@ func realValueFor(t *testing.T, et tokenstore.EntityType, i int) string {
 	switch et {
 	case tokenstore.EntityIPNetwork:
 		return "10.11.12"
+	case tokenstore.EntityIPv6Host:
+		return "a8b1:77e2:19c4:5d3f"
+	case tokenstore.EntityCard:
+		return "4539578763621486"
+	case tokenstore.EntityIBAN:
+		return "GB29NWBK60161331926819"
+	case tokenstore.EntitySSN:
+		return "536-90-4399"
 	case tokenstore.EntityIPv6Network:
 		return "fd12345678900001" // 16 hex chars: the stored /64 key form
 	case tokenstore.EntityIntlPhone:

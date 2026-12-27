@@ -152,7 +152,7 @@ hand from [Configuring OpenCode](../opencode.md).
 ```text
 WARNING: this folder's OpenCode uses the Anthropic Messages API (zai-coding-plan). Its
 system prompt, with the working directory and the whole AGENTS.md, is not redacted;
-a request with client data in it is blocked.
+a request with sensitive data in it is blocked.
 To have it redacted, run `redactproxy wizard` here and choose Chat Completions.
 ```
 
@@ -218,7 +218,7 @@ Then start a fresh session. See
 
 First establish which kind of gap it is:
 
-- **No detectable shape** (a client name, a codename, a project name):
+- **No detectable shape** (a company name, a codename, a project name):
   expected. Add it with `rules block`.
 - **Encoded** as hex, an `xxd` dump, compressed data, or base64 inside
   base64: expected. Decode locally first. Base64 itself is checked; see
@@ -236,9 +236,9 @@ First establish which kind of gap it is:
   [issue](https://github.com/CSPF-Founder/redactproxy/issues), and
   describe the shape of the value rather than the value itself.
 
-Then, regardless: a value that already reached the model stays in that
-conversation, and can be restated permanently in a `thinking` block that
-cannot be rewritten. **Start a new conversation.**
+Requests already sent cannot be recalled, so start a new conversation.
+Once the value is known, later requests hide it, also in earlier turns and
+in the model's reasoning.
 
 ## Something innocent is being redacted
 
@@ -264,9 +264,17 @@ Three usual causes:
 2. **An allow entry is shadowing it.** An allow entry always overrides a
    block entry for the same value. `rules show` flags the pair.
 3. **The file didn't reload.** Check the proxy's output for
-   `rules.json reload failed; keeping previous rules active` (or
-   `rules.json watch error … was removed`), then run
+   `rules.json could not be read again; the previous rules stay active`
+   or `rules.json reload failed; keeping previous rules active`, then run
    `redactproxy rules validate`.
+
+## `the token store is damaged`
+
+`tokens.db` was cut off or overwritten, by a full disk or a broken copy.
+The proxy does not start, and leaves the file as it is. Put a copy from a
+backup in its place. Without one, the placeholders made so far cannot be
+turned back into values: move the file away yourself, and start a new
+conversation.
 
 ## `rules.json is invalid` on startup
 
@@ -301,12 +309,12 @@ redactproxy rules enable allowlist.wellknown_platforms
 
 See [The allowlist categories](./categories.md#the-allowlist-categories).
 
-## The first big scan is slow
+## The first scan of a large output takes a moment
 
-Expected. A body that mints hundreds of new values at once, a
-full-subnet `nmap` being the obvious case, pays one committed write per
-value, which is what makes the store crash-safe. Sending the same output
-again costs nothing, because scan results are cached by content hash.
+Expected. Each text is checked once and then remembered, so the same
+output is instant the next time. An output with hundreds of new values,
+such as a full-subnet `nmap`, takes a little longer, because each value
+is saved safely before anything is sent.
 
 ## `blocked by the local proxy` (400 or 415)
 
@@ -319,7 +327,7 @@ which case it is:
   `redactproxy rules images allow`. The attachment stays in the
   conversation and is resent with every request, so start a new
   conversation (or rewind to before it) rather than retrying.
-- **`the link holds client data`**: media is allowed, but the request
+- **`the link holds sensitive data`**: media is allowed, but the request
   gives a link to it instead of the file, and the link names something
   the proxy would redact. Download the file and attach it, or
   `redactproxy rules allow` the host if it is not sensitive data. As above,
@@ -338,7 +346,7 @@ which case it is:
 - **`request body is not valid JSON`** (400): the body is labelled or
   shaped as JSON but does not parse, so it cannot be scanned.
 
-### `the system prompt holds client data`
+### `the system prompt holds sensitive data`
 
 The agent uses the Messages API and put something the proxy would redact
 into its system prompt, which the proxy never changes. The proxy's
@@ -350,6 +358,11 @@ the folder path:
 - with z.ai, switch to Chat Completions, where the system prompt is
   redacted like any message;
 - or start the proxy with `--allow-unscanned-system` to send it as it is.
+
+## A `400` that names `mcp_tool_use`
+
+The conversation has tool calls made under another provider, and the new
+one does not take them. Start a new conversation with `/clear`.
 
 ## A request failed instead of going through
 

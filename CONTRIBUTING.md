@@ -174,14 +174,14 @@ same commit.
    five-invariant sweep and streaming-safety coverage, since both are
    driven off the actual `Tokenize` path.
 
-A detector that fires on real-looking-but-innocent text costs users more
+A detector that fires on real-looking-but-innocent text does more harm
 than one that misses an edge case, so a new detector should come with
 false-positive cases in `internal/redact/pentest_corpus_test.go`
 alongside the positive ones.
 
 Looking for somewhere to start? Two ideas: a local model that finds
-names in prose, and more Windows formats (UNC paths and
-`domain\username`). Open an issue to claim either.
+names in prose, and the server name in Windows shares
+(`\\FILESRV01\finance`). Open an issue to claim either.
 
 ## Adding a provider
 

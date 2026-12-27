@@ -1,6 +1,6 @@
 # Detection details
 
-The fine print behind [Coverage and limits](../security/gaps.md): what
+The exact rules behind [Coverage and limits](../security/gaps.md): what
 exactly is found, what is not, and what to do about it. Read that page
 first. To see what happens to your own data, run it through
 `redactproxy check`.
@@ -41,9 +41,13 @@ check off, run `rules disable encoded.base64`; see
 Ordinary escaping is read through: text inside a JSON string, a log line
 with `\n` written out, `%20`-style URL escapes and HTML entities.
 `\n10.1.2.3`, `https:\/\/host` and `\"password\":\"...\"` are all
-detected. Not read through:
+detected. Phone, card and ID numbers written this way, such as
+`212%20736%205000`, are found too, and come back exactly as they were
+written.
 
-- an address or a phone number with its own separators escaped
+Not read through:
+
+- an IPv6 address with its colons escaped
   (`2001%3Adb8%3A%3A1`);
 - a `+` for a space;
 - UTF-16 text outside base64.
@@ -56,21 +60,27 @@ printed it; [Detector categories](./categories.md) lists both.
 
 An unquoted password (`password=...`) may be missed or only partly found:
 
-- one that starts with `$` or `/` is taken for a variable or a path;
+- one that starts with `$` is taken for a variable, and one that starts
+  with `/` for a path, unless it has a digit, a symbol and no second `/`;
 - one that contains `;`, `&`, `,`, `<`, `>`, a space, or a `)`, `]` or
   `}` without its opening bracket, is taken to end there;
-- one made only of letters (`changeme`) is taken for a name in code.
+- one made only of letters (`changeme`) is taken for a name in code, unless
+  they are clearly random.
 
-In quotes these are found (`password="Win;ter,2025"`), but not a leading
-`$` or `/`.
+In quotes these are found (`password="Win;ter,2025"`), but the first point
+stays the same.
 
-Not found at all: `&pass=...`, and a cracked SHA-1 hash with its password
-(`<40 hex>:password`), which looks the same as a Git commit and a file
-name.
+In a link (`https://bob:...@host`, any scheme) and in a database
+connection string, the password is replaced whatever it looks like. Its
+plain and its URL-encoded spelling are both found, each with a placeholder
+of its own.
 
-An AWS session token written as `aws_session_token = ...` or
-`AWS_SESSION_TOKEN=...` is not found either. The access key and the
-labelled secret key next to it are.
+In a sentence ("the password is ...", "logged in with ...") and after
+`pass=`, a password is found if it looks like one: letters with digits or
+symbols. Once recognised it is hidden everywhere, also on its own and in
+earlier messages, unless it is under six characters, of one kind, such as
+`changeme`, an ordinary word or the name of a product (`Welcome`,
+`Zabbix`), or a name in code.
 
 ## Domains
 
@@ -79,7 +89,7 @@ every spelling.
 
 ### Endings that are also file types
 
-Add the client's domain if it ends in `.do`, `.ai`, `.rs`, `.sh`, `.py`
+Add the client's domain if it ends in `.do`, `.ai`, `.rs`, `.sh`, `.py`, `.pm`
 or another file type. On its own such a name is not detected, because
 `main.rs` and `logo.ai` are far more often file names.
 
@@ -122,30 +132,54 @@ A domain joined to a `_`, as in a tool's output file
 (`scan_portal.acmebank.com_80.txt`), is redacted on `.com` and on
 two-part endings such as `.co.uk`. Other endings are also names of
 members in code (`self.org_id`), so there it is redacted once the domain
-has been seen elsewhere.
+has been seen elsewhere. So is one with a `-` behind it
+(`acmebank.com-backup.sql`).
+
+At providers such as SharePoint, Slack and Microsoft 365 the company's name
+is in the address (`acmebank.sharepoint.com`). It is redacted once
+`acmebank.com`, or another ending, has been seen, and from then on also
+where it stands on its own. Everyday words and names under four letters
+are left alone: use a block rule for those.
+
+A OneDrive link has the person's address in its path
+(`acmebank-my.sharepoint.com/personal/jane_roe_acmebank_com/`). That part
+is always redacted, and once it has been seen, also on its own. Without
+the host (`/personal/jane_roe_acmebank_com/`) it is redacted once the
+domain is known.
 
 ### Cloud host names
 
-A cloud provider's own host names, such as
-`ec2-54-210-11-12.compute-1.amazonaws.com`, are on the built-in
-allowlist, so the name stays readable. The client's address written in it
-is replaced, the same as on its own.
+The client's address written in a cloud host name is replaced, the same as
+on its own, and so is the domain: `ip-10-42-7-19.ec2.internal` becomes
+`ip-198-18-0-19.tok….internal`. In
+`ec2-54-210-11-12.compute-1.amazonaws.com` Amazon's own part stays
+readable.
 
 ## Host names and accounts without a dot
 
-Add these with `rules block`:
+Add a host name with no dot (`fileserver`) with `rules block`. It is an
+ordinary word outside a URL or an `@host:port`. The same goes for the
+server in a Windows share (`\\FILESRV01\finance`).
 
-- a host name with no dot (`fileserver`), which is an ordinary word
-  outside a URL or an `@host:port`. The same goes for the server in a
-  Windows share (`\\FILESRV01\finance`);
-- a Windows domain and user (`ACMEBANK\jdoe`). Where a known tool prints
-  a login that way, the password is found, not the names.
+A Windows login is found in capitals (`ACMEBANK\jdoe`), with the domain's
+full name (`acmebank.com\jdoe`), and in any spelling where a tool or a
+label shows that it is one. `ACMEBANK\nwilson` could also be a line break,
+so on its own it is found once `ACMEBANK` is known as a domain or is on
+your block list.
+
+Alone in a sentence, a login is hidden in that place. Both names are also
+hidden on their own once there is proof: a tool's login line, a label such
+as `User:`, a password or hash behind it, or a domain that is known or on
+your block list. Everyday words (`mark`), products (`veeam`) and names
+under four letters are not searched for. Names that are the same
+everywhere (`Administrator`, `NT AUTHORITY`) stay readable.
 
 Reserved documentation names and addresses are left alone on purpose. See
 [What is deliberately not detected](./categories.md#what-is-deliberately-not-detected).
 
-For a personal address at a large public provider, such as Gmail or
-Outlook, add a block rule.
+At Gmail, Outlook and other large mail providers the name is replaced and
+the domain stays readable. Addresses such as `noreply@` and `support@` are
+left alone.
 
 ## Addresses in file names, and version numbers
 
@@ -158,28 +192,33 @@ elsewhere, because the number is nearly always a version: Debian and RPM
 packages (`foo_1.2.3.4_amd64.deb`) and `version_1.2.3.4`. For version
 numbers in text, see [Version numbers](./categories.md#version-numbers).
 
-An address joined to a letter (`host10.1.2.3`) or written with dashes
-(`scan_10-1-2-3.xml`) is not recognized.
+An address written with underscores (`scan_10_1_2_3.txt`) and a reverse
+DNS zone (`2.1.10.in-addr.arpa`) are replaced once the network is known,
+from an ordinary address anywhere in the engagement. In a longer row of
+numbers (`2024_10_1_2_3`) the first stays as it is.
+
+The same goes for an address joined to a word (`host10.1.2.3`) or written
+with dashes (`scan_10-1-2-3.xml`).
 
 ## Spelling variants of blocked names
 
 Spell a `rules block` entry as your data does. Letter case, spacing,
 zero-width characters and soft hyphens are allowed for. A multi-word
 entry also matches `Acme_Corp`, `Acme-Corp` and the URL and HTML forms of
-a space; see [Rules](../rules.md).
+a space; see [Rules](../rules.md). A letter such as the `ü` in `Müller` is
+also found as `%C3%BC`, `&uuml;`, `\u00fc` or a `u` with a separate accent.
 
 Add these as entries of their own if your data has them:
 
-- a name with a separate combining accent, as macOS stores `Müller` in
-  file names;
-- `\u00fc` escapes in raw JSON output;
 - lookalike letters from another alphabet;
 - a multi-word name written joined up (`AcmeCorp`).
 
-The name in an email address is recognized as part of the address. The
-agent can use it alone, for example in a `grep` pattern made from
-`jane.roe@acmecorp.com`, and `jane.roe` is then sent as it is. The
-placeholder note asks the agent not to. Block the name if it matters.
+The name in an email address is redacted with the address. Once the
+address has been seen, a name such as `jane.roe` is also redacted on its
+own, as in `/home/jane.roe/`. A name without a dot (`jroe`) is, once the
+model has used it on its own, as in `ls /home/jroe`. Everyday words, common
+names such as `admin` and names under four letters are left alone. Block
+a name if it matters.
 
 ## The folder path, by agent
 
@@ -206,7 +245,7 @@ Claude Code sends the path in more than one place:
 
 The wizard warns about such a folder when you set up, and the proxy at
 startup and on every rule reload. For a folder set up only for OpenCode
-on Chat Completions it is a note. Even there, only a client name you
+on Chat Completions it is a note. Even there, only a company name you
 added as a rule is redacted, and Claude Code run in the same folder later
 would send it.
 
@@ -227,10 +266,10 @@ Besides that:
 - **The description and schema of every other tool**, that is, one whose
   name does not start with `mcp__`. For Claude Code these are its own
   built-in tools. Another agent's own tools are not scanned here either.
-- **Thinking blocks**, in both directions; see
+- **Signed thinking blocks**, which go back as the model wrote them; see
   [`thinking` blocks](../security/gaps.md#thinking-blocks).
 - **Parts created on the provider's side:** `server_tool_use`, web search
-  and code execution results, citations, and compaction. They hold
+  and code execution results, citations of a web search, and compaction. They hold
   placeholders only, unless the conversation was started without the
   proxy: then begin a new one.
 - **`mcp_servers`**, the API-side MCP connector: its URLs and
@@ -242,7 +281,8 @@ Besides that:
   name.
 
 Any other top-level field, such as one from a newer API feature, has its
-text scanned.
+text scanned. An unknown field inside the parts above is sent as it is; if
+it holds something the proxy would redact, the console says so once.
 
 ### Chat Completions
 
@@ -261,15 +301,13 @@ text scanned.
 Check these where the exact spelling matters. They are the same value,
 written another way:
 
-- International phone numbers written with spaces are restored without
-  them: `+91 98450 12345` comes back as `+919845012345`. US and Canadian
-  numbers come back as written. A version number such as
-  `+20210922.102044` can be taken for a phone number, and then comes back
-  without its dot.
 - Domains and email names come back in lower case. A Kerberos realm is
   case-sensitive; see
   [Placeholder shapes](./placeholders.md#properties-worth-relying-on).
-- IPv6 addresses come back in their shortest form.
+  Names that can be code, such as `currentTarget.id`, come back as
+  written.
+- An IPv6 address with some of its zeros left out in an unusual way comes
+  back in its shortest form.
 - A MAC address in mixed case comes back in lower case.
 
 ## Over-redaction

@@ -52,7 +52,7 @@ not match nothing, though: add the joined form a multi-word name takes
 in file names, bucket names and accounts as an entry of its own, such as
 `AcmeCorp` next to `Acme Corp`. The wizard offers it, and `rules block`
 prints the command. This is what you
-use for everything with no detectable shape: client names, trading
+use for everything with no detectable shape: company names, trading
 names, product names, internal codenames, project names.
 
 Add a note so the entry is still legible months later:
@@ -64,11 +64,29 @@ redactproxy rules block --note "acquired subsidiary" "XYZAnotherCorp"
 Or use a regex:
 
 ```bash
-redactproxy rules block --regex --note "customer VPN range" '10\.42\.\d+\.\d+'
+redactproxy rules block --regex --note "office VPN range" '10\.42\.\d+\.\d+'
 ```
 
 A regex is used exactly as written, so it is **case-sensitive** unless
 you start it with `(?i)`: `'(?i)project\s+falcon\d+'`.
+
+### Adding a label
+
+Tell the model what a value is with `--label`, a word of 2 to 20 letters:
+
+```bash
+redactproxy rules block --label name "Maria Quill"
+redactproxy rules block --label address "12 Harbor Lane"
+```
+
+The model then sees `tok-blocked-name-<hex>` and
+`tok-blocked-address-<hex>`, so it knows which one is a person. The label is
+sent to the provider; a note is not. The names you type in the wizard get
+the label `company`.
+
+The same command adds or changes the label of a value that is in the list
+already. A value that has a placeholder keeps it, and the command prints the
+`tokens remove` line that gives it a new one with the label.
 
 ### Blocking a domain
 
@@ -118,6 +136,11 @@ host under it: `mylab.internal` also leaves `box.mylab.internal` and
 `box.mylab.internal`, covers only that host and email addresses at it,
 so `db.mylab.internal` is still redacted. `--domain` is for block
 entries only.
+
+An address, `10.20.4.10`, allows that address only. A network,
+`10.20.4.0/24` or `10.20.4`, allows every address in it. A phone number
+is matched however it is written. None of them lets through a password in
+a link to that address.
 
 An allow entry does not undo a block entry it merely contains. With
 `XYZCorp` blocked, allowing `XYZCorp-lab` still leaves `XYZCorp`
@@ -219,7 +242,7 @@ Five categories work backwards from the rest:
 | `allowlist.web_infrastructure` | CDN, font, analytics and widget hosts |
 | `allowlist.security_testing_services` | Burp Collaborator, interact.sh, webhook.site and similar |
 | `allowlist.third_party_saas` | specific vendor products a client integrates with |
-| `allowlist.version_numbers` | four-part version numbers that look like addresses (`Oracle 11.2.0.4`) |
+| `allowlist.version_numbers` | four-part version numbers that look like addresses (`Oracle version 11.2.0.4`) |
 
 These exist so the model can recognize infrastructure that carries no
 client identity. It is useful for the model to know that a domain is
@@ -230,11 +253,9 @@ own tooling rather than the client's.
 show` flags them with a warning for exactly that reason. Most
 engagements should leave all five enabled.
 
-`allowlist.third_party_saas` is the weakest judgment call of the five,
-since seeing a vendor domain does reveal something about the client's
-tech stack, just not the client's identity. It is a separate category so
-you can disable that one alone on an engagement where even tech-stack
-fingerprinting should stay hidden.
+`allowlist.third_party_saas` keeps vendor domains readable. They show part
+of the client's tech stack, not who the client is. Disable this category
+to hide them too.
 
 ## Attachments, images, video and audio
 

@@ -78,16 +78,130 @@ type allowSet struct {
 	// a regex entry is matched against lookup values alone, so "^dev"
 	// cannot exempt dev.<client domain>.
 	hosts map[string]bool
+	// names holds the first label of each of those that is a whole domain.
+	names map[string]bool
+	// builtin holds the patterns of the built-in lists. Those are about
+	// hosts, and never let a password or a key through: "Winter2025x" in
+	// "password=Winter2025x.github.com" is no less a password for its end.
+	builtin map[*regexp.Regexp]bool
+	// domains are those of the built-in patterns, and own the other
+	// patterns: looking a name up is far quicker than trying hundreds of
+	// patterns on it.
+	domains map[string]bool
+	own     []*regexp.Regexp
+	// nets holds the literal entries that are an address or a network,
+	// forms those of a number as the store has it (see StoredForms): both
+	// are matched however the text writes them.
+	nets  []netip.Prefix
+	forms map[string]bool
+}
+
+// matches reports whether an entry is for v, a value of type t.
+func (s *allowSet) matches(v string, t tokenstore.EntityType) bool {
+	if isHostType(t) && len(s.domains) > 0 {
+		for name := strings.ToLower(v); ; {
+			if s.domains[name] {
+				return true
+			}
+			_, rest, ok := strings.Cut(name, ".")
+			if !ok {
+				break
+			}
+			name = rest
+		}
+	}
+	return slices.ContainsFunc(s.own, func(re *regexp.Regexp) bool { return re.MatchString(v) })
+}
+
+// covers reports whether an entry is for the address or number that d,
+// written as text, stands for.
+func (s *allowSet) covers(d Detection, written string) bool {
+	switch d.Lookups[0].Type.Base() {
+	case tokenstore.EntityIPNetwork, tokenstore.EntityIPv6Network:
+		if d.written != "" {
+			written = d.written
+		}
+		addr, err := netip.ParseAddr(written)
+		if err != nil {
+			addr, err = netip.ParseAddr(strings.NewReplacer("-", ".", "_", ".").Replace(written))
+		}
+		if err != nil {
+			return false
+		}
+		for _, n := range s.nets {
+			if n.Contains(addr) {
+				return true
+			}
+		}
+		written = addr.String()
+	case tokenstore.EntityPhone, tokenstore.EntityIntlPhone, tokenstore.EntityAadhaar, tokenstore.EntityCard, tokenstore.EntityIBAN, tokenstore.EntitySSN, tokenstore.EntityMAC:
+		if s.forms[d.Lookups[0].Real] {
+			return true
+		}
+	case tokenstore.EntityEmailLocal: // see personalPaths
+		return d.written != "" && s.matches(d.written, tokenstore.EntityDomain)
+	default:
+		return false
+	}
+	return slices.ContainsFunc(s.own, func(re *regexp.Regexp) bool { return re.MatchString(written) })
+}
+
+// isNameType reports whether t is a name that is looked for by itself.
+func isNameType(t tokenstore.EntityType) bool {
+	switch t {
+	case tokenstore.EntityTenant, tokenstore.EntityWinDomain, tokenstore.EntityWinDomainForm, tokenstore.EntityWinUser, tokenstore.EntityWinUserForm:
+		return true
+	}
+	return false
+}
+
+// isHostType reports whether t is, or is written with, a host or address.
+func isHostType(t tokenstore.EntityType) bool {
+	switch t {
+	case tokenstore.EntityDomain, tokenstore.EntityEmailLocal, tokenstore.EntityIPNetwork, tokenstore.EntityIPv6Network, tokenstore.EntityCustomBlock:
+		return true
+	}
+	return false
 }
 
 func newAllowSet(patterns []*regexp.Regexp) *allowSet {
-	set := &allowSet{patterns: append([]*regexp.Regexp(nil), patterns...)}
+	set := &allowSet{patterns: append([]*regexp.Regexp(nil), patterns...), builtin: map[*regexp.Regexp]bool{}}
+	for _, list := range builtinAllowlists {
+		for _, re := range list.patterns {
+			set.builtin[re] = true
+		}
+	}
+	set.domains = map[string]bool{}
+	for _, re := range patterns {
+		if d, ok := builtinPatternDomain(re.String()); ok && set.builtin[re] {
+			set.domains[d] = true
+		} else {
+			set.own = append(set.own, re)
+		}
+	}
 	for _, re := range patterns {
 		if v, ok := literalAllowValue(re.String()); ok {
 			if set.hosts == nil {
 				set.hosts = map[string]bool{}
 			}
 			set.hosts[strings.ToLower(v)] = true
+			if parts, ok := splitDomain(strings.ToLower(v)); ok && parts.subdomainPrefix == "" && !set.builtin[re] {
+				if set.names == nil {
+					set.names = map[string]bool{}
+				}
+				set.names[parts.orgLabel] = true
+			}
+			if n, err := netip.ParsePrefix(v); err == nil {
+				set.nets = append(set.nets, n.Masked())
+			} else if a, err := netip.ParseAddr(v); err == nil {
+				set.nets = append(set.nets, netip.PrefixFrom(a, a.BitLen()))
+			}
+			for _, form := range StoredForms(v) {
+				if set.forms == nil {
+					set.forms = map[string]bool{}
+				}
+				set.forms[form] = true
+			}
 		}
 	}
 	return set
@@ -245,12 +359,16 @@ func (e *Engine) tokenizeKept(text string) (string, []string, error) {
 	}
 
 	key := text // the cache key: the text as given, before the backstop rewrites it
-	text, keptPre, err := e.domainBackstopPass(text)
+	text, err := e.domainBackstopPass(text)
 	if err != nil {
 		return "", nil, err
 	}
 
-	result, kept, open, err := e.mainPass(text)
+	found, err := e.scan(text)
+	if err != nil {
+		return "", nil, err
+	}
+	result, kept, open, err := e.mainPass(text, found)
 	if err != nil {
 		return "", nil, err
 	}
@@ -263,11 +381,10 @@ func (e *Engine) tokenizeKept(text string) (string, []string, error) {
 	// writes its replacements to the debug log twice; it is rare, and only
 	// the first pass logs the new values.
 	if e.store.LabelOnlyVersion() != labelVer {
-		if result, kept, open, err = e.mainPass(text); err != nil {
+		if result, kept, open, err = e.mainPass(text, found); err != nil {
 			return "", nil, err
 		}
 	}
-	kept = append(kept, keptPre...)
 
 	// Unconditional final pass: re-scan the block patterns against the
 	// already-substituted output; see blockListSafetyPass's doc comment
@@ -320,6 +437,18 @@ func (e *Engine) tokenizeKept(text string) (string, []string, error) {
 // bumps the generation), so checking these few values is all a hit needs.
 func (e *Engine) anyKnownNow(kept []string) bool {
 	for _, real := range kept {
+		if key, ok := strings.CutPrefix(real, needKey); ok {
+			if e.needMetNow(key) {
+				return true
+			}
+			continue
+		}
+		if name, ok := strings.CutPrefix(real, domainKey); ok {
+			if e.isKnownDomain(name) {
+				return true
+			}
+			continue
+		}
 		if _, ok := e.store.LookupToken(real); ok {
 			return true
 		}
@@ -328,17 +457,14 @@ func (e *Engine) anyKnownNow(kept []string) bool {
 }
 
 // applyDetections substitutes every detection in dets (already
-// allow-filtered and overlap-resolved by the caller) into text, minting
-// whatever tokens are new. Returns the substituted text and the real
-// values of the PreserveIfUnknown detections it left as plain text: the
-// result stays exact only while none of those has a token (see
-// Engine.anyKnownNow). Factored out of
-// Tokenize so blockListSafetyPass's final pass can reuse the exact same
+// allow-filtered, settled and overlap-resolved by the caller) into text,
+// minting whatever tokens are new. Factored out of Tokenize so
+// blockListSafetyPass's final pass can reuse the exact same
 // mint/format/debug-log path rather than a second, subtly-divergent copy
 // of it.
-func (e *Engine) applyDetections(text string, dets []Detection) (result string, kept []string, err error) {
-	result, kept, _, err = e.applyDetectionsOpen(text, dets)
-	return result, kept, err
+func (e *Engine) applyDetections(text string, dets []Detection) (result string, err error) {
+	result, _, err = e.applyDetectionsOpen(text, dets)
+	return result, err
 }
 
 // applyDetectionsOpen is applyDetections that also returns, in result's
@@ -349,76 +475,41 @@ func (e *Engine) applyDetections(text string, dets []Detection) (result string, 
 // they are what blockListSafetyPass may still rewrite (see
 // filterInsideTokens). Everything else in a replacement is this tool's
 // own output, which the restore expects exactly as written.
-func (e *Engine) applyDetectionsOpen(text string, dets []Detection) (result string, kept []string, open []tokenstore.Span, err error) {
-
-	// PreserveIfUnknown's own contract is "established ... in this call
-	// or a prior one" (see its doc comment), but dets is processed
-	// strictly in left-to-right text order below to build the output:
-	// a path-segment mention earlier in the text than the non-path-
-	// segment mention that establishes the same value would otherwise
-	// only ever see the "prior one" half of that contract, since its
-	// own store lookup runs before the later detection in this same
-	// batch has minted anything. Pre-scanning every non-PreserveIfUnknown
-	// detection's real values up front (no store writes, just what
-	// THIS batch is already going to establish regardless of order)
-	// closes that gap without changing the left-to-right output order.
-	//
-	// Only built when dets actually contains a PreserveIfUnknown entry;
-	// a bare-path-segment-shaped domain is a rare match shape, so most
-	// calls would otherwise pay for a map allocation and a full scan of
-	// every lookup in the batch for a check they never need.
-	var establishedThisCall map[string]bool
-	for _, d := range dets {
-		if d.PreserveIfUnknown {
-			establishedThisCall = make(map[string]bool)
-			break
-		}
-	}
-	if establishedThisCall != nil {
-		for _, d := range dets {
-			if d.PreserveIfUnknown {
-				continue
-			}
-			for _, lk := range d.Lookups {
-				establishedThisCall[lk.Real] = true
-			}
-		}
-	}
-
+func (e *Engine) applyDetectionsOpen(text string, dets []Detection) (result string, open []tokenstore.Span, err error) {
 	var sb strings.Builder
 	last := 0
 	for _, d := range dets {
-		if d.PreserveIfUnknown {
-			_, inStore := e.store.LookupToken(d.Lookups[0].Real)
-			if !inStore && !establishedThisCall[d.Lookups[0].Real] {
-				// Not already an established real value elsewhere (this
-				// call or a prior one), so treat it as a coincidentally
-				// domain-shaped path segment, not a real second domain.
-				// Leave it as literal text: don't write a replacement,
-				// don't advance last, don't mint a token for it.
-				kept = append(kept, d.Lookups[0].Real)
-				continue
-			}
+		if d.Start < last {
+			continue // inside the one before, which was made longer
 		}
+		also := d.also
+		d = e.writtenCase(e.asFirstSeen(d, text), text)
+		shown := len(d.Lookups)
+		lookups := append(d.Lookups[:shown:shown], also...)
 		dbg := e.debug.Load()
 		wantNewValueLog := dbg.Enabled(debuglog.NewValues) // nil-safe; see Logger.Enabled
-		newlyMinted := make([]bool, len(d.Lookups))
+		newlyMinted := make([]bool, len(lookups))
 		if wantNewValueLog {
-			for i, lk := range d.Lookups {
+			for i, lk := range lookups {
 				_, alreadyKnown := e.store.LookupToken(lk.Real)
 				newlyMinted[i] = !alreadyKnown
 			}
 		}
 
-		reals := make([]string, len(d.Lookups))
-		types := make([]tokenstore.EntityType, len(d.Lookups))
-		for i, lk := range d.Lookups {
+		reals := make([]string, len(lookups))
+		types := make([]tokenstore.EntityType, len(lookups))
+		for i, lk := range lookups {
 			reals[i] = lk.Real
-			types[i] = lk.Type
+			types[i] = e.typeToMint(lk)
+			if lk.was != "" {
+				if _, ok := e.store.LookupToken(lk.was); ok {
+					reals[i] = lk.was
+				}
+			}
 		}
 		buildSpan := func(toks []string) string {
 			if d.Format != nil {
-				return d.Format(toks)
+				return d.Format(toks[:shown])
 			}
 			return toks[0]
 		}
@@ -437,7 +528,7 @@ func (e *Engine) applyDetectionsOpen(text string, dets []Detection) (result stri
 		// coverage, not something to paper over.
 		tokens, mintErr := e.store.MintAndRegisterSpan(reals, types, buildSpan)
 		if mintErr != nil {
-			return "", nil, nil, fmt.Errorf("tokenize %q: %w", text[d.Start:d.End], mintErr)
+			return "", nil, fmt.Errorf("tokenize %q: %w", text[d.Start:d.End], mintErr)
 		}
 		replacement := buildSpan(tokens)
 		// NewValue is logged AFTER Format runs (not inside the mint loop
@@ -447,7 +538,7 @@ func (e *Engine) applyDetectionsOpen(text string, dets []Detection) (result stri
 		// suffix ("tok6a44f00e1999f85d.co") that's what's actually
 		// visible on the wire, and is what you'd grep a Full-tier body
 		// dump for to find this mint event.
-		for i, lk := range d.Lookups {
+		for i, lk := range lookups {
 			if newlyMinted[i] {
 				dbg.NewValue(string(lk.Type), lk.Real, tokens[i], replacement)
 			}
@@ -467,7 +558,46 @@ func (e *Engine) applyDetectionsOpen(text string, dets []Detection) (result stri
 		last = d.End
 	}
 	sb.WriteString(text[last:])
-	return sb.String(), kept, open, nil
+	return sb.String(), open, nil
+}
+
+// asFirstSeen changes a match whose value is known as another kind: an email
+// address that was first a password or a block entry, or the other way
+// round. The value keeps its one placeholder, which has to be written the
+// way it stands for the value: that of an email address is only the name
+// in front of the "@", any other is the whole.
+func (e *Engine) asFirstSeen(d Detection, text string) Detection {
+	real, typ := d.Lookups[0].Real, d.Lookups[0].Type
+	if !strings.Contains(real, "@") {
+		return e.numberAsFirstSeen(d, text[d.Start:d.End])
+	}
+	token, ok := e.store.LookupToken(real)
+	if !ok {
+		return d
+	}
+	isEmail := strings.HasPrefix(token, tokenstore.TokenEmailLocalPrefix)
+	switch {
+	case typ == tokenstore.EntityEmailLocal && !isEmail:
+		if end := d.Start + len(real); end <= len(text) && strings.EqualFold(text[d.Start:end], real) {
+			return Detection{Start: d.Start, End: end, Lookups: d.Lookups[:1]}
+		}
+		// The domain was cut off; see cutEmailLocalPass. A key of its own.
+		at := strings.LastIndexByte(real, '@')
+		d.Lookups = append([]lookup{{Real: real[:at] + "@ " + real[at+1:], Type: typ}}, d.Lookups[1:]...)
+	case typ != tokenstore.EntityEmailLocal && isEmail && d.Format == nil && len(d.Lookups) == 1:
+		dets, err := (emailDetector{}).Detect(text[d.Start:d.End])
+		dets = slices.DeleteFunc(dets, func(d Detection) bool { return d.need != nil && !d.need.orElse }) // a name alone
+		if err != nil || len(dets) != 1 || dets[0].Start != 0 {
+			return d
+		}
+		email := dets[0]
+		if email.End != d.End-d.Start && !isConsumerMail[strings.ToLower(text[d.Start+email.End+1:d.End])] {
+			return d
+		}
+		email.Start, email.End = d.Start, d.Start+email.End
+		return email
+	}
+	return d
 }
 
 // appendKeptPrefixes adds to open, offset by at, the labels replacement
@@ -546,17 +676,12 @@ func asciiLower(c byte) byte {
 // open is the main pass's applyDetectionsOpen result for text: the only
 // parts of its replacements this pass may rewrite.
 func (e *Engine) blockListSafetyPass(text string, open []tokenstore.Span) (string, error) {
-	var patterns []*regexp.Regexp
-	for _, d := range *e.detectors.Load() {
-		if bd, ok := d.(blockDetector); ok {
-			patterns = append(patterns, bd.patterns...)
-		}
-	}
-	if len(patterns) == 0 {
+	rules := e.blockRules()
+	if len(rules.patterns) == 0 {
 		return text, nil // no block list configured -- nothing to backstop, skip the scan entirely
 	}
 
-	dets, err := (blockDetector{patterns: patterns}).Detect(text)
+	dets, err := rules.Detect(text)
 	if err != nil {
 		return "", err
 	}
@@ -576,24 +701,21 @@ func (e *Engine) blockListSafetyPass(text string, open []tokenstore.Span) (strin
 	if len(dets) == 0 {
 		return text, nil
 	}
-	dets = resolveOverlaps(dets) // in case two block patterns overlap each other
-	result, _, err := e.applyDetections(text, dets)
-	return result, err
+	dets = e.resolveBlocked(dets, text) // in case two block patterns overlap each other
+	return e.applyDetections(text, dets)
 }
 
-// mainPass runs every detector and the known-value search over text and
-// substitutes the result; see applyDetections for kept and
-// applyDetectionsOpen for open.
-func (e *Engine) mainPass(text string) (string, []string, []tokenstore.Span, error) {
-	dets, err := e.allDetections(text)
+// mainPass adds the known-value search to what the detectors found, and
+// substitutes the result; see settle for kept and applyDetectionsOpen for
+// open. found is what the detectors found, which is the same in every pass.
+func (e *Engine) mainPass(text string, found scanned) (string, []string, []tokenstore.Span, error) {
+	dets := e.withKnown(text, found)
+	dets, kept := e.settle(e.filterAlreadyTokenized(dets, text), nil)
+	dets, keptEncoded, err := e.addBase64(dets, text)
 	if err != nil {
 		return "", nil, nil, err
 	}
-	dets, keptEncoded, err := e.addBase64(e.filterAlreadyTokenized(dets, text), text)
-	if err != nil {
-		return "", nil, nil, err
-	}
-	result, kept, open, err := e.applyDetectionsOpen(text, resolveOverlaps(dets))
+	result, open, err := e.applyDetectionsOpen(text, e.resolveBlocked(dets, text))
 	return result, append(kept, keptEncoded...), open, err
 }
 
@@ -602,7 +724,7 @@ func (e *Engine) mainPass(text string) (string, []string, []tokenstore.Span, err
 // main pass. Done first because the main pass would otherwise take the
 // whole host as one domain under its own registrable part (edgekey.net,
 // cloudflare.net) and keep, or mangle, the client's labels in it.
-func (e *Engine) domainBackstopPass(text string) (string, []string, error) {
+func (e *Engine) domainBackstopPass(text string) (string, error) {
 	var dets []Detection
 	for _, d := range *e.detectors.Load() {
 		if b, ok := d.(domainBackstop); ok {
@@ -610,15 +732,45 @@ func (e *Engine) domainBackstopPass(text string) (string, []string, error) {
 		}
 	}
 	if len(dets) == 0 {
-		return text, nil, nil
+		return text, nil
 	}
 	dets = e.filterAllowed(dets, text)
 	dets = e.filterAlreadyTokenized(dets, text)
 	if len(dets) == 0 {
-		return text, nil, nil
+		return text, nil
 	}
-	return e.applyDetections(text, resolveOverlaps(dets))
+	// A password that has the domain in it is replaced whole, by the main
+	// pass. With the domain in it replaced, the rest of it would be left. A
+	// name inside the domain, known by itself, is none.
+	all, err := e.allDetections(text)
+	if err != nil {
+		return "", err
+	}
+	all, _ = e.settle(e.filterAlreadyTokenized(all, text), nil)
+	var cut []Detection
+	won := e.resolveBlocked(all, text)
+	secrets := slices.DeleteFunc(slices.Clone(won), func(d Detection) bool { return isHostType(d.Lookups[0].Type) })
+	dets = slices.DeleteFunc(dets, func(d Detection) bool {
+		return slices.ContainsFunc(overlapping(secrets, d.Start, d.End), func(s Detection) bool {
+			return !isNameType(s.Lookups[0].Type) || s.Start < d.Start || s.End > d.End
+		})
+	})
+	dets = resolveOverlaps(dets)
+	for _, d := range won { // a block entry cut by one goes with it, see resolveBlocked
+		if isBlocked(d) && slices.ContainsFunc(overlapping(dets, d.Start, d.End), func(k Detection) bool {
+			if d.End <= k.End && d.Start < k.Start && mailNameAtRe.MatchString(text[d.Start:k.Start]) {
+				return false // the end of an address, whose name cutEmailLocalPass replaces whole
+			}
+			return d.Start < k.Start || d.End > k.End
+		}) {
+			cut = append(cut, d)
+		}
+	}
+	return e.applyDetections(text, e.resolveBlocked(append(dets, cut...), text))
 }
+
+// mailNameAtRe is the name of an email address, or the end of one, with its "@".
+var mailNameAtRe = regexp.MustCompile(`^[A-Za-z0-9._%+\-]+@$`)
 
 // cutEmailLocalRe finds "name@" directly followed by a domain token or a
 // block-list token, in text that has already been through every other
@@ -629,7 +781,7 @@ func (e *Engine) domainBackstopPass(text string) (string, []string, error) {
 // may have its dots escaped, as in a regex ("jane\.roe@acme\.com").
 var cutEmailLocalRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9._%+\-])((?:[A-Za-z0-9._%+\-]|\\{1,2}[.+])*[A-Za-z0-9](?:[A-Za-z0-9._%+\-]|\\{1,2}[.+])*?)(?:@|\[@\]|\[at\]|%(?:25)?40|&#0*64;|&#[xX]0*40;|&commat;)(` +
 	regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}|` +
-	regexp.QuoteMeta(tokenstore.TokenCustomBlockPrefix) + `[0-9a-f]{32})`)
+	blockedShape + `)`)
 
 // cutEmailLocalPass replaces the name of an email address whose domain
 // is not a complete domain but was still replaced. Output that cuts
@@ -664,6 +816,8 @@ func (e *Engine) cutEmailLocalPass(text string) (string, error) {
 				continue // the "\.com" of the address before ("a@b\.com@c"), not a name
 			case 'n', 'r', 't':
 				start++ // the letter of a written line break or tab
+			default:
+				start += afterWrittenRune(text[start:end])
 			}
 			if start == end {
 				continue
@@ -682,9 +836,9 @@ func (e *Engine) cutEmailLocalPass(text string) (string, error) {
 			}
 			local = orig
 		} else {
-			local = strings.ToLower(local)
+			local = lowerAddress(local)
 		}
-		real, ok := e.store.LookupReal(text[m[4]:m[5]])
+		real, _, ok := e.realOf(text[m[4]:m[5]])
 		if !ok {
 			continue // not one of this store's tokens
 		}
@@ -694,8 +848,7 @@ func (e *Engine) cutEmailLocalPass(text string) (string, error) {
 	if len(dets) == 0 {
 		return text, nil
 	}
-	result, _, err := e.applyDetections(text, dets)
-	return result, err
+	return e.applyDetections(text, dets)
 }
 
 // leavesWords reports whether s holds a letter or digit outside the
@@ -753,6 +906,7 @@ func (e *Engine) collectDetections(text string) ([]Detection, error) {
 	for i, d := range detectors {
 		go func(i int, d Detector) {
 			defer wg.Done()
+			defer panicAsError(&errs[i])
 			results[i], errs[i] = d.Detect(text)
 		}(i, d)
 	}
@@ -773,6 +927,14 @@ func (e *Engine) collectDetections(text string) ([]Detection, error) {
 	return all, nil
 }
 
+// panicAsError makes a panic in a goroutine of the scan its error. Nothing
+// else catches it there: it would end the process, not the one request.
+func panicAsError(err *error) {
+	if r := recover(); r != nil {
+		*err = fmt.Errorf("panic: %v", r)
+	}
+}
+
 // filterAllowed drops every Detection with at least one Lookup whose
 // Real value matches an allow-list pattern (see SetAllowPatterns). For a
 // host with an IPv4 address in it, the domain and the address are
@@ -786,18 +948,10 @@ func (e *Engine) collectDetections(text string) ([]Detection, error) {
 // Only literal entries are compared with the host (see allowSet.hosts).
 func (e *Engine) filterAllowed(dets []Detection, text string) []Detection {
 	set := e.allowPatterns.Load()
-	patterns := set.patterns
-	if len(patterns) == 0 {
+	if len(set.patterns) == 0 {
 		return dets
 	}
-	matches := func(v string) bool {
-		for _, re := range patterns {
-			if re.MatchString(v) {
-				return true
-			}
-		}
-		return false
-	}
+	matches := set.matches
 	out := dets[:0]
 	for _, d := range dets {
 		// A host with an address in it carries two values, and allowing
@@ -805,10 +959,11 @@ func (e *Engine) filterAllowed(dets []Detection, text string) []Detection {
 		// domain to replace, an allowed domain leaves the address. Only
 		// an entry for that very host covers both.
 		ip := d.hostIP
-		if ip != nil && matches(ip.network) {
+		if ip != nil && (matches(ip.network, tokenstore.EntityIPNetwork) ||
+			set.covers(simpleDetection(0, 0, ip.network, tokenstore.EntityIPNetwork), ip.written)) {
 			d, ip = ip.without, nil
 		}
-		allowed, whole := false, false
+		allowed, whole := set.covers(d, text[d.Start:d.End]), false
 		hasDomain := false
 		for _, lk := range d.Lookups {
 			if lk.Type == tokenstore.EntityDomain {
@@ -817,7 +972,7 @@ func (e *Engine) filterAllowed(dets []Detection, text string) []Detection {
 			if ip != nil && lk.Type == tokenstore.EntityIPNetwork {
 				continue // decided above
 			}
-			if matches(lk.Real) {
+			if matches(lk.Real, lk.Type) || lk.was != "" && matches(lk.was, lk.Type) {
 				allowed = true
 				break
 			}
@@ -863,7 +1018,7 @@ func (e *Engine) filterAllowed(dets []Detection, text string) []Detection {
 // another domain token's random hex and splice a new opaque token into
 // the middle of the old one, corrupting it. The same class of
 // collision reaches built-in detectors too, not just the block
-// detector: tok-blocked-<32hex> tokens are exactly MD5 length, so a
+// detector: tok-blocked-<32hex> tokens of v1.0.0 are exactly MD5 length, so a
 // hash-related keyword (e.g. "NTLM hash") appearing near an
 // already-blocked term can let hashDetector re-claim the block token's
 // own hex body as if it were a real password hash.
@@ -947,7 +1102,8 @@ func withinAny(d Detection, spans []tokenstore.Span) bool {
 // start at the same or a later position (e.g. just the domain within
 // that email) without needing explicit per-detector priority.
 //
-// A block-list detection losing to an earlier-starting built-in one here
+// A block-list detection losing to a built-in one that covers it here (for
+// one that covers a part of it, see resolveBlocked)
 // is safe specifically because splitDomain (domainsplit.go) guarantees
 // the built-in domain detector's own substitution always replaces
 // whatever it identifies as the organization label in full; see
@@ -972,6 +1128,8 @@ func withinAny(d Detection, spans []tokenstore.Span) bool {
 // detector index, so goroutine completion order doesn't affect it), and
 // stability preserves that, letting the earlier entry in
 // DefaultCategorizedDetectors win.
+//
+// Of two that find one secret by a label, the one that knows its kind wins.
 func resolveOverlaps(dets []Detection) []Detection {
 	slices.SortStableFunc(dets, func(a, b Detection) int {
 		if c := cmp.Compare(a.Start, b.Start); c != 0 {
@@ -983,7 +1141,13 @@ func resolveOverlaps(dets []Detection) []Detection {
 			}
 			return 1
 		}
-		return cmp.Compare(b.End-b.Start, a.End-a.Start) // longest match first
+		if c := cmp.Compare(b.End-b.Start, a.End-a.Start); c != 0 {
+			return c // longest match first
+		}
+		if a.Lookups[0].Type == tokenstore.EntityBearerToken && b.Lookups[0].Type == tokenstore.EntityBearerToken {
+			return cmp.Compare(b.Lookups[0].label, a.Lookups[0].label) // one with a label first
+		}
+		return 0
 	})
 
 	accepted := make([]Detection, 0, len(dets))
@@ -1019,7 +1183,8 @@ func resolveOverlaps(dets []Detection) []Detection {
 //     means the WHOLE match silently fails and the raw token leaks
 //     straight through un-replaced. Safe to drop entirely (not just
 //     replace) specifically because every one of these patterns' variable
-//     part is a FIXED, EXACT count ({16} hex, {32} hex, {4} digits, ...),
+//     part is a FIXED, EXACT count ({16} hex, {32} hex, {4} digits, ...;
+//     a block entry's has two, see blockedShape),
 //     and that exact count is already an unambiguous stopping point on its
 //     own, so \b was never load-bearing for correctness there, only for a
 //     false safety margin that broke real cases. False-positive risk from
@@ -1061,14 +1226,12 @@ var (
 // dedicated detokenizeXxx methods below) that a single fixed-shape
 // pattern can't express.
 var tokenPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`\b\d{3}-` + regexp.QuoteMeta(tokenstore.TokenPhonePrefix) + `\d{2}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenJWTPrefix) + `[0-9a-f]{8}\.[0-9a-f]{32}\.[0-9a-f]{32}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenBearerPrefix) + `[0-9a-f]{32}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenAWSKeyPrefix) + `[0-9A-F]{12}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenAWSSecretKeyPrefix) + `[0-9a-f]{32}`),
 	regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenPEMKeyBeginMarker) + `[0-9a-f]{48}` + regexp.QuoteMeta(tokenstore.TokenPEMKeyEndMarker)),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenMACPrefix) + `[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}`),
-	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenAadhaarPrefix) + `\d{4} \d{4}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenPANPrefix) + `\d{4}[A-Z]`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenGitHubPrefix) + `[0-9a-f]{32}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenGitLabPrefix) + `[0-9a-f]{16}`),
@@ -1094,14 +1257,56 @@ var tokenPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenAnthropicPrefix) + `[0-9a-f]{88}AA`),
 	regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(tokenstore.TokenRazorpayPrefix) + `[0-9a-f]{10}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenItsdangerousPrefix) + `[0-9a-f]{32}`),
+	regexp.MustCompile(`\btok-(?:` + strings.Join(tokenstore.SecretKinds, "|") + `)-[0-9a-f]{32}`),
+	// The other prefixes of a key; see tokenstore.KeyType. Each begins with
+	// fixed text, which is what makes the search quick.
+	regexp.MustCompile(`\bA(?:SIA|IDA|ROA|IPA|NPA|NVA|PKA)FAKE[0-9A-F]{12}`),
+	regexp.MustCompile(`\bgh[ousr]_FAKE[0-9a-f]{32}`),
+	regexp.MustCompile(`\bgithub_pat_FAKE[0-9a-f]{32}`),
+	regexp.MustCompile(`\bxox[par]-9999999999-9999999999-FAKE[0-9a-f]{8}`),
+	regexp.MustCompile(`\bsk_test_FAKE[0-9a-f]{16}`),
+	regexp.MustCompile(`\brk_(?:live|test)_FAKE[0-9a-f]{16}`),
+	regexp.MustCompile(`\bwhsec_FAKE[0-9a-f]{16}`),
+	regexp.MustCompile(`(?i)\brzp_test_FAKE[0-9a-f]{10}`),
+	regexp.MustCompile(`\bCCIPRJ_FAKE[0-9a-f]{18}_[0-9a-f]{40}`),
+	regexp.MustCompile(`\bSKFAKE[0-9a-f]{30}`),
+	regexp.MustCompile(`\bgl(?:dt|rtr?|cbt|jsrt|ptt|ft|imt|agent|oas|wt|soat|ffct|hcat)-FAKE[0-9a-f]{16}`),
+	regexp.MustCompile(`\bdo[or]_v1_FAKE[0-9a-f]{60}`),
+	regexp.MustCompile(`\bdckr_oat_FAKE[0-9a-f]{28}`),
+	regexp.MustCompile(`\bhvb\.FAKE[0-9a-f]{100}`),
+	regexp.MustCompile(`\bcf(?:ut|k)_FAKE[0-9a-f]{44}`),
+	regexp.MustCompile(`\bsk-(?:proj|svcacct|service)-FAKE[0-9a-f]{20}` + regexp.QuoteMeta(tokenstore.TokenOpenAIMarker) + `[0-9a-f]{20}`),
+	regexp.MustCompile(`\bsk-ant-admin01-FAKE[0-9a-f]{88}AA`),
 	// No leading boundary: a block rule matches inside a word ("acme" in
 	// "myacme"), so this tool itself writes the token glued to letters
 	// ("mytok-blocked-<hex>"), and with a boundary it was never restored.
-	regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenCustomBlockPrefix) + `[0-9a-f]{32}`),
-	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenPasswordHashPrefix) + `[0-9a-f]{48}`),
+	regexp.MustCompile(blockedShape),
+	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenWinDomainPrefix) + `[0-9a-f]{12}`),
+	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenWinUserPrefix) + `[0-9a-f]{12}`),
+	// Nor here: a hash is found right behind a letter ("x$2b$12$...").
+	regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenPasswordHashPrefix) + `[0-9a-f]{48}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenADMachineAccountPrefix) + `[0-9a-f]{12}\$`),
 	regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenGPPCPasswordPrefix) + `[0-9a-f]{48}`),
 	regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenPasswordPrefix) + `[0-9a-f]{24}`),
+}
+
+// blockedShape matches the placeholder of a block entry, with or without a
+// label. Up to v1.0.0 it had
+// 32 hex digits, and those already in a store stay. That form comes first,
+// so that the start of a long one is not taken for a short one; realOf reads
+// what looks like a long one but is a short one with hex letters behind it.
+var blockedShape = regexp.QuoteMeta(tokenstore.TokenCustomBlockPrefix) + `(?:[a-z]{2,20}-[0-9a-f]{12}|[0-9a-f]{32}|[0-9a-f]{12})`
+
+// realOf returns what the placeholder at the start of tok stands for, and its
+// length. tok is a match of one of tokenPatterns.
+func (e *Engine) realOf(tok string) (real string, n int, ok bool) {
+	if real, ok = e.store.LookupReal(tok); ok {
+		return real, len(tok), true
+	}
+	if n = len(tokenstore.TokenCustomBlockPrefix) + 12; len(tok) > n && strings.HasPrefix(tok, tokenstore.TokenCustomBlockPrefix) {
+		real, ok = e.store.LookupReal(tok[:n])
+	}
+	return real, n, ok
 }
 
 // intlPhoneTokenRe matches a preserved-country-code international phone
@@ -1139,7 +1344,7 @@ var ipNetworkTokenRe = regexp.MustCompile(`((?:` +
 // away ("fd00" and "c0de" are both non-zero), so it's a safe anchor;
 // everything after it gets parsed properly by netip (see
 // detokenizeIPv6Tokens) instead of pattern-matched.
-var ipv6TokenCandidateRe = regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenIPv6NetworkPrefix) + `[0-9a-fA-F:]*`)
+var ipv6TokenCandidateRe = regexp.MustCompile(`(?i)` + regexp.QuoteMeta(tokenstore.TokenIPv6NetworkPrefix) + `[0-9a-fA-F:]*`)
 
 // Detokenize replaces every recognized token in text with its real value.
 // It fails open by design: a token that isn't found in the store (should
@@ -1164,13 +1369,55 @@ func (e *Engine) Detokenize(text string) string {
 // such a name went out as written.
 var escapedDotsRe = regexp.MustCompile(`[A-Za-z0-9-]+(?:` + dotForms + `[A-Za-z0-9-]+)+`)
 
-const dotForms = `(?:\\{0,2}\.|\[\.\]|\[dot\])`
+const dotForms = `(?:\\{0,2}\.|` + encodedDot + `|\[\.\]|\[dot\])`
+
+// encodedDot is a dot as in a link, or in a string of JSON or code.
+const encodedDot = `%(?:25)?2[eE]|\\{1,2}(?:u002|x2)[eE]`
 
 var dotFormRe = regexp.MustCompile(dotForms)
 
 // hasDotForm reports whether text may hold a name for this pass.
 func hasDotForm(text string) bool {
-	return strings.Contains(text, `\.`) || strings.Contains(text, "[.]") || strings.Contains(text, "[dot]")
+	return strings.Contains(text, `\.`) || strings.Contains(text, "[.]") || strings.Contains(text, "[dot]") || (strings.Contains(text, "2E") || strings.Contains(text, "2e")) && encodedDotRe.MatchString(text)
+}
+
+var encodedDotRe = regexp.MustCompile(encodedDot)
+
+// dotFormRuns returns where text has a name for this pass: each match of
+// escapedDotsRe with a dot that is not plain, without the end of an escape in
+// front of it ("%40" in "%40acme%2Ecom").
+func dotFormRuns(text string) (out [][2]int) {
+	if !hasDotForm(text) {
+		return nil
+	}
+	for _, m := range escapedDotsRe.FindAllStringIndex(text, -1) {
+		if start := skipEscapeEnd(text, m[0]); hasDotForm(text[start:m[1]]) {
+			out = append(out, [2]int{start, m[1]})
+		}
+	}
+	return out
+}
+
+// skipEscapeEnd moves start behind the escape text[start-1] is the start of.
+func skipEscapeEnd(text string, start int) int {
+	if start == 0 {
+		return start
+	}
+	rest := text[start:]
+	switch text[start-1] {
+	case '\\':
+		if n := afterWrittenRune(rest); n > 0 {
+			return start + n
+		}
+	case '%':
+		if len(rest) > 4 && strings.HasPrefix(rest, "25") && isHexDigit(rest[2]) && isHexDigit(rest[3]) {
+			return start + 4
+		}
+		if len(rest) > 2 && isHexDigit(rest[0]) && isHexDigit(rest[1]) {
+			return start + 2
+		}
+	}
+	return start
 }
 
 // splitDots returns name with plain dots, and each dot as it was written.
@@ -1209,8 +1456,12 @@ func joinDots(name string, dots []string) (written string, ok bool) {
 func (e *Engine) tokenizeEscapedDots(text string) (string, []string, error) {
 	var kept []string
 	var firstErr error
-	out := escapedDotsRe.ReplaceAllStringFunc(text, func(m string) string {
-		if firstErr != nil || !hasDotForm(m) {
+	var spans []tokenSpan
+	for _, r := range dotFormRuns(text) {
+		spans = append(spans, tokenSpan{from: r[0], start: r[0], end: r[1]})
+	}
+	out := replaceSpans(text, spans, func(m string) string {
+		if firstErr != nil {
 			return m
 		}
 		plain, escapes := splitDots(m)
@@ -1220,13 +1471,14 @@ func (e *Engine) tokenizeEscapedDots(text string) (string, []string, error) {
 			return m
 		}
 		if out == plain {
+			kept = append(kept, k...)
 			return m
 		}
 		escaped, ok := joinDots(out, escapes)
 		if real := e.Detokenize(m); !ok || !strings.EqualFold(e.Detokenize(escaped), real) {
 			// Something in it was found but would not come back the same
 			// this way. Replace the run as one opaque value, which does.
-			whole, _, err := e.applyDetections(m, []Detection{simpleDetection(0, len(m), real, tokenstore.EntityCustomBlock)})
+			whole, err := e.applyDetections(m, []Detection{labelledDetection(0, len(m), real, "host")})
 			if err != nil {
 				firstErr = err
 				return m
@@ -1249,7 +1501,7 @@ func (e *Engine) tokenizeEscapedDots(text string) (string, []string, error) {
 // echoed "\.com" after the real domain ("acme.com\.com"). As in
 // escapedDotsRe, not every dot need be escaped. Bounded, as no
 // placeholder's name has more labels.
-var escapedDotRunCore = boundaryCore{re: regexp.MustCompile(`(?:` + regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}|TOK[0-9A-F]{16}|198|240)(?:` + dotForms + `[A-Za-z0-9-]+){1,12}`), boundary: true}
+var escapedDotRunCore = boundaryCore{re: regexp.MustCompile(`(?:` + regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}|TOK[0-9A-F]{16}|198|240)(?:` + dotForms + `[A-Za-z0-9-]+){1,12}|\d{1,3}(?:` + dotForms + `\d{1,3}){2}` + dotForms + `(?i:in-addr)` + dotForms + `(?i:arpa)`), boundary: true}
 
 // detokenizeEscapedDots restores each escapedDotRunCore run with its dots
 // unescaped, then escapes the restored value's dots the same way.
@@ -1274,12 +1526,12 @@ func (e *Engine) detokenizeEscapedDots(text string) string {
 // and in either letter case.
 var macTokenCore = boundaryCore{re: regexp.MustCompile(`(?i)02(?::00:00:[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}|-00-00-[0-9a-f]{2}-[0-9a-f]{2}-[0-9a-f]{2}|00\.00[0-9a-f]{2}\.[0-9a-f]{4})`), boundary: true, end: true}
 
+// shortMACTokenRe is one without leading zeros; see shortMACs.
+var shortMACTokenRe = regexp.MustCompile(`2:0:0(?::[0-9a-fA-F]{1,2}){3}`)
+
 // detokenizeMACs restores MAC addresses, written as the placeholder is.
 func (e *Engine) detokenizeMACs(text string, dbg *debuglog.Logger) string {
-	if !strings.Contains(text, "02:00:00:") && !strings.Contains(text, "02-00-00-") && !strings.Contains(text, "0200.00") {
-		return text
-	}
-	return replaceSpans(text, coreMatches(macTokenCore, text), func(m string) string {
+	restore := func(m string) string {
 		mac, _ := canonicalMAC(m)
 		real, ok := e.store.LookupReal(mac)
 		if !ok {
@@ -1288,7 +1540,20 @@ func (e *Engine) detokenizeMACs(text string, dbg *debuglog.Logger) string {
 		real = writeMACLike(real, m)
 		dbg.Replacement("detokenize", "mac", real, m)
 		return real
-	})
+	}
+	if strings.Contains(text, "02:00:00:") || strings.Contains(text, "02-00-00-") || strings.Contains(text, "0200.00") {
+		text = replaceSpans(text, coreMatches(macTokenCore, text), restore)
+	}
+	if strings.Contains(text, "2:0:0:") {
+		var spans []tokenSpan
+		for _, loc := range shortMACTokenRe.FindAllStringIndex(text, -1) {
+			if standsAsShortMAC(text, loc[0], loc[1]) {
+				spans = append(spans, tokenSpan{from: loc[0], start: loc[0], end: loc[1]})
+			}
+		}
+		text = replaceSpans(text, spans, restore)
+	}
+	return text
 }
 
 func (e *Engine) detokenizeText(text string) string {
@@ -1299,22 +1564,32 @@ func (e *Engine) detokenizeText(text string) string {
 	text = e.detokenizeDomainTokens(text, dbg)
 	text = e.detokenizeEmailLocalTokens(text, dbg)
 	text = e.detokenizeIPv4Wildcards(text, dbg)
+	text = e.detokenizeIPv4Forms(text, dbg)
 	text = e.detokenizeIPv4Tokens(text, dbg)
 	text = e.detokenizeDashedIPv4Tokens(text, dbg)
+	text = e.detokenizeKnownForms(text, dbg)
 	text = e.detokenizeIPv6Tokens(text, dbg)
+	text = e.detokenizeEscapedNumbers(text, dbg)
+	text = e.detokenizeIntlPhones(text, dbg)
 	text = e.detokenizeIntlPhoneTokens(text, dbg)
+	text = e.detokenizeUSPhones(text, dbg)
+	text = e.detokenizeCards(text, dbg)
+	text = e.detokenizeIBANs(text, dbg)
+	text = e.detokenizeSSNs(text, dbg)
+	text = e.detokenizeUKPhones(text, dbg)
+	text = e.detokenizeAadhaar(text, dbg)
 	text = e.detokenizeMACs(text, dbg)
 	mask := tokenPatternMask(text) // see detokenize_gate.go
 	if mask == 0 {
 		return text
 	}
 	text = replaceSpans(text, tokenMatches(text, mask), func(tok string) string {
-		real, ok := e.store.LookupReal(tok)
+		real, n, ok := e.realOf(tok)
 		if !ok {
 			return tok
 		}
-		dbg.Replacement("detokenize", "credential", real, tok)
-		return real
+		dbg.Replacement("detokenize", "credential", real, tok[:n])
+		return real + tok[n:]
 	})
 	return text
 }
@@ -1335,18 +1610,45 @@ func (e *Engine) SafeFlushPoint(buf []byte) int {
 	n := e.store.SafeFlushPoint(buf)
 	from := max(0, len(buf)-maxDefangedLen)
 	if tail := buf[from:]; bytes.IndexByte(tail, '[') >= 0 {
-		if loc := defangedTailRe.FindIndex(tail); loc != nil {
+		if loc := defangedTailRe.FindIndex(tail); loc != nil && !zoneTailRe.Match(tail) {
 			n = min(n, from+loc[0])
 		}
 	}
-	return n
+	if tail := buf[max(0, len(buf)-maxSpacedName):]; bytes.Contains(tail, []byte("DC")) {
+		if loc := spacedNameTailRe.FindSubmatchIndex(tail); loc != nil {
+			n = min(n, len(buf)-len(tail)+loc[2])
+		}
+	}
+	// What is held back may look like the end of a whole placeholder:
+	// "02-00-00-1F-26-DC" and then "DC = ...".
+	return e.KeepWholeSpans(buf, n)
 }
 
 const maxDefangedLen = 200
 
+// spacedNameTailRe is a name as openssl prints it, "DC = com, DC = acmebank",
+// at the end of a text, whole or not. Which part stands for the domain shows
+// only with all of them, and text is cut at the spaces otherwise.
+var spacedNameTailRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9])(DC(?: (?:=(?: [A-Za-z0-9-]*(?:, ?DC = [A-Za-z0-9-]*)*(?:,(?: (?:D(?:C(?: (?:= ?)?)?)?)?)?)?)?)?)?)$`)
+
+const maxSpacedName = 300
+
+// zoneTailRe is a whole reverse zone with a "[" behind it.
+var zoneTailRe = regexp.MustCompile(`(?i)\.in-addr\.arpa\[$`)
+
 // defangedTailRe is a defanged placeholder at the end of a text, whole or
 // up to any point after its first bracket.
 var defangedTailRe = regexp.MustCompile(`(?:` + regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}|TOK[0-9A-F]{16}|198|240)(?:(?:\.|\[\.\]|\[dot\])[A-Za-z0-9-]+){0,12}(?:\.|\[(?:\.\]?|d(?:o(?:t\]?)?)?)?)?$`)
+
+// ownFormRes match placeholders in any form a model may write them, not
+// only the registered ones: with escaped dots, where an email's local part
+// is then on its own, as a wildcard, with dashes, for another host of a
+// known network, or a number with other separators.
+var ownFormRes = []*regexp.Regexp{
+	escapedDotRunCore.re, ipNetworkWildcardCore.re, ipNetworkDashedTokenCore.re, ipv6TokenCandidateRe, macTokenCore.re, shortMACTokenRe, domainTokenCore.re,
+	emailLocalTokenCore.re, upperEmailLocalCore.re, upperDomainTokenCore.re, ldapTokenRe, usPlaceholderRe, intlPlaceholderRe, aadhaarPlaceholderRe,
+	ipv4FormTokenRe, underscoreTokenRe, reverseZoneTokenRe, cardPlaceholderRe, ibanPlaceholderRe, ukPlaceholderRe,
+}
 
 // KeepWholeSpans moves a flush point n back to the start of any
 // complete known span in buf that it would cut. A caller that lowers
@@ -1359,18 +1661,24 @@ func (e *Engine) KeepWholeSpans(buf []byte, n int) int {
 	if n <= 0 || n >= len(buf) {
 		return n
 	}
+	var spans [][2]int
 	for _, sp := range e.store.AlreadyTokenizedSpans(string(buf)) {
-		if sp.Start < n && n < sp.End {
-			n = sp.Start
+		spans = append(spans, [2]int{sp.Start, sp.End})
+	}
+	for _, re := range ownFormRes {
+		for _, loc := range re.FindAllIndex(buf, -1) {
+			spans = append(spans, [2]int{loc[0], loc[1]})
 		}
 	}
-	// Placeholders written another way than registered: with escaped dots
-	// ("198\.18\.0\.40", where an email's local part is then on its own)
-	// or as a wildcard ("198.18.0.*").
-	for _, re := range []*regexp.Regexp{escapedDotRunCore.re, ipNetworkWildcardCore.re, emailLocalTokenCore.re, upperEmailLocalCore.re, upperDomainTokenCore.re, ldapTokenRe} {
-		for _, loc := range re.FindAllIndex(buf, -1) {
-			if loc[0] < n && n < loc[1] {
-				n = loc[0]
+	for _, n := range e.escapedPlaceholders(string(buf), nil) {
+		spans = append(spans, [2]int{n.start, n.end})
+	}
+	// Again after each move: it can lead into the one before.
+	for moved := true; moved; {
+		moved = false
+		for _, sp := range spans {
+			if sp[0] < n && n < sp[1] {
+				n, moved = sp[0], true
 			}
 		}
 	}
@@ -1468,9 +1776,9 @@ var ipNetworkTokenCores = []boundaryCore{
 // ipNetworkDashedTokenRe is ipNetworkTokenRe with dashes for dots: an
 // IPv4 placeholder written into a host label ("ip-198-18-0-40.ec2…"; see
 // withHostIP).
-var ipNetworkDashedTokenRe = regexp.MustCompile(`((?:198-18-|198-19-)\d{1,3}|240-\d{1,3}-\d{1,3})-(\d{1,3})\b`)
+var ipNetworkDashedTokenRe = regexp.MustCompile(`((?:198-18-|198-19-)\d{1,3}|240-\d{1,3}-\d{1,3})-(\d{1,3})`)
 
-var ipNetworkDashedTokenCore = boundaryCore{re: ipNetworkDashedTokenRe, word: true}
+var ipNetworkDashedTokenCore = boundaryCore{re: ipNetworkDashedTokenRe, boundary: true, end: true}
 
 // detokenizeDashedIPv4Tokens restores a dashed IPv4 placeholder to the
 // real address, dashed the same way. Text with no "198-1" or "240-" in
@@ -1502,6 +1810,9 @@ func (e *Engine) detokenizeDashedIPv4Tokens(text string, dbg *debuglog.Logger) s
 // regardless of how the text was written, so the exact lookup key the
 // generator originally minted can be reconstructed byte-for-byte.
 func (e *Engine) detokenizeIPv6Tokens(text string, dbg *debuglog.Logger) string {
+	if !strings.Contains(text, tokenstore.TokenIPv6NetworkPrefix) && !strings.Contains(text, strings.ToUpper(tokenstore.TokenIPv6NetworkPrefix)) {
+		return text
+	}
 	return ipv6TokenCandidateRe.ReplaceAllStringFunc(text, func(m string) string {
 		// A log's "address: message" colon follows the placeholder; see
 		// ipv6Detector. Restore the address and keep the colon.
@@ -1514,6 +1825,9 @@ func (e *Engine) detokenizeIPv6Tokens(text string, dbg *debuglog.Logger) string 
 
 // detokenizeIPv6Token restores one IPv6 placeholder m, or returns m.
 func (e *Engine) detokenizeIPv6Token(m string, dbg *debuglog.Logger) string {
+	if _, to := trimIPv6(m); to < len(m) {
+		return e.detokenizeIPv6Token(m[:to], dbg) + m[to:] // a port after it
+	}
 	addr, err := netip.ParseAddr(m)
 	if err != nil {
 		return m // over-matched a trailing character or similar; not a fully valid address
@@ -1524,10 +1838,10 @@ func (e *Engine) detokenizeIPv6Token(m string, dbg *debuglog.Logger) string {
 	if !ok {
 		return m
 	}
-	full := hexToIPv6Groups(realNetHex) + ":" + formatIPv6Groups(b[8:])
+	full := hexToIPv6Groups(realNetHex) + ":" + e.realIPv6Host(b[8:])
 	result := full
 	if realAddr, err := netip.ParseAddr(full); err == nil {
-		result = realAddr.String()
+		result = writeIPv6Like(realAddr, m)
 	}
 	dbg.Replacement("detokenize", "ipv6_network", result, m)
 	return result

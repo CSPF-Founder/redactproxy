@@ -95,6 +95,29 @@ const (
 	// EntityPAN tokens identify an Indian PAN (Permanent Account Number,
 	// 10-character alphanumeric with a constrained holder-type letter).
 	EntityPAN EntityType = "pan"
+	// EntityCard, EntityIBAN and EntitySSN tokens stand for a payment card
+	// number, a bank account number and a US social security number. Like
+	// a phone number's, they are written with the number's separators.
+	// CardType and IBANType give the length.
+	EntityCard EntityType = "card"
+	EntityIBAN EntityType = "iban"
+	EntitySSN  EntityType = "ssn"
+	// EntityWinDomain and EntityWinUser tokens stand for the two parts of a
+	// Windows login, "ACMEBANK\jdoe".
+	EntityWinDomain EntityType = "windows_domain"
+	EntityWinUser   EntityType = "windows_user"
+	// EntityWinDomainForm and EntityWinUserForm are the same for a login
+	// known by its form alone. They become the types above, and keep their
+	// tokens, once the value is stored as one of those; see provenTypes.
+	EntityWinDomainForm EntityType = "windows_domain_form"
+	EntityWinUserForm   EntityType = "windows_user_form"
+	// EntityTenant tokens stand for the client's name in its address at a
+	// provider ("acmebank.sharepoint.com"). They look like a block entry's.
+	EntityTenant EntityType = "tenant"
+	// EntityIPv6Host tokens stand for the last 64 bits of an IPv6 address,
+	// unless they are short or made from a MAC address, whose token they
+	// take then.
+	EntityIPv6Host EntityType = "ipv6_host"
 
 	// The entity types below all identify a vendor-specific credential:
 	// fully opaque, whole-secret tokens rather than structure-preserving
@@ -163,7 +186,7 @@ const (
 	// "cpassword" XML attribute value: a base64, AES-256-CBC
 	// "encrypted" password that is, in practice, exactly as sensitive as
 	// a plaintext password: Microsoft published the fixed AES key used
-	// for every GPP cpassword value in MS14-025, so any real-world
+	// for every GPP cpassword value in MS-GPPREF, so any real-world
 	// GPP-password-cracking tool decrypts it directly with that same
 	// published key. Fully opaque, same as any other secret-shaped
 	// entity.
@@ -191,6 +214,9 @@ var (
 type entityMeta struct {
 	EntityType EntityType `json:"entity_type"`
 	FirstSeen  time.Time  `json:"first_seen"`
+	// NameAlone is set on an email address whose name was given to the
+	// agent without the rest; see NoteNameAlone.
+	NameAlone bool `json:"name_alone,omitempty"`
 }
 
 // Store is the bidirectional real<->token mapping. A Store owns its bbolt
@@ -212,6 +238,14 @@ type Store struct {
 	// it. Guarded by mu like the maps above. See LabelOnlyValues.
 	labelOnly    map[string]EntityType
 	labelOnlyVer atomic.Uint64
+	// forms holds the values of a type yet to be proven; see provenTypes.
+	forms map[string]EntityType
+
+	// owners holds the stored domains and email addresses in the order they
+	// were seen; hostNames and mailNames find them by name. See names.go.
+	owners               []owner
+	hostNames, mailNames map[string][]string
+	namesAlone           map[string]bool // by address; see NoteNameAlone
 
 	// extendedIPv4 is whether new IPv4 network tokens may come from
 	// 240.x.y once 198.18.0.0/15 is full; see SetExtendedIPv4Pool.
@@ -231,13 +265,13 @@ type Store struct {
 // Open opens (creating if necessary) the token store at path and loads its
 // full contents into memory.
 func Open(path string) (*Store, error) {
-	db, err := bolt.Open(path, 0o600, &bolt.Options{Timeout: 5 * time.Second})
+	db, err := openFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("open bbolt db: %w", err)
+		return nil, err
 	}
 
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, b := range [][]byte{bucketRealToToken, bucketTokenToReal, bucketMeta, bucketCounters, bucketSpans} {
+		for _, b := range [][]byte{bucketRealToToken, bucketTokenToReal, bucketMeta, bucketCounters, bucketSpans, bucketReplies} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return fmt.Errorf("create bucket %s: %w", b, err)
 			}
@@ -320,14 +354,30 @@ func (s *Store) loadAll() error {
 			return err
 		}
 
+		type seenOwner struct {
+			owner
+			at time.Time
+		}
+		var owners []seenOwner
 		if err := tx.Bucket(bucketMeta).ForEach(func(k, v []byte) error {
 			var meta entityMeta
 			if json.Unmarshal(v, &meta) == nil {
 				s.noteLabelOnly(realOf(tx, k, string(b.Get(k))), meta.EntityType)
+				s.noteForm(realOf(tx, k, string(b.Get(k))), meta.EntityType)
+				if meta.NameAlone {
+					s.keepNameAlone(string(k))
+				}
+				if meta.EntityType == EntityDomain || meta.EntityType == EntityEmailLocal {
+					owners = append(owners, seenOwner{owner{realOf(tx, k, string(b.Get(k))), meta.EntityType}, meta.FirstSeen})
+				}
 			}
 			return nil
 		}); err != nil {
 			return err
+		}
+		slices.SortStableFunc(owners, func(a, b seenOwner) int { return a.at.Compare(b.at) })
+		for _, o := range owners {
+			s.noteOwner(o.real, o.typ)
 		}
 
 		spans := tx.Bucket(bucketSpans)
@@ -386,7 +436,7 @@ func (s *Store) GetOrCreateToken(real string, et EntityType) (string, error) {
 			return genErr
 		}
 
-		meta := entityMeta{EntityType: et, FirstSeen: time.Now().UTC()}
+		meta := entityMeta{EntityType: et.Base(), FirstSeen: time.Now().UTC()}
 		metaBytes, err := json.Marshal(meta)
 		if err != nil {
 			return err
@@ -408,6 +458,8 @@ func (s *Store) GetOrCreateToken(real string, et EntityType) (string, error) {
 	s.real2token[real] = token
 	s.token2real[token] = real
 	s.noteLabelOnly(real, et)
+	s.noteForm(real, et)
+	s.noteOwner(real, et)
 	return token, nil
 }
 
@@ -427,12 +479,77 @@ var labelOnlyTypes = map[EntityType]bool{
 	EntityGPPCPassword:      true,
 	EntityBitbucket:         true,
 	EntityItsdangerousToken: true,
+	EntitySSN:               true,
+	EntityWinDomain:         true,
+	EntityWinUser:           true,
+	EntityTenant:            true,
 	EntityConnString:        true, // by the URL or the "Server=" around it
+}
+
+// provenTypes gives, for a type of a value that has yet to be proven, the
+// type it is stored under once it is.
+var provenTypes = map[EntityType]EntityType{EntityWinDomainForm: EntityWinDomain, EntityWinUserForm: EntityWinUser}
+
+// noteForm records real if et is such a type. Callers hold mu or are still
+// single-threaded.
+func (s *Store) noteForm(real string, et EntityType) {
+	if _, ok := provenTypes[et]; !ok {
+		return
+	}
+	if s.forms == nil {
+		s.forms = map[string]EntityType{}
+	}
+	s.forms[real] = et
+}
+
+// prove gives real the type et if it is stored as one yet to be proven.
+func (s *Store) prove(real string, et EntityType) error {
+	et = et.Base()
+	s.mu.RLock()
+	form, ok := s.forms[real]
+	s.mu.RUnlock()
+	if !ok || provenTypes[form] != et && !labelOnlyTypes[et] { // a password as well proves it
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.forms[real]; !ok {
+		return nil
+	}
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketMeta)
+		var meta entityMeta
+		if err := json.Unmarshal(b.Get(keyOf(real)), &meta); err != nil {
+			return err
+		}
+		meta.EntityType = et
+		data, err := json.Marshal(meta)
+		if err != nil {
+			return err
+		}
+		return b.Put(keyOf(real), data)
+	})
+	if err != nil {
+		return fmt.Errorf("mark %s as proven: %w", et, err)
+	}
+	delete(s.forms, real)
+	s.adds.Add(1)
+	s.noteLabelOnly(real, et)
+	return nil
+}
+
+// LabelOnlyType returns the type of real if it is of a label-only type.
+func (s *Store) LabelOnlyType(real string) (EntityType, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	et, ok := s.labelOnly[real]
+	return et, ok
 }
 
 // noteLabelOnly records real if et is a label-only type. Callers hold mu
 // or are still single-threaded (loadAll).
 func (s *Store) noteLabelOnly(real string, et EntityType) {
+	et = et.Base()
 	if !labelOnlyTypes[et] {
 		return
 	}
@@ -507,6 +624,17 @@ func (s *Store) List() ([]Entry, error) {
 	return entries, nil
 }
 
+// ReadEntries is List for the store at path, without a change to the file
+// and without waiting for a proxy that has it open; see IsLockTimeout.
+func ReadEntries(path string) ([]Entry, error) {
+	db, err := openFileWith(path, &bolt.Options{Timeout: 300 * time.Millisecond, ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = db.Close() }() // nothing was written
+	return (&Store{db: db}).List()
+}
+
 // Delete removes real's mapping entirely (from disk and the in-memory
 // mirror) so a false-positive tokenization can be undone. Reports
 // false if real had no mapping to remove. The next time the same real
@@ -538,6 +666,12 @@ func (s *Store) Delete(real string) (bool, error) {
 
 	delete(s.real2token, real)
 	delete(s.token2real, token)
+	delete(s.forms, real)
+	s.forgetOwner(real)
+	if s.namesAlone[real] {
+		delete(s.namesAlone, real)
+		s.labelOnlyVer.Add(1)
+	}
 	if _, ok := s.labelOnly[real]; ok {
 		delete(s.labelOnly, real)
 		s.labelOnlyVer.Add(1)

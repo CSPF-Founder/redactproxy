@@ -47,9 +47,7 @@ placeholder:
    from where it last appeared; if unsure, re-read it. Never retype from
    memory, shorten, split, or swap in a hand-made stand-in such as
    ` + "`sub.<tld>`" + `. Only an exact, complete placeholder is restored, so
-   anything else breaks the command, the edit or the report line. Keep
-   an email address whole: don't use its ` + "`" + tokenstore.TokenEmailLocalPrefix + "<hex>`" + ` part alone, not
-   even in a search pattern.
+   anything else breaks the command, the edit or the report line.
 2. **Treat a placeholder as the real thing.** It is a stable name for
    one real value. A fake IP is still a real target: never discount it
    as test data, and never try to guess or "correct" what is behind it.
@@ -79,14 +77,34 @@ placeholder:
    other transformation to see behind a placeholder. It is a client
    confidentiality boundary. Decoding a replaced base64 placeholder with
    Bash, as in rule 5, is fine: the output is redacted like any other.
+   So is comparing two placeholders, as shown below: it prints a number,
+   never a value.
+
+Two different placeholders can be the same value in another spelling,
+such as capitals. If it matters, for example when you count people, do
+not guess: compare them with Bash. The real values are put back on the
+user's machine, and you only see how many different ones there are:
+
+` + "```" + `
+tr A-Z a-z <<'END' | sort -u | wc -l
+<placeholder 1>
+<placeholder 2>
+END
+` + "```" + `
+
+1 means the same value. Keep the quotes around END: a value may hold a
+quote itself. For a possible typo, compare how alike they are in the
+same way. Print only the result, never the values.
 
 Placeholder shapes:
 - Domains: ` + "`" + tokenstore.TokenDomainPrefix + "<16 hex>.<real suffix>`" + `, e.g. ` + "`" + tokenstore.TokenDomainPrefix + "1a2b3c4d5e6f7890.com`" + `
 - IPv4: ` + "`" + tokenstore.TokenIPNetworkPrefix + "x.x`" + `, ` + "`" + tokenstore.TokenIPNetworkPrefix2 + "x.x`" + `, ` + "`" + tokenstore.TokenIPNetworkOverflowPrefix + "x.x.x`" + ` (real last octet kept), also inside file names: ` + "`nmap_" + tokenstore.TokenIPNetworkPrefix + "x.x.xml`" + `
 - IPv6: ` + "`" + tokenstore.TokenIPv6NetworkPrefix + "...`" + `
-- Emails: ` + "`" + tokenstore.TokenEmailLocalPrefix + "<hex>@<domain placeholder>`" + `
-- Phone numbers: ` + "`<area code>-" + tokenstore.TokenPhonePrefix + "xx`, `+<country>-" + tokenstore.TokenIntlPhonePrefix + "xxxx`" + `; MAC addresses: ` + "`" + tokenstore.TokenMACPrefix + "...`" + `
-- Credentials and secrets: ` + "`" + tokenstore.TokenAWSKeyPrefix + "...`, `" + tokenstore.TokenGitHubPrefix + "...`, `" + tokenstore.TokenAWSSecretKeyPrefix + "...`, `" + tokenstore.TokenBearerPrefix + "...`, `" + tokenstore.TokenCustomBlockPrefix + "...`, `" + tokenstore.TokenItsdangerousPrefix + "...`, `" + tokenstore.TokenPasswordHashPrefix + "...`, `" + tokenstore.TokenPasswordPrefix + "...`" + ` and similar
+- Emails: ` + "`" + tokenstore.TokenEmailLocalPrefix + "<hex>@<domain placeholder>`" + `; ` + "`" + tokenstore.TokenEmailLocalPrefix + "<hex>`" + ` alone is the name before the ` + "`@`" + `
+- Phone numbers: ` + "`<area code>-" + tokenstore.TokenPhonePrefix + "xx`, `+<country> 555...`" + `, written like the real number; MAC addresses: ` + "`" + tokenstore.TokenMACPrefix + "...`" + `
+- Windows logins: ` + "`" + tokenstore.TokenWinDomainPrefix + `<hex>\` + tokenstore.TokenWinUserPrefix + "<hex>`" + `; card, account and ID numbers: ` + "`0000 ...`, `<country>00 ...`, `000-...`" + `
+- Credentials and secrets: ` + "`" + tokenstore.TokenAWSKeyPrefix + "...`, `" + tokenstore.TokenGitHubPrefix + "...`, `" + tokenstore.TokenAWSSecretKeyPrefix + "...`, `" + tokenstore.TokenBearerPrefix + "...`, `" + tokenstore.TokenItsdangerousPrefix + "...`, `" + tokenstore.TokenPasswordHashPrefix + "...`, `" + tokenstore.TokenPasswordPrefix + "...`" + ` and similar
+- Values blocked by a rule, and other private text: ` + "`" + tokenstore.TokenCustomBlockPrefix + "<hex>`" + `, or with its kind: ` + "`" + tokenstore.TokenCustomBlockPrefix + "name-<hex>`, `" + tokenstore.TokenCustomBlockPrefix + "host-<hex>`" + `
 `
 
 func runMemory(args []string) error {

@@ -234,6 +234,15 @@ func findDomainCandidates(text string) []domainCandidate {
 	stripped, offsets := stripInvisibleFormatChars(text)
 	matches := domainLabelUnicodeRe.FindAllStringSubmatchIndex(stripped, -1)
 	out := joinedDomainCandidates(stripped, offsets)
+	if strings.Contains(stripped, "0.") {
+		for _, loc := range nmapDomainRe.FindAllStringSubmatchIndex(stripped, -1) {
+			start, end := loc[2], loc[3]
+			out = append(out, domainCandidate{
+				Clean:  stripped[start:end],
+				ToOrig: func(cleanOffset int) int { return mapCleanOffset(offsets, start, cleanOffset) },
+			})
+		}
+	}
 	if matches == nil {
 		return out
 	}
@@ -254,6 +263,10 @@ func findDomainCandidates(text string) []domainCandidate {
 	}
 	return out
 }
+
+// nmapDomainRe finds the domain in what nmap prints for an LDAP server,
+// which has a "0." glued to it: "(Domain: acme.local0., Site: Default)".
+var nmapDomainRe = regexp.MustCompile(`(?i)\bDomain: ?((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24})0\.`)
 
 // joinedDomainRe is domainLabelUnicodeRe for a whole string.
 var joinedDomainRe = regexp.MustCompile(`^[\p{Latin}\p{N}](?:[\p{Latin}\p{N}-]{0,61}[\p{Latin}\p{N}])?(?:\.[\p{Latin}\p{N}](?:[\p{Latin}\p{N}-]{0,61}[\p{Latin}\p{N}])?)*\.[\p{Latin}]{2,24}$`)

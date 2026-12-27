@@ -29,9 +29,9 @@ import (
 // skipBlockTypes are content block types this walker deliberately never
 // touches.
 //
-//   - thinking / redacted_thinking: the thinking text and its signature
-//     together are a cryptographic proof the API validates on replay;
-//     any edit invalidates it and the next request 400s.
+//   - redacted_thinking is encrypted by the API. (A signed "thinking"
+//     block is not here, but its text cannot be edited either; see
+//     originals in replies.go.)
 //   - server_tool_use and the *_tool_result types below it are
 //     server-executed: web search/fetch, code execution, and tool
 //     search all run on Anthropic's own infrastructure and never touch
@@ -51,7 +51,6 @@ import (
 // collectBlockArrayPaths); treating them as "skip" here would mean
 // their entire content reaches the model completely unredacted.
 var skipBlockTypes = map[string]bool{
-	"thinking":                               true,
 	"redacted_thinking":                      true,
 	"server_tool_use":                        true,
 	"web_search_tool_result":                 true,
@@ -93,9 +92,6 @@ func tokenize(raw []byte, tf func(string) (string, error), field FieldTransform)
 	if err := checkBody(raw); err != nil {
 		return nil, err
 	}
-	if where := oddContent(gjson.ParseBytes(raw)); where != "" {
-		return nil, shapeErrorf("%s has a \"content\" that is neither a string nor an array", where)
-	}
 	paths, inputPaths, unknownType := collectPaths(raw)
 	if unknownType != "" {
 		return nil, shapeErrorf("request body contains an unrecognized content block type %q; blocking rather than risking unredacted content reaching the model", unknownType)
@@ -124,31 +120,9 @@ func tokenize(raw []byte, tf func(string) (string, error), field FieldTransform)
 	return apply(out, tool, inputPaths, tf)
 }
 
-// oddContent names the first message whose content no walker reads: a
-// single block sent without its list, say, would go upstream unscanned.
-func oddContent(root gjson.Result) (where string) {
-	check := func(prefix string, obj gjson.Result) {
-		obj.Get("messages").ForEach(func(i, msg gjson.Result) bool {
-			c := msg.Get("content")
-			if c.IsObject() {
-				where = fmt.Sprintf("%smessage %d", prefix, i.Int())
-			}
-			return where == ""
-		})
-	}
-	check("", root)
-	root.Get("requests").ForEach(func(i, req gjson.Result) bool {
-		if where == "" {
-			check(fmt.Sprintf("request %d, ", i.Int()), req.Get("params"))
-		}
-		return where == ""
-	})
-	return where
-}
-
 // toolResultPathRe matches the path of a string inside a content block's
 // own content: a tool result's.
-var toolResultPathRe = regexp.MustCompile(`(?:^|\.)messages\.\d+\.content\.\d+\.content(?:\.|$)`)
+var toolResultPathRe = regexp.MustCompile(`(?:^|\.)messages\.(?:\d+\.)?content\.(?:\d+\.)?content(?:\.|$)`)
 
 // ShapeError is a request refused for its shape: invalid JSON or UTF-8,
 // a duplicate key, or a field or block type a walker does not know. Its
@@ -208,23 +182,15 @@ func checkBody(raw []byte) error {
 // needs span-level handling within the string instead.
 var systemReminderPattern = regexp.MustCompile(`(?s)<system-reminder>.*?</system-reminder>`)
 
-// knownFixedReminderPrefixes are the openers of reminder shapes verified,
-// from a full audit of real production traffic (every distinct
-// <system-reminder> shape seen across a live engagement's complete log
-// history), to be fixed Claude-Code-authored boilerplate that never
-// carries real user/client content -- agent/skill listings, plan-mode
-// notices, the token-budget counter. Anything NOT starting with one of
-// these -- including a reminder shape Claude Code adds in the future
-// that this audit never saw -- is scanned like ordinary text by default.
-// That default matters: it's the opposite of, and replaces, this
-// function's previous "protect everything, no exceptions" behavior,
-// found live to hide a real leak (see the tool-call-replay case below,
-// caught by falling through to the scan-by-default path here).
+// knownFixedReminderPrefixes are the openers of reminders that Claude Code
+// writes word for word and that carry nothing of the user's: plan-mode
+// notices and the token counter. Every other reminder is scanned like
+// ordinary text, one that Claude Code adds in future too. The lists of
+// skills and agents were here once, but they hold the names and
+// descriptions from the user's own files.
 var knownFixedReminderPrefixes = []string{
 	"<total_tokens>",
-	"Available agent types for the Agent tool:",
 	"## Auto Mode Active",
-	"The following skills are available for use with the Skill tool:",
 	"## Exited Plan Mode",
 }
 
@@ -896,25 +862,40 @@ func collectMessagePaths(obj gjson.Result, prefix string, paths *[]string, input
 		}
 	}
 
+	message := func(msg gjson.Result, base string) {
+		if !msg.IsObject() {
+			note(collectOddStrings(msg, base, paths))
+			return
+		}
+		switch content := msg.Get("content"); {
+		case content.Type == gjson.String:
+			*paths = append(*paths, base+".content")
+		case content.IsArray():
+			note(collectBlockArrayPaths(content, base+".content", paths, inputPaths))
+		case content.IsObject():
+			note(collectBlockPaths(content, base+".content", paths, inputPaths))
+		}
+		note(collectOtherFields(msg, base, paths, "role", "content"))
+	}
 	if msgs := obj.Get("messages"); msgs.IsArray() {
 		msgs.ForEach(func(mi, msg gjson.Result) bool {
-			base := fmt.Sprintf("%smessages.%d.content", prefix, mi.Int())
-			content := msg.Get("content")
-
-			if content.Type == gjson.String {
-				*paths = append(*paths, base)
-				return true
-			}
-			if content.IsArray() {
-				note(collectBlockArrayPaths(content, base, paths, inputPaths))
-			}
+			message(msg, fmt.Sprintf("%smessages.%d", prefix, mi.Int()))
 			return true
 		})
+	} else {
+		message(msgs, prefix+"messages")
 	}
 
 	if tools := obj.Get("tools"); tools.IsArray() {
 		tools.ForEach(func(ti, tool gjson.Result) bool {
-			collectMCPToolPaths(tool, fmt.Sprintf("%stools.%d", prefix, ti.Int()), paths)
+			base := fmt.Sprintf("%stools.%d", prefix, ti.Int())
+			collectMCPToolPaths(tool, base, paths)
+			// The API's own search and fetch tools can be limited to
+			// domains, or kept from some, and the user writes those.
+			if typ := tool.Get("type").String(); strings.HasPrefix(typ, "web_search_") || strings.HasPrefix(typ, "web_fetch_") {
+				collectAllStrings(tool.Get("allowed_domains"), base+".allowed_domains", paths)
+				collectAllStrings(tool.Get("blocked_domains"), base+".blocked_domains", paths)
+			}
 			return true
 		})
 	}
@@ -1035,103 +1016,253 @@ func collectAllStrings(v gjson.Result, path string, out *[]string) {
 // request body unchanged.
 func collectBlockArrayPaths(blocks gjson.Result, basePath string, paths *[]string, inputPaths *[]string) (unknownType string) {
 	blocks.ForEach(func(bi, block gjson.Result) bool {
-		blockBase := fmt.Sprintf("%s.%d", basePath, bi.Int())
-		typ := block.Get("type").String()
-		if skipBlockTypes[typ] {
-			return true
-		}
-
-		switch typ {
-		case "text":
-			*paths = append(*paths, blockBase+".text")
-		case "document":
-			docPaths, p := documentPaths(block, blockBase)
-			if p != "" {
-				if unknownType == "" {
-					unknownType = fmt.Sprintf("document (%s)", p)
-				}
-			} else {
-				*paths = append(*paths, docPaths...)
-			}
-		case "tool_result", "mcp_tool_result":
-			tc := block.Get("content")
-			if tc.Type == gjson.String {
-				*paths = append(*paths, blockBase+".content")
-			} else if tc.IsArray() {
-				tc.ForEach(func(ti, sub gjson.Result) bool {
-					subType := sub.Get("type").String()
-					switch {
-					case subType == "text":
-						*paths = append(*paths, fmt.Sprintf("%s.content.%d.text", blockBase, ti.Int()))
-					case skipBlockTypes[subType]:
-						// intentionally skipped, e.g. an image sub-block
-					case subType == "document":
-						docPaths, p := documentPaths(sub, fmt.Sprintf("%s.content.%d", blockBase, ti.Int()))
-						if p != "" {
-							if unknownType == "" {
-								unknownType = fmt.Sprintf("document (%s)", p)
-							}
-						} else {
-							*paths = append(*paths, docPaths...)
-						}
-					case subType == "tool_reference":
-						// Client-side tool search (Claude Code's
-						// ToolSearch) returns these to load a deferred
-						// tool. tool_name must match a tools[] entry
-						// byte-for-byte, so tokenizing it would break
-						// the reference, and the same name already goes
-						// upstream unredacted in tools[] and in
-						// tool_use's "name". Nothing to redact.
-						if p := shapeProblem(sub, "type", "tool_name", "cache_control"); p != "" && unknownType == "" {
-							unknownType = fmt.Sprintf("tool_reference (%s)", p)
-						}
-					case subType == "search_result":
-						srPaths, p := searchResultPaths(sub, fmt.Sprintf("%s.content.%d", blockBase, ti.Int()))
-						if p != "" {
-							if unknownType == "" {
-								unknownType = fmt.Sprintf("search_result (%s)", p)
-							}
-						} else {
-							*paths = append(*paths, srPaths...)
-						}
-					default:
-						if unknownType == "" {
-							unknownType = subType
-						}
-					}
-					return true
-				})
-			}
-		case "tool_use", "mcp_tool_use":
-			*inputPaths = append(*inputPaths, blockBase+".input")
-		case "tool_addition", "tool_removal":
-			// Only an MCP tool's inline definition has anything to
-			// redact; see toolChangeProblem and collectMCPToolPaths.
-			if p := toolChangeProblem(block); p != "" {
-				if unknownType == "" {
-					unknownType = fmt.Sprintf("%s (%s)", typ, p)
-				}
-			} else if def := block.Get("tool.definition"); def.IsObject() {
-				collectMCPToolPaths(def, blockBase+".tool.definition", paths)
-			}
-		case "fallback":
-			// Nothing to redact; see fallbackProblem.
-			if p := fallbackProblem(block); p != "" && unknownType == "" {
-				unknownType = fmt.Sprintf("fallback (%s)", p)
-			}
-		case "compaction":
-			// Never touched, like thinking; see compactionProblem.
-			if p := compactionProblem(block); p != "" && unknownType == "" {
-				unknownType = fmt.Sprintf("compaction (%s)", p)
-			}
-		default:
-			if unknownType == "" {
-				unknownType = typ
-			}
+		if p := collectBlockPaths(block, fmt.Sprintf("%s.%d", basePath, bi.Int()), paths, inputPaths); p != "" && unknownType == "" {
+			unknownType = p
 		}
 		return true
 	})
 	return unknownType
+}
+
+// collectBlockPaths is collectBlockArrayPaths for one block.
+func collectBlockPaths(block gjson.Result, blockBase string, paths *[]string, inputPaths *[]string) (unknownType string) {
+	note := func(p string) {
+		if p != "" && unknownType == "" {
+			unknownType = p
+		}
+	}
+	if !block.IsObject() || block.Get("type").Type != gjson.String {
+		return collectOddStrings(block, blockBase, paths)
+	}
+	typ := block.Get("type").String()
+	if skipBlockTypes[typ] {
+		return ""
+	}
+
+	switch typ {
+	case "thinking", "connector_text":
+		if _, _, _, signed := SignedText(block); signed {
+			note(collectOtherFields(block, blockBase, paths, thinkingFields[typ])) // for its text see originals
+			break
+		}
+		note(collectOtherFields(block, blockBase, paths))
+	case "text":
+		note(collectOddStrings(block.Get("text"), blockBase+".text", paths))
+		note(collectCitations(block.Get("citations"), blockBase+".citations", paths))
+		note(collectOtherFields(block, blockBase, paths, "text", "citations"))
+	case "document":
+		docPaths, p := documentPaths(block, blockBase)
+		if p != "" {
+			if unknownType == "" {
+				unknownType = fmt.Sprintf("document (%s)", p)
+			}
+		} else {
+			*paths = append(*paths, docPaths...)
+		}
+	case "advisor_tool_result":
+		// Another model's advice: its text, or sealed. The API wants it
+		// back as it was; text it wrote has placeholders in it, no values.
+		note(collectOtherFields(block, blockBase, paths))
+	case "search_result":
+		srPaths, p := searchResultPaths(block, blockBase)
+		if p != "" {
+			note(fmt.Sprintf("search_result (%s)", p))
+		} else {
+			*paths = append(*paths, srPaths...)
+		}
+	case "tool_result", "mcp_tool_result":
+		tc := block.Get("content")
+		if tc.Type == gjson.String {
+			*paths = append(*paths, blockBase+".content")
+		} else if tc.IsArray() {
+			tc.ForEach(func(ti, sub gjson.Result) bool {
+				subType := sub.Get("type").String()
+				switch subBase := fmt.Sprintf("%s.content.%d", blockBase, ti.Int()); {
+				case !sub.IsObject() || sub.Get("type").Type != gjson.String:
+					note(collectOddStrings(sub, subBase, paths))
+				case subType == "text":
+					note(collectOddStrings(sub.Get("text"), subBase+".text", paths))
+					note(collectCitations(sub.Get("citations"), subBase+".citations", paths))
+					note(collectOtherFields(sub, subBase, paths, "text", "citations"))
+				case skipBlockTypes[subType]:
+					// intentionally skipped, e.g. an image sub-block
+				case subType == "document":
+					docPaths, p := documentPaths(sub, fmt.Sprintf("%s.content.%d", blockBase, ti.Int()))
+					if p != "" {
+						if unknownType == "" {
+							unknownType = fmt.Sprintf("document (%s)", p)
+						}
+					} else {
+						*paths = append(*paths, docPaths...)
+					}
+				case subType == "tool_reference":
+					// Client-side tool search (Claude Code's
+					// ToolSearch) returns these to load a deferred
+					// tool. tool_name must match a tools[] entry
+					// byte-for-byte, so tokenizing it would break
+					// the reference, and the same name already goes
+					// upstream unredacted in tools[] and in
+					// tool_use's "name". Nothing to redact.
+					if p := shapeProblem(sub, "type", "tool_name", "cache_control"); p != "" && unknownType == "" {
+						unknownType = fmt.Sprintf("tool_reference (%s)", p)
+					}
+				case subType == "search_result":
+					srPaths, p := searchResultPaths(sub, fmt.Sprintf("%s.content.%d", blockBase, ti.Int()))
+					if p != "" {
+						if unknownType == "" {
+							unknownType = fmt.Sprintf("search_result (%s)", p)
+						}
+					} else {
+						*paths = append(*paths, srPaths...)
+					}
+				default:
+					if unknownType == "" {
+						unknownType = subType
+					}
+				}
+				return true
+			})
+		} else {
+			note(collectOddStrings(tc, blockBase+".content", paths))
+		}
+		note(collectOtherFields(block, blockBase, paths, "content", "is_error"))
+	case "tool_use", "mcp_tool_use":
+		*inputPaths = append(*inputPaths, blockBase+".input")
+		note(collectOtherFields(block, blockBase, paths, "name", "server_name", "input", "caller"))
+	case "tool_addition", "tool_removal":
+		// Only an MCP tool's inline definition has anything to
+		// redact; see toolChangeProblem and collectMCPToolPaths.
+		if p := toolChangeProblem(block); p != "" {
+			if unknownType == "" {
+				unknownType = fmt.Sprintf("%s (%s)", typ, p)
+			}
+		} else if def := block.Get("tool.definition"); def.IsObject() {
+			collectMCPToolPaths(def, blockBase+".tool.definition", paths)
+		}
+	case "fallback":
+		// Nothing to redact; see fallbackProblem.
+		if p := fallbackProblem(block); p != "" && unknownType == "" {
+			unknownType = fmt.Sprintf("fallback (%s)", p)
+		}
+	case "compaction":
+		// Never touched, like thinking; see compactionProblem.
+		if p := compactionProblem(block); p != "" && unknownType == "" {
+			unknownType = fmt.Sprintf("compaction (%s)", p)
+		}
+	default:
+		if unknownType == "" {
+			unknownType = typ
+		}
+	}
+	return unknownType
+}
+
+// opaqueKeys are the fields that must reach the API as they were sent,
+// wherever they stand: identifiers other parts refer to, signatures,
+// encrypted content, and the API's own words.
+var opaqueKeys = map[string]bool{
+	"id": true, "tool_use_id": true, "type": true, "role": true, "signature": true,
+	"cache_control": true, "encrypted_content": true, "encrypted_index": true, "encrypted_stdout": true,
+}
+
+// collectOddStrings appends the path of every string in v, a value in a
+// place or a form the API does not document, except in opaqueKeys. It
+// returns a problem if v holds file data, which cannot be scanned.
+func collectOddStrings(v gjson.Result, path string, out *[]string) (problem string) {
+	switch {
+	case v.Type == gjson.String:
+		*out = append(*out, path)
+	case v.IsObject():
+		if v.Get("data").Type == gjson.String && (v.Get("media_type").Exists() || v.Get("type").String() == "base64") {
+			return "file data in an unexpected place"
+		}
+		return collectOtherFields(v, path, out)
+	case v.IsArray():
+		v.ForEach(func(i, val gjson.Result) bool {
+			problem = collectOddStrings(val, fmt.Sprintf("%s.%d", path, i.Int()), out)
+			return problem == ""
+		})
+	}
+	return problem
+}
+
+// collectCitations collects the text of citations: quotes from documents
+// the request carried, which have placeholders in them. One of a web search
+// is left alone. The provider made it of public pages, and seals it.
+func collectCitations(citations gjson.Result, path string, out *[]string) (problem string) {
+	if !citations.IsArray() {
+		return collectOddStrings(citations, path, out)
+	}
+	citations.ForEach(func(i, c gjson.Result) bool {
+		problem = collectCitation(c, fmt.Sprintf("%s.%d", path, i.Int()), out)
+		return problem == ""
+	})
+	return problem
+}
+
+func collectCitation(c gjson.Result, path string, out *[]string) string {
+	if !c.IsObject() {
+		return collectOddStrings(c, path, out)
+	}
+	if t := c.Get("type"); t.Type == gjson.String && strings.HasPrefix(t.String(), "web_") {
+		return ""
+	}
+	return collectOtherFields(c, path, out, "file_id")
+}
+
+// DetokenizeAdvice restores the text of an advisor_tool_result, which comes
+// whole in its content_block_start event. Each original is saved first; if
+// that fails, the event stays as it came.
+func DetokenizeAdvice(event []byte, tf func(string) string, save func(restored, original string) error) []byte {
+	const path = "content_block.content"
+	if !gjson.ValidBytes(event) {
+		return event
+	}
+	var paths []string
+	collectOddStrings(gjson.GetBytes(event, path), path, &paths)
+	out, err := apply(event, paths, nil, func(s string) (string, error) { return tf(s), nil })
+	if err != nil {
+		return event
+	}
+	EachChange(gjson.GetBytes(out, path), gjson.GetBytes(event, path), func(restored, original string) {
+		if err == nil {
+			err = save(restored, original)
+		}
+	})
+	if err != nil {
+		return event
+	}
+	return out
+}
+
+// DetokenizeCitation restores the citation of a citations_delta event.
+func DetokenizeCitation(event []byte, tf func(string) string, save func(restored, original string)) []byte {
+	const path = "delta.citation"
+	if !gjson.ValidBytes(event) {
+		return event
+	}
+	var paths []string
+	collectCitation(gjson.GetBytes(event, path), path, &paths)
+	out, err := apply(event, paths, nil, func(s string) (string, error) { return tf(s), nil })
+	if err != nil {
+		return event
+	}
+	EachChange(gjson.GetBytes(out, path), gjson.GetBytes(event, path), save)
+	return out
+}
+
+// collectOtherFields is collectOddStrings for the fields of obj other than
+// known, which the caller has seen to.
+func collectOtherFields(obj gjson.Result, path string, out *[]string, known ...string) (problem string) {
+	obj.ForEach(func(key, val gjson.Result) bool {
+		k := key.String()
+		opaque := opaqueKeys[k] && (k != "type" || val.Type == gjson.String)
+		if !opaque && !slices.Contains(known, k) {
+			problem = collectOddStrings(val, path+"."+escapeGJSONKey(k), out)
+		}
+		return problem == ""
+	})
+	return problem
 }
 
 // shapeProblem reports why v isn't a JSON object whose keys all come

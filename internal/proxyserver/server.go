@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -28,6 +30,7 @@ import (
 	"github.com/CSPF-Founder/redactproxy/internal/jsonwalk"
 	"github.com/CSPF-Founder/redactproxy/internal/redact"
 	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
+	"github.com/tidwall/gjson"
 )
 
 const (
@@ -65,14 +68,15 @@ const (
 // Server is the reverse proxy. Safe for concurrent use: one Server
 // serves all requests via its ServeHTTP method.
 type Server struct {
-	upstream     *url.URL
-	client       *http.Client
-	engine       *redact.Engine
-	maxBodyBytes int64
-	sem          chan struct{}
-	logger       *slog.Logger
-	debug        *debuglog.Logger
-	allowedHosts map[string]bool
+	upstream       *url.URL
+	client         *http.Client
+	engine         *redact.Engine
+	maxBodyBytes   int64
+	sem            chan struct{}
+	logger         *slog.Logger
+	debug          *debuglog.Logger
+	warnedThinking sync.Map // the conversations warnThinkingLeftOut has warned about
+	allowedHosts   map[string]bool
 	// blockAttachments and blockImages mirror the engagement's settings
 	// (see SetBlockAttachments and SetBlockImages); atomic because
 	// rules.json reloads change them while requests are in flight.
@@ -81,6 +85,7 @@ type Server struct {
 	blockVideo       atomic.Bool
 	blockAudio       atomic.Bool
 	system           systemCheck
+	fields           fieldCheck
 }
 
 // SetBlockVideo sets whether a request carrying a video is refused (see
@@ -210,6 +215,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		s.logger.Warn("request blocked: WebSocket is not supported", "path", r.URL.Path)
+		writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: WebSocket connections are not supported, because what they carry cannot be redacted. Set your agent to use plain HTTP requests")
+		return
+	}
+
 	if !s.waitForSlot(r) {
 		if r.Context().Err() == nil {
 			s.logger.Warn("request refused: no free slot; --max-concurrent sets how many there are", "waited", slotWait, "path", r.URL.Path)
@@ -280,8 +291,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		var tokenized []byte
 		var err error
+		var emptied bool
 		for n := 1; ; n++ {
 			pass := s.engine.NewPass()
+			emptied = false
 			tokenized, err = tokenize(reqBody, pass.Tokenize, jsonwalk.Options{
 				Field:            pass.TokenizeField,
 				BlockAttachments: s.blockAttachments.Load(),
@@ -289,6 +302,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				BlockVideo:       s.blockVideo.Load(),
 				BlockAudio:       s.blockAudio.Load(),
 				LinkHoldsData:    s.linkHoldsData,
+				Reply:            s.engine.Reply,
+				Thinking: func(signature, text string) (string, error) {
+					out, left, err := pass.Thinking(signature, text)
+					emptied = emptied || left
+					return out, err
+				},
 			})
 			if err != nil || n == redact.MaxPasses || !pass.Stale() {
 				break
@@ -316,7 +335,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, jsonwalk.ErrMediaLink) {
 			s.logger.Warn("request blocked: it links to an image or file at an address this proxy would redact", "err", err, "path", r.URL.Path)
-			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: the request links to an image, video, audio or file, and the link holds client data. The provider needs the real link to download it, so it cannot be redacted. Download the file and attach it instead, or `redactproxy rules allow` the host if it is not client data. The link stays in the conversation: start a new one, or rewind to before it")
+			writeAPIError(w, http.StatusBadRequest, "invalid_request_error", "blocked by the local proxy: the request links to an image, video, audio or file, and the link holds sensitive data. The provider needs the real link to download it, so it cannot be redacted. Download the file and attach it instead, or `redactproxy rules allow` the host if it is not sensitive data. The link stays in the conversation: start a new one, or rewind to before it")
 			return
 		}
 		if err != nil {
@@ -327,7 +346,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, status, kind, msg)
 			return
 		}
+		if emptied && err == nil {
+			s.warnThinkingLeftOut(reqBody)
+		}
 		// After the walk, so that a value learned from the messages counts.
+		if !chat {
+			s.checkFields(r, reqBody)
+		}
 		if !chat && !s.checkSystem(w, r, reqBody) {
 			return
 		}
@@ -356,6 +381,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = resp.Body.Close() }() // read side; nothing to flush
+
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		s.logger.Error("the provider answered with a change of protocol, which this proxy cannot redact", "path", r.URL.Path)
+		writeAPIError(w, http.StatusBadGateway, "api_error", "the provider answered with a change of protocol, which the local proxy cannot redact")
+		return
+	}
 
 	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		// Release the concurrency slot now, before streaming, not at the
@@ -566,6 +597,7 @@ func (s *Server) buildUpstreamRequest(r *http.Request, body []byte) (*http.Reque
 		return nil, err
 	}
 	req.Header = r.Header.Clone()
+	dropConnectionHeaders(req.Header)
 	req.Header.Del("Host")
 	// Let the Transport negotiate its own Accept-Encoding and
 	// transparently decompress the response: if the client's own
@@ -595,25 +627,34 @@ func (s *Server) proxyBuffered(w http.ResponseWriter, resp *http.Response, path 
 		return
 	}
 
+	if resp.StatusCode == http.StatusBadRequest && bytes.Contains(body, []byte("mcp_tool_use")) {
+		s.logger.Warn("This conversation has tool calls from another provider. Start a new one with /clear.")
+	}
+
 	outBody := body
 	ct := resp.Header.Get("Content-Type")
 	isJSON := looksLikeJSON(ct) || !looksLikeJSONLines(ct) && startsLikeJSON(body) // some servers label it text/plain
 	switch {
 	case len(body) == 0:
 	case isJSON && isChatCompletions(path):
-		outBody = jsonwalk.DetokenizeChatResponse(body, s.engine.Detokenize)
+		outBody = jsonwalk.DetokenizeChatReply(body, s.engine.Detokenize, s.replySaver())
 	case isJSON:
-		outBody = jsonwalk.Detokenize(body, s.engine.Detokenize)
+		outBody, err = jsonwalk.DetokenizeReply(body, s.engine.Detokenize, s.replySaver())
 	case looksLikeJSONLines(ct):
 		// A batch's results: one JSON document per line, each wrapping
 		// an ordinary response message (see jsonwalk.collectPaths).
 		lines := bytes.Split(body, []byte("\n"))
 		for i, line := range lines {
-			if len(bytes.TrimSpace(line)) > 0 {
-				lines[i] = jsonwalk.Detokenize(line, s.engine.Detokenize)
+			if len(bytes.TrimSpace(line)) > 0 && err == nil {
+				lines[i], err = jsonwalk.DetokenizeReply(line, s.engine.Detokenize, s.replySaver())
 			}
 		}
 		outBody = bytes.Join(lines, []byte("\n"))
+	}
+	if err != nil {
+		s.logger.Error("could not save the model's reasoning; the agent gets an error, since it could not send the reply back", "err", err, "path", path)
+		writeAPIError(w, http.StatusBadGateway, "api_error", "the local proxy could not save the model's reasoning; see its console")
+		return
 	}
 	s.debug.FullBody("response", path, outBody, body) // (real, tokenized) -- detokenize direction, so real is the OUTPUT here
 
@@ -621,6 +662,24 @@ func (s *Server) proxyBuffered(w http.ResponseWriter, resp *http.Response, path 
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(outBody)))
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(outBody)
+}
+
+// replySaver saves what the model wrote; see redact's replies.go.
+func (s *Server) replySaver() jsonwalk.SaveReply {
+	return jsonwalk.SaveReply{Text: s.saveReply, Thinking: s.engine.SaveThinking}
+}
+
+// warnThinkingLeftOut says, once per conversation, that some of the
+// model's reasoning was left out of a request.
+func (s *Server) warnThinkingLeftOut(body []byte) {
+	id := gjson.GetBytes(body, "metadata.user_id").String() // Claude Code's names the session
+	if id == "" {
+		id = gjson.GetBytes(body, "messages.0").Raw
+	}
+	key := sha256.Sum256([]byte(id))
+	if _, warned := s.warnedThinking.LoadOrStore(key, true); !warned {
+		s.logger.Warn("some of the model's earlier reasoning was sent back without its text: it holds a value that must be hidden, and signed text cannot be changed. The conversation goes on as usual")
+	}
 }
 
 // isChatCompletions reports whether path is an OpenAI Chat Completions
@@ -733,7 +792,28 @@ func startsLikeJSON(body []byte) bool {
 	return len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[')
 }
 
+// connectionHeaders are about one connection, not about what is sent over
+// it (RFC 9110, 7.6.1), as is every header that Connection names. Each
+// side of this proxy has a connection of its own.
+var connectionHeaders = []string{
+	"Connection", "Upgrade", "HTTP2-Settings", "Keep-Alive", "Proxy-Connection",
+	"TE", "Trailer", "Transfer-Encoding", "Proxy-Authorization", "Proxy-Authenticate",
+}
+
+func dropConnectionHeaders(h http.Header) {
+	for _, v := range h["Connection"] {
+		for name := range strings.SplitSeq(v, ",") {
+			h.Del(strings.TrimSpace(name))
+		}
+	}
+	for _, name := range connectionHeaders {
+		h.Del(name)
+	}
+}
+
 func copyHeader(dst, src http.Header) {
+	src = src.Clone()
+	dropConnectionHeaders(src)
 	for k, vv := range src {
 		for _, v := range vv {
 			dst.Add(k, v)

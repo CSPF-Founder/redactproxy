@@ -54,7 +54,7 @@ func FuzzReadSSEFrame(f *testing.F) {
 			if i > maxIterations {
 				t.Fatalf("readSSEFrame did not terminate within %d iterations for a %d-byte input -- possible infinite loop:\n  data: %q", maxIterations, len(data), data)
 			}
-			_, _, ok, err := readSSEFrame(r)
+			_, _, ok, err := readSSEFrame(r, nil)
 			if err != nil {
 				return // a real I/O error from bytes.Reader is not expected, but not a bug in readSSEFrame itself if it happens
 			}
@@ -97,6 +97,8 @@ func FuzzTextFlushBoundary(f *testing.F) {
 	}
 	f.Add([]byte("B[")) // perhaps the start of a color code: no place to cut
 	f.Add([]byte("a, " + strings.Repeat("x", 200) + "%40"))
+	f.Add([]byte(strings.Repeat(`\`, 12) + strings.Repeat("0", 129)))
+	f.Add([]byte("\x1b[" + strings.Repeat("0", 139)))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		buf := []byte(strings.ToValidUTF8(string(data), ""))
@@ -106,14 +108,16 @@ func FuzzTextFlushBoundary(f *testing.F) {
 		}
 
 		// Right after the last separator, or, past the limit, there or a
-		// few bytes before: not inside a character or an escape.
+		// few bytes before: not inside a character or an escape, nor inside a
+		// run of backslashes, however long.
+		const back = 3 + 8 + 16 // of a character, an escape and a color code
 		natural := lastTextBoundary(buf)
 		if limit := len(buf) - maxHeldTokenRunBytes; natural >= limit {
 			if n != natural {
 				t.Fatalf("buf %q: got %d, want the last separator at %d", buf, n, natural)
 			}
-		} else if n > limit || n < limit-12 {
-			t.Fatalf("buf %q: got %d, want at most 12 bytes before %d", buf, n, limit)
+		} else if n > limit || n+bytes.Count(buf[n:limit], []byte(`\`)) < limit-back {
+			t.Fatalf("buf %q: got %d, want at most %d bytes before %d", buf, n, back, limit)
 		}
 		if natural > 0 && !strings.ContainsAny(string(buf[:natural]), string(textBoundaryChars)+wideBoundaryChars) {
 			t.Fatalf("buf %q: %d is after no separator", buf, natural)
@@ -206,7 +210,7 @@ func FuzzHandleBlockDelta(f *testing.F) {
 
 		srv.handleBlockStart(rec, rec, "content_block_start", `{}`,
 			map[string]any{"index": float64(0), "content_block": map[string]any{"type": "text"}},
-			blocks)
+			blocks, "")
 
 		// One byte per delta -- the most adversarial chunking for the
 		// rune-boundary property, and the exact shape described in
@@ -242,7 +246,7 @@ func reconstructTextDeltas(t *testing.T, body []byte) string {
 	r := bufio.NewReader(bytes.NewReader(body))
 	var out strings.Builder
 	for {
-		_, data, ok, err := readSSEFrame(r)
+		_, data, ok, err := readSSEFrame(r, nil)
 		if err != nil {
 			t.Fatalf("readSSEFrame: %v", err)
 		}
@@ -317,7 +321,7 @@ func FuzzHandleBlockDelta_TextThenToolUse(f *testing.F) {
 
 		srv.handleBlockStart(rec, rec, "content_block_start", `{}`,
 			map[string]any{"index": float64(0), "content_block": map[string]any{"type": "text"}},
-			blocks)
+			blocks, "")
 		for i := 0; i < len(text); i++ {
 			srv.handleBlockDelta(rec, rec, "content_block_delta", `{}`,
 				map[string]any{"index": float64(0), "delta": map[string]any{"type": "text_delta", "text": string([]byte{text[i]})}},
@@ -328,7 +332,7 @@ func FuzzHandleBlockDelta_TextThenToolUse(f *testing.F) {
 
 		srv.handleBlockStart(rec, rec, "content_block_start", `{}`,
 			map[string]any{"index": float64(1), "content_block": map[string]any{"type": "tool_use"}},
-			blocks)
+			blocks, "")
 		for i := 0; i < len(jsonData); i++ {
 			srv.handleBlockDelta(rec, rec, "content_block_delta", `{}`,
 				map[string]any{"index": float64(1), "delta": map[string]any{"type": "input_json_delta", "partial_json": string([]byte{jsonData[i]})}},
@@ -356,7 +360,7 @@ func reconstructMultiBlock(t *testing.T, body []byte) (text string, toolJSON str
 	r := bufio.NewReader(bytes.NewReader(body))
 	var textOut strings.Builder
 	for {
-		_, data, ok, err := readSSEFrame(r)
+		_, data, ok, err := readSSEFrame(r, nil)
 		if err != nil {
 			t.Fatalf("readSSEFrame: %v", err)
 		}

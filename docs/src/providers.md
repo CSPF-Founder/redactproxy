@@ -42,14 +42,13 @@ Which API is this engagement talking to?
 Whichever you pick, the wizard clears out every Claude Code env var a
 *different* provider choice would have set. Switching in any direction
 cannot leave a previous provider's auth token, model name, or tuning
-variable behind.
+variable behind. Start a new conversation after a switch: the old one may
+not work with the new provider.
 
 Only three choices are offered, deliberately. Claude needs no input at
 all, z.ai is a known and verified integration that can be configured
 from one API key, and anything else gets a placeholder skeleton rather
-than a guess. A wrong guess at which auth header some provider expects
-fails silently rather than loudly, which is worse than asking you to
-fill it in.
+than a guess. You fill in the header your provider expects.
 
 ## 1. Claude
 

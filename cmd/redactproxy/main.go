@@ -145,7 +145,7 @@ another agent on the Anthropic Messages or OpenAI Chat Completions API) and its 
 
 Usage:
   redactproxy [flags]              start the proxy (flags listed below)
-  redactproxy wizard [flags]       interactively set up an engagement (customer names/domains,
+  redactproxy wizard [flags]       interactively set up an engagement (company names/domains,
                                     media settings, provider, the agent's settings and
                                     placeholder note); start here
   redactproxy rules <subcommand>   show|validate|enable|disable|block|allow|remove, and
@@ -312,8 +312,8 @@ func runProxy(args []string) error {
 	// working directory.
 	if debugLevel != debuglog.Off {
 		if cwd, cwdErr := os.Getwd(); cwdErr == nil {
-			if rel, relErr := filepath.Rel(cwd, engagementPath); relErr == nil && !strings.HasPrefix(rel, "..") {
-				logger.Warn("debug.log will contain real client values, and --data-dir resolves inside the current working directory. If a coding agent runs from here, it may be able to read this file",
+			if insideFolder(cwd, engagementPath) {
+				logger.Warn("debug.log will contain real, sensitive values, and --data-dir resolves inside the current working directory. If a coding agent runs from here, it may be able to read this file",
 					"debug_log", debugLogPath, "cwd", cwd)
 			}
 		}
@@ -335,7 +335,7 @@ func runProxy(args []string) error {
 			}
 		}()
 		debugLogger = debuglog.New(debugLevel, debugWriter)
-		logger.Info("debug logging enabled, containing real client values", "level", *debugLevelStr, "path", debugLogPath, "rotate_at_mb", *debugLogMaxMB)
+		logger.Info("debug logging enabled, containing real, sensitive values", "level", *debugLevelStr, "path", debugLogPath, "rotate_at_mb", *debugLogMaxMB)
 	}
 
 	store, err := tokenstore.Open(dbPath)
@@ -580,7 +580,7 @@ func runProxy(args []string) error {
 		}
 		if webSearch {
 			fmt.Fprintln(os.Stderr, "NOTE: OpenCode's web search is on in this folder. It sends search text, with")
-			fmt.Fprintln(os.Stderr, "real client values, straight to a search service, not through this proxy.")
+			fmt.Fprintln(os.Stderr, "real, sensitive values, straight to a search service, not through this proxy.")
 		}
 		if ids := openCodeMessagesProviders(ln.Addr().String()); len(ids) > 0 {
 			fmt.Fprintf(os.Stderr, "WARNING: this folder's OpenCode uses the Anthropic Messages API (%s). Its\n", strings.Join(ids, ", "))
@@ -588,11 +588,11 @@ func runProxy(args []string) error {
 			if *allowSystem {
 				fmt.Fprintln(os.Stderr, "with --allow-unscanned-system it is sent whatever it holds.")
 			} else {
-				fmt.Fprintln(os.Stderr, "a request with client data in it is blocked.")
+				fmt.Fprintln(os.Stderr, "a request with sensitive data in it is blocked.")
 			}
 			if slices.Equal(ids, []string{openCodeAnthropicProvider}) {
 				// Claude has no Chat Completions API to switch to.
-				fmt.Fprintln(os.Stderr, "Keep client names out of AGENTS.md and the folder path.")
+				fmt.Fprintln(os.Stderr, "Keep company names out of AGENTS.md and the folder path.")
 			} else {
 				fmt.Fprintln(os.Stderr, "To have it redacted, run `redactproxy wizard` here and choose Chat Completions.")
 			}
@@ -681,6 +681,51 @@ func (e *engagementFlags) parse(args []string, fileFor func(dataDir, engagement 
 		return "", "", err
 	}
 	return engagement, path, nil
+}
+
+// parseExisting is parse for a command that needs an engagement to be there:
+// one that shows or removes something. A mistyped name is reported, not
+// created, and remember false leaves the folder's marker alone.
+func (e *engagementFlags) parseExisting(args []string, remember bool, fileFor func(dataDir, engagement string) (string, error)) (engagement, path string, err error) {
+	if err := e.fs.Parse(args); err != nil {
+		return "", "", err
+	}
+	if !remember && e.fs.NArg() > 0 {
+		// Go stops reading options at the first other word, so what comes
+		// after it would be left out without a word.
+		return "", "", fmt.Errorf("%s takes no %q; give only options", e.fs.Name(), e.fs.Arg(0))
+	}
+	engagement, err = resolveEngagementFor(*e.engagement, false)
+	if err != nil {
+		return "", "", err
+	}
+	if err := mustExist(*e.dataDir, engagement); err != nil {
+		return "", "", err
+	}
+	path, err = fileFor(*e.dataDir, engagement)
+	if err != nil {
+		return "", "", err
+	}
+	if remember && *e.engagement != "" {
+		_ = rememberEngagement(engagement)
+	}
+	return engagement, path, nil
+}
+
+// mustExist returns an error that names the engagements there are if name is
+// none of them.
+func mustExist(dataDir, name string) error {
+	known, err := listExistingEngagements(dataDir)
+	if err != nil {
+		return err
+	}
+	if slices.Contains(known, name) {
+		return nil
+	}
+	if len(known) == 0 {
+		return fmt.Errorf("no engagement %q, and there are no others yet; run `redactproxy wizard` to set one up", name)
+	}
+	return fmt.Errorf("no engagement %q; existing: %s", name, strings.Join(known, ", "))
 }
 
 // engagementMarkerFile is the per-working-directory marker that lets
@@ -841,7 +886,7 @@ func mergeCLIDisabled(cfg *rules.Config, cliDisabled []string) *rules.Config {
 func buildDetectors(compiled *rules.Compiled) []redact.Detector {
 	dets := redact.FilterDetectors(redact.DefaultCategorizedDetectorsWithForcedDomains(compiled.ForcedDomains), compiled.Disabled)
 	if len(compiled.Block) > 0 {
-		dets = append(dets, redact.NewBlockDetector(compiled.Block))
+		dets = append(dets, redact.NewLabelledBlockDetector(compiled.Block, compiled.BlockLabels))
 	}
 	if len(compiled.ForcedDomains) > 0 {
 		dets = append(dets, redact.NewDomainBackstop(compiled.ForcedDomains))
@@ -1167,6 +1212,43 @@ func writePersistedUpstream(path, value string) error {
 	return os.WriteFile(path, []byte(value+"\n"), 0o600)
 }
 
+// insideFolder reports whether path, which may be relative or lead through
+// a link, is dir or in it.
+func insideFolder(dir, path string) bool {
+	real := func(p string) string {
+		p, err := filepath.Abs(p)
+		if err != nil {
+			return p
+		}
+		// The end of the path may not exist yet.
+		for rest, up := "", p; ; {
+			if q, err := filepath.EvalSymlinks(up); err == nil {
+				return filepath.Join(q, rest)
+			}
+			if filepath.Dir(up) == up {
+				return p
+			}
+			rest, up = filepath.Join(filepath.Base(up), rest), filepath.Dir(up)
+		}
+	}
+	rel, err := filepath.Rel(real(dir), real(path))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// pointsAt reports whether baseURL, from an agent's settings, is this proxy
+// listening on addr. The names of the local host are one and the same.
+func pointsAt(baseURL, addr string) bool {
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Scheme != "http" {
+		return false
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || u.Port() != port {
+		return false
+	}
+	return strings.EqualFold(u.Hostname(), host) || isLoopback(u.Host) && isLoopback(addr)
+}
+
 // projectAlreadyConfiguredFor reports whether the current working
 // directory's .claude/settings.local.json already points
 // ANTHROPIC_BASE_URL at addr, i.e. whether `redactproxy wizard` (or a
@@ -1186,13 +1268,13 @@ func projectAlreadyConfiguredFor(addr string) bool {
 		return false
 	}
 	var settings struct {
-		Env map[string]string `json:"env"`
+		Env map[string]any `json:"env"`
 	}
 	if err := json.Unmarshal(data, &settings); err != nil {
 		return false
 	}
-	base := settings.Env["ANTHROPIC_BASE_URL"]
-	return base == "http://"+addr || strings.HasPrefix(base, "http://"+addr+"/")
+	base, _ := settings.Env["ANTHROPIC_BASE_URL"].(string)
+	return pointsAt(base, addr)
 }
 
 // openCodeConfigFiles are the config files OpenCode reads in a folder, in
@@ -1390,7 +1472,7 @@ func projectOpenCodeConfiguredFor(addr string) bool {
 	data, _ := projectOpenCodeConfig()
 	providers, _ := openCodeProviders(data)
 	for _, p := range providers {
-		if strings.HasPrefix(p.baseURL, "http://"+addr+"/") {
+		if pointsAt(p.baseURL, addr) {
 			return true
 		}
 	}
@@ -1470,7 +1552,7 @@ func openCodeLockdownGaps(addr string) (missing []string, webSearch bool) {
 	}
 	var proxied []string
 	for id, p := range providers {
-		if strings.HasPrefix(p.baseURL, "http://"+addr+"/") {
+		if pointsAt(p.baseURL, addr) {
 			proxied = append(proxied, id)
 		}
 	}
@@ -1527,10 +1609,11 @@ func openCodeMessagesProviders(addr string) []string {
 	providers, _ := openCodeProviders(data)
 	var ids []string
 	for id, p := range providers {
-		rest, ok := strings.CutPrefix(p.baseURL, "http://"+addr)
-		if !ok || (rest != "" && rest[0] != '/') {
+		if !pointsAt(p.baseURL, addr) {
 			continue
 		}
+		u, _ := url.Parse(p.baseURL) // pointsAt has parsed it
+		rest := u.Path
 		// Only these three: an OpenAI-format provider's base URL also ends
 		// in /v1 (its SDK adds /chat/completions), so the path alone
 		// cannot tell the two APIs apart.
@@ -1590,9 +1673,9 @@ func projectHasMemoryNoteIn(file string) bool {
 // anonymous type that meant repeating the whole field list verbatim, two
 // copies to keep identical for the compiler's sake alone.
 type claudeSecuritySettings struct {
-	DisableRemoteControl  bool              `json:"disableRemoteControl"`
-	SkipWebFetchPreflight bool              `json:"skipWebFetchPreflight"`
-	Env                   map[string]string `json:"env"`
+	DisableRemoteControl  bool           `json:"disableRemoteControl"`
+	SkipWebFetchPreflight bool           `json:"skipWebFetchPreflight"`
+	Env                   map[string]any `json:"env"`
 	Permissions           struct {
 		Deny []string `json:"deny"`
 	} `json:"permissions"`
@@ -1644,12 +1727,22 @@ func missingSecuritySettings() []string {
 		missing = append(missing, "skipWebFetchPreflight: true")
 	}
 	for k, v := range quietEnvDefaults {
-		if settings.Env[k] != v {
+		if !isSwitchedOn(settings.Env[k]) {
 			missing = append(missing, fmt.Sprintf("env.%s = %q", k, v))
 		}
 	}
 	slices.Sort(missing)
 	return missing
+}
+
+// isSwitchedOn reports whether v, an environment value in Claude Code's
+// settings, switches something on, as Claude Code reads it.
+func isSwitchedOn(v any) bool {
+	switch strings.ToLower(fmt.Sprint(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }
 
 // maxMiBFlagValue is the largest value any "size in MiB" flag can take
@@ -1714,7 +1807,7 @@ func checkListenAddr(listen string, allowNonLoopback bool) (exposed bool, err er
 		return false, nil
 	}
 	if !allowNonLoopback {
-		return false, fmt.Errorf("--listen %q is not a loopback address; refusing to bind. This proxy handles real client data and has no authentication, so anyone who can reach it can read that data back. If you really need it reachable from another machine, pass --allow-non-loopback as well and read the warning it prints", listen)
+		return false, fmt.Errorf("--listen %q is not a loopback address; refusing to bind. This proxy handles real, sensitive data and has no authentication, so anyone who can reach it can read that data back. If you really need it reachable from another machine, pass --allow-non-loopback as well and read the warning it prints", listen)
 	}
 	return true, nil
 }
@@ -1741,8 +1834,8 @@ func validPort(port string) bool {
 // known in advance. A non-loopback address is allowed, as the proxy can
 // be started with --allow-non-loopback.
 func checkWizardListen(listen string) error {
-	_, port, err := net.SplitHostPort(listen)
-	if err != nil || !validPort(port) || port == "0" || strings.TrimLeft(port, "0") != port {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil || host == "" || !validPort(port) || port == "0" || strings.TrimLeft(port, "0") != port {
 		return fmt.Errorf("--listen %q: give a host and a port from 1 to 65535, e.g. 127.0.0.1:8787", listen)
 	}
 	return nil

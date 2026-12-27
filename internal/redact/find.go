@@ -40,28 +40,22 @@ func (e *Engine) findIn(text string, established map[string]bool, encoded bool) 
 		}
 	}
 	dets = append(dets, e.filterAllowed(backstop, text)...)
-	dets = e.filterAlreadyTokenized(dets, text)
+	dets, kept = e.settle(e.filterAlreadyTokenized(dets, text), established)
 	if encoded {
 		hits, unknown, err := e.findBase64(text, dets)
 		if err != nil {
 			return nil, nil, err
 		}
-		kept = unknown
+		kept = append(kept, unknown...)
 		for _, h := range hits {
 			for _, s := range h.run.spans()[:1] {
 				out = append(out, Found{Type: h.first.Type + " in base64", Value: text[s[0]:s[1]]})
 			}
 		}
 	}
-	dets = resolveOverlaps(dets)
+	dets = e.resolveBlocked(dets, text)
 	var spans [][2]int
 	for _, d := range dets {
-		if d.PreserveIfUnknown {
-			if _, known := e.store.LookupToken(d.Lookups[0].Real); !known && !established[d.Lookups[0].Real] {
-				kept = append(kept, d.Lookups[0].Real)
-				continue
-			}
-		}
 		out = append(out, Found{Type: string(d.Lookups[0].Type), Value: text[d.Start:d.End]})
 		spans = append(spans, [2]int{d.Start, d.End})
 	}
@@ -72,10 +66,7 @@ func (e *Engine) findIn(text string, established map[string]bool, encoded bool) 
 			if !startsWord(text, loc[0]) {
 				continue
 			}
-			var names []string
-			for _, m := range ldapLabelRe.FindAllStringSubmatch(run, -1) {
-				names = append(names, strings.ToLower(m[1]))
-			}
+			names, _, _ := ldapNames(run)
 			in, unknown, err := e.findIn(strings.Join(names, "."), established, false)
 			if err != nil {
 				return nil, nil, err
@@ -87,24 +78,22 @@ func (e *Engine) findIn(text string, established map[string]bool, encoded bool) 
 		}
 	}
 	// Names with escaped dots, which Tokenize handles in a pass of its own.
-	if hasDotForm(text) {
-		for _, loc := range escapedDotsRe.FindAllStringIndex(text, -1) {
-			run := text[loc[0]:loc[1]]
-			if !hasDotForm(run) || slices.ContainsFunc(spans, func(s [2]int) bool { return s[0] < loc[1] && loc[0] < s[1] }) {
-				continue
+	for _, loc := range dotFormRuns(text) {
+		run := text[loc[0]:loc[1]]
+		if slices.ContainsFunc(spans, func(s [2]int) bool { return s[0] < loc[1] && loc[0] < s[1] }) {
+			continue
+		}
+		plain, _ := splitDots(run)
+		in, unknown, err := e.findIn(plain, established, false)
+		if err != nil {
+			return nil, nil, err
+		}
+		kept = append(kept, unknown...)
+		if len(in) > 0 {
+			if at := emailNameRe.FindStringIndex(text[max(0, loc[0]-100):loc[0]]); at != nil {
+				run = text[max(0, loc[0]-100)+at[0] : loc[1]] // "jane\.roe@" in front of it
 			}
-			plain, _ := splitDots(run)
-			in, unknown, err := e.findIn(plain, established, false)
-			if err != nil {
-				return nil, nil, err
-			}
-			kept = append(kept, unknown...)
-			if len(in) > 0 {
-				if at := emailNameRe.FindStringIndex(text[max(0, loc[0]-100):loc[0]]); at != nil {
-					run = text[max(0, loc[0]-100)+at[0] : loc[1]] // "jane\.roe@" in front of it
-				}
-				out = append(out, Found{Type: in[0].Type, Value: run})
-			}
+			out = append(out, Found{Type: in[0].Type, Value: run})
 		}
 	}
 	return out, kept, nil

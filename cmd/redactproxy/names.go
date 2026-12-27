@@ -94,7 +94,7 @@ func offerNameForms(r *bufio.Reader, typed, existing []rules.Entry, note string)
 			q = fmt.Sprintf("Also hide %q wherever it appears? It may match ordinary text too", f.value)
 		}
 		if promptYesNo(r, q, !f.common) {
-			out = append(out, rules.Entry{Value: f.value, Note: note + ", " + f.note})
+			out = append(out, rules.Entry{Value: f.value, Note: note + ", " + f.note, Label: e.Label})
 		}
 	}
 	if len(asked) > 0 {
@@ -109,7 +109,11 @@ func printNameFormHint(out io.Writer, e rules.Entry, block []rules.Entry) {
 	if !ok || coveredByLiteral(f.value, block) {
 		return
 	}
-	sayf(out, "note: this does not match %q on its own. To hide that as well: redactproxy rules block %q\n", f.value, f.value)
+	label := ""
+	if e.Label != "" {
+		label = "--label " + e.Label + " "
+	}
+	sayf(out, "note: this does not match %q on its own. To hide that as well: redactproxy rules block %s%q\n", f.value, label, f.value)
 }
 
 // everydayWords are words that are company names or the joined form of one

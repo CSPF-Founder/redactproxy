@@ -223,7 +223,7 @@ func (s *Store) RegisterSpan(span string) error {
 	if span == "" {
 		return nil
 	}
-	if s.spanTrie.contains(span) {
+	if len(span) > maxSpan || s.spanTrie.contains(span) {
 		return nil // already registered, in this process or a previous one
 	}
 	if err := s.db.Update(func(tx *bolt.Tx) error {
@@ -234,6 +234,11 @@ func (s *Store) RegisterSpan(span string) error {
 	s.spanTrie.insert(span)
 	return nil
 }
+
+// maxSpan is the longest span that is kept. No host, address or link is
+// near it, only a long run of junk with dots, which would not fit the
+// database (it takes keys up to 32 KiB) and so block the request.
+const maxSpan = 8 << 10
 
 // SafeFlushPoint is the streaming-safety query used by
 // redact.Engine.SafeFlushPoint; see spanTrie.safeFlushPoint.
@@ -290,6 +295,11 @@ func (s *Store) AlreadyTokenizedSpans(text string) []Span {
 // another goroutine only ever waits for one write, not two.
 func (s *Store) MintAndRegisterSpan(reals []string, types []EntityType, buildSpan func(tokens []string) string) ([]string, error) {
 	tokens := make([]string, len(reals))
+	for i, real := range reals {
+		if err := s.prove(real, types[i]); err != nil {
+			return nil, err
+		}
+	}
 
 	allKnown := true
 	for i, real := range reals {
@@ -319,7 +329,7 @@ func (s *Store) MintAndRegisterSpan(reals []string, types []EntityType, buildSpa
 			if genErr != nil {
 				return fmt.Errorf("mint token for %s: %w", types[i], genErr)
 			}
-			meta := entityMeta{EntityType: types[i], FirstSeen: time.Now().UTC()}
+			meta := entityMeta{EntityType: types[i].Base(), FirstSeen: time.Now().UTC()}
 			metaBytes, jerr := json.Marshal(meta)
 			if jerr != nil {
 				return jerr
@@ -341,7 +351,9 @@ func (s *Store) MintAndRegisterSpan(reals []string, types []EntityType, buildSpa
 		// the rare already-known case (a multi-lookup detection minting
 		// some new lookups while reusing an already-known one) is
 		// harmless since bbolt's Put is idempotent.
-		span = buildSpan(tokens)
+		if span = buildSpan(tokens); len(span) > maxSpan {
+			return nil
+		}
 		return tx.Bucket(bucketSpans).Put([]byte(span), []byte{1})
 	})
 	if err != nil {
@@ -353,13 +365,19 @@ func (s *Store) MintAndRegisterSpan(reals []string, types []EntityType, buildSpa
 		s.real2token[real] = tokens[i]
 		s.token2real[tokens[i]] = real
 		s.noteLabelOnly(real, types[i])
+		if s.labelOnly[real] == "" {
+			s.noteForm(real, types[i])
+		}
+		s.noteOwner(real, types[i])
 	}
 	s.mu.Unlock()
 
 	// The trie insert happens strictly after BOTH s.mu and bbolt's write
 	// transaction have been released, never nested inside either, for the
 	// same lock-ordering reason as above.
-	s.spanTrie.insert(span)
+	if len(span) <= maxSpan {
+		s.spanTrie.insert(span)
+	}
 
 	return tokens, nil
 }

@@ -13,12 +13,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"html"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/CSPF-Founder/redactproxy/internal/redact"
 )
@@ -50,6 +53,10 @@ type Entry struct {
 	Regex    bool   `json:"regex"`
 	Note     string `json:"note,omitempty"`
 	IsDomain bool   `json:"is_domain,omitempty"`
+	// Label is what the value is ("name", "address"), for block entries that
+	// are no domain. The placeholder shows it, so unlike Note it is sent to
+	// the provider. See CheckLabel.
+	Label string `json:"label,omitempty"`
 }
 
 // CategoryState is one category/subcategory's persisted state, keyed
@@ -278,7 +285,7 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 	if unknown := unknownKeys(data); len(unknown) > 0 {
-		return nil, fmt.Errorf("%s has settings this version does not know: %s. Nothing in them is applied, so check for a typing mistake (the known ones are categories, block, allow, attachments, images, video and audio; an entry has value, regex, note and is_domain). If a newer redactproxy wrote the file, update this one", path, strings.Join(unknown, ", "))
+		return nil, fmt.Errorf("%s has settings this version does not know: %s. Nothing in them is applied, so check for a typing mistake (the known ones are categories, block, allow, attachments, images, video and audio; an entry has value, regex, note, label and is_domain). If a newer redactproxy wrote the file, update this one", path, strings.Join(unknown, ", "))
 	}
 	return &cfg, nil
 }
@@ -306,7 +313,7 @@ func unknownKeys(data []byte) (unknown []string) {
 			var entries []json.RawMessage
 			_ = json.Unmarshal(raw, &entries) // Load has read it
 			for i, e := range entries {
-				check(e, fmt.Sprintf(" in %s entry %d", key, i+1), "value", "regex", "note", "is_domain")
+				check(e, fmt.Sprintf(" in %s entry %d", key, i+1), "value", "regex", "note", "label", "is_domain")
 			}
 		case "categories":
 			var states map[string]json.RawMessage
@@ -414,10 +421,22 @@ func (c *Config) Validate() error {
 				return fmt.Errorf("block[%d] (%q): regex matches the empty string, so it matches everywhere -- every request would fail to redact", i, e.Value)
 			}
 		}
+		if e.Label == "" {
+			continue
+		}
+		if e.IsDomain {
+			return fmt.Errorf("block[%d] (%q): a domain takes no label", i, e.Value)
+		}
+		if err := CheckLabel(strings.ToLower(e.Label), e); err != nil {
+			return fmt.Errorf("block[%d] (%q): %w", i, e.Value, err)
+		}
 	}
 	for i, e := range c.Allow {
 		if strings.TrimSpace(e.Value) == "" {
 			return fmt.Errorf("allow[%d]: empty value", i)
+		}
+		if e.Label != "" {
+			return fmt.Errorf("allow[%d] (%q): only a block entry takes a label", i, e.Value)
 		}
 		if e.Regex {
 			re, err := regexp.Compile(e.Value)
@@ -432,13 +451,73 @@ func (c *Config) Validate() error {
 	return nil
 }
 
+var labelRe = regexp.MustCompile(`^[a-z]{2,20}$`)
+
+// CompanyLabel is the label of every name typed in the wizard, so it says
+// nothing about one of them, not even about "Boring Company Ltd".
+const CompanyLabel = "company"
+
+// CheckLabel reports what is wrong with label, in small letters, for the
+// block entry e: the placeholder would show the value, or no label.
+func CheckLabel(label string, e Entry) error {
+	if !labelRe.MatchString(label) {
+		return fmt.Errorf("%q is no label: it takes 2 to 20 letters a-z, such as name, address or zipcode", label)
+	}
+	letters := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) {
+				return unicode.ToLower(r)
+			}
+			return -1
+		}, s)
+	}
+	value := strings.ToLower(e.Value)
+	joined := letters(e.Value)
+	shows := strings.Contains(value, label) || !e.Regex && (strings.Contains(joined, label) || len(joined) > 2 && strings.Contains(label, joined))
+	if label == CompanyLabel {
+		shows = joined == label
+	}
+	if shows || LabelMatches(label, e) {
+		return fmt.Errorf("the label %q gives away the blocked value %q: the label is sent to the provider. Say what the value is, such as name, address or zipcode", label, e.Value)
+	}
+	return nil
+}
+
+// trimmed is e without stray whitespace around a literal value ("Acme\n" from
+// a paste, or a hand-edited rules.json), which would match only with that
+// whitespace, letting the plain name through.
+func (e Entry) trimmed() Entry {
+	if !e.Regex {
+		e.Value = strings.TrimSpace(e.Value)
+	}
+	return e
+}
+
+// LabelMatches reports whether the block entry e would hide label.
+func LabelMatches(label string, e Entry) bool {
+	re, err := compileEntry(e.trimmed(), false)
+	return err == nil && re.MatchString(label)
+}
+
+// IsWhole reports whether the block entry e matches all of value.
+func (e Entry) IsWhole(value string) bool {
+	re, err := compileEntry(e.trimmed(), false)
+	if err != nil {
+		return false
+	}
+	re, err = regexp.Compile(`\A(?:` + re.String() + `)\z`)
+	return err == nil && re.MatchString(value)
+}
+
 // Compiled is the ready-to-use runtime form of a Config: a lookup set
 // for disabled categories, compiled regexes for block/allow, and any
 // block entries an operator marked IsDomain (see ForcedDomains).
 type Compiled struct {
 	Disabled map[string]bool
 	Block    []*regexp.Regexp
-	Allow    []*regexp.Regexp
+	// BlockLabels are the labels of Block's entries, "" for none.
+	BlockLabels []string
+	Allow       []*regexp.Regexp
 
 	// ForcedDomains holds the registrable domain for every non-regex
 	// Block entry with IsDomain set that actually resolves to a real
@@ -497,12 +576,7 @@ func (c *Config) Compile() (*Compiled, error) {
 		}
 	}
 	for _, e := range c.Block {
-		// A literal entry with stray whitespace around it ("Acme\n" from
-		// a paste, or a hand-edited rules.json) would match only with
-		// that whitespace, letting the plain name through.
-		if !e.Regex {
-			e.Value = strings.TrimSpace(e.Value)
-		}
+		e = e.trimmed()
 		if e.IsDomain && !e.Regex {
 			if registrable, _, ok := redact.DomainRegistrablePart(e.Value); ok {
 				out.ForcedDomains[registrable] = true
@@ -528,11 +602,10 @@ func (c *Config) Compile() (*Compiled, error) {
 			return nil, fmt.Errorf("block entry %q: %w", e.Value, err)
 		}
 		out.Block = append(out.Block, re)
+		out.BlockLabels = append(out.BlockLabels, strings.ToLower(e.Label))
 	}
 	for _, e := range c.Allow {
-		if !e.Regex {
-			e.Value = strings.TrimSpace(e.Value)
-		}
+		e = e.trimmed()
 		re, err := compileEntry(e, true)
 		if err != nil {
 			return nil, fmt.Errorf("allow entry %q: %w", e.Value, err)
@@ -617,12 +690,65 @@ func compileEntry(e Entry, exactMatch bool) (*regexp.Regexp, error) {
 func blockLiteralPattern(v string) string {
 	words := strings.Fields(v)
 	if len(words) <= 1 {
-		return regexp.QuoteMeta(v)
+		return blockWordPattern(v)
 	}
 	for i, w := range words {
-		words[i] = regexp.QuoteMeta(w)
+		words[i] = blockWordPattern(w)
 	}
 	return strings.Join(words, blockWordSeparator)
+}
+
+// blockWordPattern quotes w, and lets each letter outside ASCII also be
+// written the way a URL ("%C3%BC"), HTML ("&uuml;", "&#252;") and JSON
+// ("\u00fc") do, or as a letter and an accent. The other characters are read
+// through by the scan itself (see redact's unescaped view).
+func blockWordPattern(w string) string {
+	var b strings.Builder
+	for _, r := range w {
+		if r < utf8.RuneSelf || r == utf8.RuneError {
+			b.WriteString(regexp.QuoteMeta(string(r)))
+			continue
+		}
+		b.WriteString("(?:" + regexp.QuoteMeta(string(r)))
+		for _, r := range slices.Compact([]rune{unicode.ToLower(r), unicode.ToUpper(r)}) {
+			b.WriteString("|")
+			for _, c := range []byte(string(r)) {
+				fmt.Fprintf(&b, "%%(?:25)?%02X", c)
+			}
+			fmt.Fprintf(&b, "|&#0*%d;|&#x0*%X;", r, r)
+			if r <= 0xffff {
+				fmt.Fprintf(&b, `|\\{1,2}u%04X`, r)
+			}
+			for _, form := range letterNames(r) {
+				b.WriteString("|" + form)
+			}
+		}
+		b.WriteString(")")
+	}
+	return b.String()
+}
+
+// accents are the endings of HTML's names for accented letters, each with
+// the character that puts the accent on the letter before it.
+var accents = map[string]string{"grave": "\u0300", "acute": "\u0301", "circ": "\u0302", "tilde": "\u0303", "uml": "\u0308", "ring": "\u030a", "cedil": "\u0327", "caron": "\u030c"}
+
+// letterNames returns HTML's name for r and, for an accented letter, the
+// letter and its accent as two characters.
+func letterNames(r rune) (out []string) {
+	for _, name := range []string{"szlig", "aelig", "AElig", "oslash", "Oslash", "aring", "Aring", "oelig", "OElig", "eth", "ETH", "thorn", "THORN"} {
+		if html.UnescapeString("&"+name+";") == string(r) {
+			out = append(out, "&"+name+";")
+		}
+	}
+	for base := 'A'; base <= 'z'; base++ {
+		for name, accent := range accents {
+			if entity := "&" + string(base) + name + ";"; html.UnescapeString(entity) == string(r) {
+				out = append(out, regexp.QuoteMeta(entity), string(base)+accent)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // blockWordSeparator is what blockLiteralPattern lets stand between two
