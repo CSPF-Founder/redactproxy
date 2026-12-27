@@ -473,20 +473,23 @@ func (e *Engine) applyDetectionsOpen(text string, dets []Detection) (result stri
 		if d.Start < last {
 			continue // inside the one before, which was made longer
 		}
+		also := d.also
 		d = e.writtenCase(e.asFirstSeen(d, text), text)
+		shown := len(d.Lookups)
+		lookups := append(d.Lookups[:shown:shown], also...)
 		dbg := e.debug.Load()
 		wantNewValueLog := dbg.Enabled(debuglog.NewValues) // nil-safe; see Logger.Enabled
-		newlyMinted := make([]bool, len(d.Lookups))
+		newlyMinted := make([]bool, len(lookups))
 		if wantNewValueLog {
-			for i, lk := range d.Lookups {
+			for i, lk := range lookups {
 				_, alreadyKnown := e.store.LookupToken(lk.Real)
 				newlyMinted[i] = !alreadyKnown
 			}
 		}
 
-		reals := make([]string, len(d.Lookups))
-		types := make([]tokenstore.EntityType, len(d.Lookups))
-		for i, lk := range d.Lookups {
+		reals := make([]string, len(lookups))
+		types := make([]tokenstore.EntityType, len(lookups))
+		for i, lk := range lookups {
 			reals[i] = lk.Real
 			types[i] = e.typeToMint(lk)
 			if lk.was != "" {
@@ -497,7 +500,7 @@ func (e *Engine) applyDetectionsOpen(text string, dets []Detection) (result stri
 		}
 		buildSpan := func(toks []string) string {
 			if d.Format != nil {
-				return d.Format(toks)
+				return d.Format(toks[:shown])
 			}
 			return toks[0]
 		}
@@ -526,7 +529,7 @@ func (e *Engine) applyDetectionsOpen(text string, dets []Detection) (result stri
 		// suffix ("tok6a44f00e1999f85d.co") that's what's actually
 		// visible on the wire, and is what you'd grep a Full-tier body
 		// dump for to find this mint event.
-		for i, lk := range d.Lookups {
+		for i, lk := range lookups {
 			if newlyMinted[i] {
 				dbg.NewValue(string(lk.Type), lk.Real, tokens[i], replacement)
 			}

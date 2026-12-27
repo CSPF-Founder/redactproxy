@@ -150,7 +150,7 @@ func isBlocked(d Detection) bool { return len(d.Lookups) > 0 && d.Lookups[0].byR
 
 // asOne is the match for group, which overlap and reach to end: the block
 // entry that is all of it, or one with the label of the first in it. It has
-// the values of the others behind its own.
+// the values of the others with it.
 func asOne(group []Detection, end int, text string) Detection {
 	if len(group) == 1 {
 		return group[0]
@@ -163,11 +163,9 @@ func asOne(group []Detection, end int, text string) Detection {
 	one := blockedAs(group[i], start, end, text)
 	for _, d := range group {
 		if !isBlocked(d) {
-			one.Lookups = append(one.Lookups, d.Lookups...)
+			one.also = append(one.also, d.Lookups...)
 		}
-	}
-	if len(one.Lookups) > 1 {
-		one.Format = func(tokens []string) string { return tokens[0] }
+		one.also = append(one.also, d.also...)
 	}
 	return one
 }

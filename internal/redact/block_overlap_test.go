@@ -256,3 +256,24 @@ func TestBlockEntry_CutsNameOfLaterPass(t *testing.T) {
 		}
 	}
 }
+
+// An entry that cuts a known address: the address keeps its placeholder, and
+// comes back whole.
+func TestBlockEntry_CutsKnownAddress(t *testing.T) {
+	for _, rule := range []string{"quill@acmebank.com", "quill@acmebank", "quill@acme"} {
+		e := blockEngine(t, openStoreWith(t), [2]string{"", rule})
+		for _, text := range []string{`mail maria.quill@acmebank.com`, `cat maria.quill@acmebank.com.log`, `cat maria.quill@acmebank.com_2024`,
+			`ssh git@maria.quill@acmebank.com`, `admin@maria.quill@acmebank.com`, `10.4.4.9-maria.quill@acmebank.com`} {
+			sent, err := e.Tokenize(text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if back := e.Detokenize(sent); back != text {
+				t.Errorf("%q: %q sent as %q, came back as %q", rule, text, sent, back)
+			}
+			if strings.Contains(sent, "quill") || strings.Contains(sent, "acmebank") {
+				t.Errorf("%q: %q sent as %q", rule, text, sent)
+			}
+		}
+	}
+}

@@ -93,6 +93,9 @@ type Detection struct {
 	// over a longer one from the same start. In "alice:Pass2024@host.com"
 	// after an Impacket script the password is no email's local part.
 	exact bool
+	// also are values that go with the match and are stored, though the
+	// replacement does not show them; see resolveBlocked.
+	also []lookup
 	// need, if set, is a name that has to be known; see settleNames.
 	need *need
 	// written is the address, or the domain, the match stands for, where the
