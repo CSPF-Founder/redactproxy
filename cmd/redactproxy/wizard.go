@@ -101,6 +101,11 @@ func runWizard(args []string) error {
 	var newEntries []rules.Entry
 	total := 0
 	total += promptLines(reader, "Customer name variations (legal name, abbreviations, product names, one per line, blank line to move on):", "wizard "+dateStr+", customer name", false, &newEntries)
+	for i := range newEntries {
+		newEntries[i].Label = clientLabel
+	}
+	fmt.Println("For people's names, addresses or other private text, run:")
+	fmt.Printf("  %s --label name \"Maria Quill\"\n\n", withOptions("redactproxy rules block --engagement "+shellWord(engagement), defaultListenAddr, *dataDir))
 	// isDomain: true on this prompt specifically. An entry collected here
 	// is, by the question asked, a domain, and that's the whole trigger
 	// for the structure-preserving domain-token treatment (see
@@ -121,6 +126,7 @@ func runWizard(args []string) error {
 		existing = cfg.Block
 	}
 	newEntries = append(newEntries, offerNameForms(reader, newEntries, existing, "wizard "+dateStr)...)
+	dropUnfitLabels(newEntries, existing)
 
 	fmt.Println()
 	client := offerClientChoice(reader)
@@ -1485,6 +1491,20 @@ func promptLines(r *bufio.Reader, prompt, note string, isDomain bool, entries *[
 	}
 	fmt.Println()
 	return n
+}
+
+// clientLabel is the label of the customer's names; see rules.Entry.Label.
+const clientLabel = "client"
+
+// dropUnfitLabels takes the label from each of entries whose value it would
+// give away ("Client Services Ltd"), and from all if a block entry hides it.
+func dropUnfitLabels(entries, existing []rules.Entry) {
+	all := append(append([]rules.Entry(nil), existing...), entries...)
+	for i, e := range entries {
+		if e.Label != "" && (rules.CheckLabel(e.Label, e) != nil || slices.ContainsFunc(all, func(o rules.Entry) bool { return rules.LabelMatches(e.Label, o) })) {
+			entries[i].Label = ""
+		}
+	}
 }
 
 // markerNote says whether the folder's marker holds engagement, which it does

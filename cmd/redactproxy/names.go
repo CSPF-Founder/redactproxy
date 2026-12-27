@@ -94,7 +94,7 @@ func offerNameForms(r *bufio.Reader, typed, existing []rules.Entry, note string)
 			q = fmt.Sprintf("Also hide %q wherever it appears? It may match ordinary text too", f.value)
 		}
 		if promptYesNo(r, q, !f.common) {
-			out = append(out, rules.Entry{Value: f.value, Note: note + ", " + f.note})
+			out = append(out, rules.Entry{Value: f.value, Note: note + ", " + f.note, Label: e.Label})
 		}
 	}
 	if len(asked) > 0 {
