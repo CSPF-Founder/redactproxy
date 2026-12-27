@@ -753,7 +753,7 @@ func (e *Engine) domainBackstopPass(text string) (string, error) {
 // may have its dots escaped, as in a regex ("jane\.roe@acme\.com").
 var cutEmailLocalRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9._%+\-])((?:[A-Za-z0-9._%+\-]|\\{1,2}[.+])*[A-Za-z0-9](?:[A-Za-z0-9._%+\-]|\\{1,2}[.+])*?)(?:@|\[@\]|\[at\]|%(?:25)?40|&#0*64;|&#[xX]0*40;|&commat;)(` +
 	regexp.QuoteMeta(tokenstore.TokenDomainPrefix) + `[0-9a-f]{16}|` +
-	regexp.QuoteMeta(tokenstore.TokenCustomBlockPrefix) + `[0-9a-f]{32})`)
+	blockedShape + `)`)
 
 // cutEmailLocalPass replaces the name of an email address whose domain
 // is not a complete domain but was still replaced. Output that cuts
@@ -810,7 +810,7 @@ func (e *Engine) cutEmailLocalPass(text string) (string, error) {
 		} else {
 			local = lowerAddress(local)
 		}
-		real, ok := e.store.LookupReal(text[m[4]:m[5]])
+		real, _, ok := e.realOf(text[m[4]:m[5]])
 		if !ok {
 			continue // not one of this store's tokens
 		}
@@ -990,7 +990,7 @@ func (e *Engine) filterAllowed(dets []Detection, text string) []Detection {
 // another domain token's random hex and splice a new opaque token into
 // the middle of the old one, corrupting it. The same class of
 // collision reaches built-in detectors too, not just the block
-// detector: tok-blocked-<32hex> tokens are exactly MD5 length, so a
+// detector: tok-blocked-<32hex> tokens of v1.0.0 are exactly MD5 length, so a
 // hash-related keyword (e.g. "NTLM hash") appearing near an
 // already-blocked term can let hashDetector re-claim the block token's
 // own hex body as if it were a real password hash.
@@ -1146,7 +1146,8 @@ func resolveOverlaps(dets []Detection) []Detection {
 //     means the WHOLE match silently fails and the raw token leaks
 //     straight through un-replaced. Safe to drop entirely (not just
 //     replace) specifically because every one of these patterns' variable
-//     part is a FIXED, EXACT count ({16} hex, {32} hex, {4} digits, ...),
+//     part is a FIXED, EXACT count ({16} hex, {32} hex, {4} digits, ...;
+//     a block entry's has two, see blockedShape),
 //     and that exact count is already an unambiguous stopping point on its
 //     own, so \b was never load-bearing for correctness there, only for a
 //     false safety margin that broke real cases. False-positive risk from
@@ -1222,7 +1223,7 @@ var tokenPatterns = []*regexp.Regexp{
 	// No leading boundary: a block rule matches inside a word ("acme" in
 	// "myacme"), so this tool itself writes the token glued to letters
 	// ("mytok-blocked-<hex>"), and with a boundary it was never restored.
-	regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenCustomBlockPrefix) + `[0-9a-f]{32}`),
+	regexp.MustCompile(blockedShape),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenWinDomainPrefix) + `[0-9a-f]{12}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenWinUserPrefix) + `[0-9a-f]{12}`),
 	// Nor here: a hash is found right behind a letter ("x$2b$12$...").
@@ -1230,6 +1231,24 @@ var tokenPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenADMachineAccountPrefix) + `[0-9a-f]{12}\$`),
 	regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenGPPCPasswordPrefix) + `[0-9a-f]{48}`),
 	regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenPasswordPrefix) + `[0-9a-f]{24}`),
+}
+
+// blockedShape matches the placeholder of a block entry. Up to v1.0.0 it had
+// 32 hex digits, and those already in a store stay. That form comes first,
+// so that the start of a long one is not taken for a short one; realOf reads
+// what looks like a long one but is a short one with hex letters behind it.
+var blockedShape = regexp.QuoteMeta(tokenstore.TokenCustomBlockPrefix) + `(?:[0-9a-f]{32}|[0-9a-f]{12})`
+
+// realOf returns what the placeholder at the start of tok stands for, and its
+// length. tok is a match of one of tokenPatterns.
+func (e *Engine) realOf(tok string) (real string, n int, ok bool) {
+	if real, ok = e.store.LookupReal(tok); ok {
+		return real, len(tok), true
+	}
+	if n = len(tokenstore.TokenCustomBlockPrefix) + 12; len(tok) > n && strings.HasPrefix(tok, tokenstore.TokenCustomBlockPrefix) {
+		real, ok = e.store.LookupReal(tok[:n])
+	}
+	return real, n, ok
 }
 
 // intlPhoneTokenRe matches a preserved-country-code international phone
@@ -1507,12 +1526,12 @@ func (e *Engine) detokenizeText(text string) string {
 		return text
 	}
 	text = replaceSpans(text, tokenMatches(text, mask), func(tok string) string {
-		real, ok := e.store.LookupReal(tok)
+		real, n, ok := e.realOf(tok)
 		if !ok {
 			return tok
 		}
-		dbg.Replacement("detokenize", "credential", real, tok)
-		return real
+		dbg.Replacement("detokenize", "credential", real, tok[:n])
+		return real + tok[n:]
 	})
 	return text
 }

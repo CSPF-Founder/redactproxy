@@ -80,7 +80,7 @@ func detokenizeEquivalenceTexts(n int) []string {
 	samples := []string{"205-555-0123", "eyJredacted12345678." + strings.Repeat("a", 32) + "." + strings.Repeat("b", 32),
 		"tok-bearer-" + strings.Repeat("c", 32), "AKIAFAKE0123456789AB", "FAKE-PASSWORD-" + strings.Repeat("d", 24),
 		"RZP_LIVE_FAKE0123456789", "rzp_live_FAKEabcdef0123", "0000 1234 5678", "ghp_FAKE" + strings.Repeat("e", 32),
-		"02:00:00:aa:bb:cc", "tok-blocked-" + strings.Repeat("f", 32), "FAKEHOST" + strings.Repeat("1", 12) + "$",
+		"02:00:00:aa:bb:cc", "tok-blocked-" + strings.Repeat("f", 32), "tok-blocked-0123456789ab", "FAKEHOST" + strings.Repeat("1", 12) + "$",
 		"tok0123456789abcdef", "tok0123456789abcdef.com", "user-0123456789ab", "-----BEGIN REDACTED PRIVATE KEY-----\n" + strings.Repeat("9", 48) + "\n-----END REDACTED PRIVATE KEY-----",
 		"FAKE-CPASSWORD-" + strings.Repeat("a", 48), "198.18.0.40", "198.19.12.7", "240.1.2.3", "198.18.0.4000", "240.1.2.30.4", "198.18.0.", "REDACTED-AZUREKEY-" + strings.Repeat("b", 60), "deadfake-dead-fake-snyk-0123456789ab"}
 	ctx := []string{"", "", " ", "_", "x", "Z", "9", "1", ".", "(", "\"", "-", ".", "\n", "é", "日", "\xff", "@", "$"}
