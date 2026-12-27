@@ -51,6 +51,28 @@ var keyKinds = []struct{ key, want string }{
 	{"sk-svcacct-" + keyChars[:20] + "T3BlbkFJ" + keyChars[:20], "sk-svcacct-FAKE"},
 	{"sk-ant-api03-" + keyChars[:93] + "AA", "sk-ant-api03-FAKE"},
 	{"sk-ant-admin01-" + keyChars[:93] + "AA", "sk-ant-admin01-FAKE"},
+	{"whsec_" + keyChars[:32], "whsec_FAKE"},
+	{"rzp_live_" + keyChars[:14], "rzp_live_FAKE"},
+	{"rzp_test_" + keyChars[:14], "rzp_test_FAKE"},
+	{"CCIPAT_" + keyChars[:22] + "_" + keyHex[:40], "CCIPAT_FAKE"},
+	{"CCIPRJ_" + keyChars[:22] + "_" + keyHex[:40], "CCIPRJ_FAKE"},
+	{"AC" + keyHex[:32], "ACFAKE"},
+	{"SK" + keyHex[:32], "SKFAKE"},
+	{"glpat-" + keyChars[:20], "glpat-FAKE"},
+	{"glpat-" + keyChars[:44] + ".01.0w1q7x2ab", "glpat-FAKE"},
+	{"glpat-" + keyChars[:44] + ".0w1q7x2ab", "glpat-FAKE"},
+	{"gldt-" + keyChars[:20], "gldt-FAKE"},
+	{"glrt-" + keyChars[:20], "glrt-FAKE"},
+	{"glrt-t1_" + keyChars[:44] + ".01.0w1q7x2ab", "glrt-FAKE"},
+	{"glrtr-" + keyChars[:20], "glrtr-FAKE"},
+	{"glcbt-64_" + keyChars[:20], "glcbt-FAKE"},
+	{"glptt-" + keyHex[:40], "glptt-FAKE"},
+	{"glft-" + keyChars[:20], "glft-FAKE"},
+	{"glimt-" + keyChars[:25], "glimt-FAKE"},
+	{"glagent-" + keyChars[:50], "glagent-FAKE"},
+	{"gloas-" + keyChars[:64], "gloas-FAKE"},
+	{"glsoat-" + keyChars[:20], "glsoat-FAKE"},
+	{"glffct-" + keyChars[:20], "glffct-FAKE"},
 }
 
 // A key's placeholder begins as the key does, so that a test key does not
@@ -158,5 +180,18 @@ func TestSecretKind_OldAndBlocked(t *testing.T) {
 	text = "Cookie: PHPSESSID=" + id
 	if sent, err := e.Tokenize(text); err != nil || !strings.Contains(sent, "tok-bearer-") || e.Detokenize(sent) != text {
 		t.Errorf("with the word blocked sent as %q (%v)", sent, err)
+	}
+}
+
+// Text that only begins like a key stays readable.
+func TestKeyKind_NotAKey(t *testing.T) {
+	e := New(openStoreWith(t), DefaultDetectors()...)
+	for _, text := range []string{
+		"glrt-runner", "the glft-table of glpat-", "rzp_test_mode", "whsec_ is the prefix", "whsec_your_webhook_secret_goes_here", "CCIPRJ_NAME",
+		"SK1234567890", "task SK" + strings.ToUpper(keyHex[:32]), "glrt-the-name-of-a-runner-in-prose", "class=\"glwt-panel-header-with-a-long-name\"",
+	} {
+		if sent, err := e.Tokenize(text); err != nil || sent != text {
+			t.Errorf("%q sent as %q (%v)", text, sent, err)
+		}
 	}
 }

@@ -10,10 +10,15 @@ import (
 // the key (a test key, a temporary one). None begins with one before it but
 // the first.
 var keyPrefixes = map[EntityType][]string{
-	EntityAWSKey:       {"AKIA", "ASIA", "AIDA", "AROA", "AIPA", "ANPA", "ANVA", "APKA"},
-	EntityGitHubToken:  {"ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"},
-	EntitySlackToken:   {"xoxb-", "xoxp-", "xoxa-", "xoxr-"},
-	EntityStripeKey:    {"sk_live_", "sk_test_", "rk_live_", "rk_test_"},
+	EntityAWSKey:      {"AKIA", "ASIA", "AIDA", "AROA", "AIPA", "ANPA", "ANVA", "APKA"},
+	EntityGitHubToken: {"ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"},
+	EntitySlackToken:  {"xoxb-", "xoxp-", "xoxa-", "xoxr-"},
+	EntityStripeKey:   {"sk_live_", "sk_test_", "rk_live_", "rk_test_", "whsec_"},
+	EntityRazorpay:    {"rzp_live_", "rzp_test_"},
+	EntityCircleCI:    {"CCIPAT_", "CCIPRJ_"},
+	EntityTwilioSID:   {"AC", "SK"},
+	EntityGitLabToken: {"glpat-", "gldt-", "glrt-", "glrtr-", "glcbt-", "gljsrt-", "glptt-", "glft-", "glimt-", "glagent-", "gloas-",
+		"glwt-", "glsoat-", "glffct-", "glhcat-"},
 	EntityDigitalOcean: {"dop_v1_", "doo_v1_", "dor_v1_"},
 	EntityDockerHub:    {"dckr_pat_", "dckr_oat_"},
 	EntityVault:        {"hvs.", "hvb."},

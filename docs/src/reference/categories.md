@@ -41,7 +41,7 @@ the same source. This page is that list, grouped.
 
 | Category | Detects |
 |---|---|
-| `cicd.circleci` | CircleCI API tokens. |
+| `cicd.circleci` | CircleCI API tokens, personal and project. |
 | `cicd.snyk` | Snyk API tokens. |
 | `cicd.terraform` | Terraform Cloud/Enterprise API tokens. |
 | `cicd.vault` | HashiCorp Vault tokens. |
@@ -70,7 +70,7 @@ the same source. This page is that list, grouped.
 | Category | Detects |
 |---|---|
 | `comms.sendgrid` | SendGrid API keys. |
-| `comms.twilio` | Twilio account SIDs. |
+| `comms.twilio` | Twilio account SIDs and API key SIDs. |
 
 ### `contact`
 
@@ -120,8 +120,8 @@ the same source. This page is that list, grouped.
 
 | Category | Detects |
 |---|---|
-| `payments.razorpay` | Razorpay API keys. |
-| `payments.stripe` | Stripe API keys. |
+| `payments.razorpay` | Razorpay API keys, live and test. |
+| `payments.stripe` | Stripe API keys, live and test, and webhook signing secrets (whsec_). |
 
 ### `secrets`
 
@@ -149,7 +149,7 @@ the same source. This page is that list, grouped.
 |---|---|
 | `vcs.bitbucket` | Bitbucket app passwords/tokens. |
 | `vcs.github` | GitHub personal access / OAuth tokens. |
-| `vcs.gitlab` | GitLab personal access tokens. |
+| `vcs.gitlab` | GitLab tokens: personal, project and group access tokens, and deploy, runner, CI job, trigger and other tokens. |
 
 ### `windows_ad`
 

@@ -3522,9 +3522,25 @@ var githubTokenRe = regexp.MustCompile(`\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[a-
 
 var githubTokenDetector = wholeMatchDetector{githubTokenRe, tokenstore.EntityGitHubToken, tokenstore.TokenGitHubPrefix}
 
-var gitlabTokenRe = regexp.MustCompile(`\bglpat-[a-zA-Z0-9\-=_]{20,22}\b`)
+// gitlabTokenRe matches a GitLab token of any type: a personal, project or
+// group access token (glpat-), a deploy token (gldt-), a runner's (glrt-), a
+// trigger token (glptt-) and the others of GitLab's token overview. A newer one
+// is longer and ends in its version and checksum, behind a dot.
+var gitlabTokenRe = regexp.MustCompile(`\bgl(?:pat|dt|rtr?|cbt|jsrt|ptt|ft|imt|agent|oas|wt|soat|ffct|hcat)-[a-zA-Z0-9\-=_]{20,300}(?:\.[0-9a-z]{2}\.?[0-9a-z]{7})?\b`)
 
-var gitlabTokenDetector = wholeMatchDetector{gitlabTokenRe, tokenstore.EntityGitLabToken, tokenstore.TokenGitLabPrefix}
+var gitlabTokenDetector = gitlabDetector{wholeMatchDetector{gitlabTokenRe, tokenstore.EntityGitLabToken, tokenstore.TokenGitLabPrefix}}
+
+type gitlabDetector struct{ wholeMatchDetector }
+
+// Detect leaves out names in small letters ("glrt-the-build-runner"), which
+// a random token never is, but for glpat-.
+func (d gitlabDetector) Detect(text string) ([]Detection, error) {
+	dets, err := d.wholeMatchDetector.Detect(text)
+	return slices.DeleteFunc(dets, func(d Detection) bool {
+		val := text[d.Start:d.End]
+		return !strings.HasPrefix(val, "glpat-") && !strings.ContainsAny(val, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+	}), err
+}
 
 // slackTokenRe covers all four Slack token sub-types (xoxb/xoxp/xoxa/
 // xoxr: bot/user/workspace-access/workspace-refresh) in one pattern,
@@ -3563,7 +3579,8 @@ var slackWebhookDetector = wholeMatchDetector{slackWebhookRe, tokenstore.EntityS
 // .env/config dumps at least as often as live ones since they're
 // handled less carefully: a real Stripe account credential either way,
 // just scoped to Stripe's test environment instead of production.
-var stripeKeyRe = regexp.MustCompile(`\b[rs]k_(?:live|test)_[a-zA-Z0-9]{20,247}\b`)
+// whsec_ is the secret a webhook is signed with, at Stripe and others.
+var stripeKeyRe = regexp.MustCompile(`\b(?:[rs]k_(?:live|test)_[a-zA-Z0-9]{20,247}|whsec_[a-zA-Z0-9]{32,100})\b`)
 
 var stripeKeyDetector = wholeMatchDetector{stripeKeyRe, tokenstore.EntityStripeKey, tokenstore.TokenStripePrefix}
 
@@ -3584,7 +3601,8 @@ var npmTokenDetector = wholeMatchDetector{npmTokenRe, tokenstore.EntityNPMToken,
 // blob-ish string, any random hex blob constantly present in pentest
 // output) and would be a real false-positive-flood risk. The SID alone,
 // with its "AC" prefix and fixed length, is distinctive enough to keep.
-var twilioSIDRe = regexp.MustCompile(`\bAC[0-9a-f]{32}\b`)
+// So is "SK", an API key's.
+var twilioSIDRe = regexp.MustCompile(`\b(?:AC|SK)[0-9a-f]{32}\b`)
 
 var twilioSIDDetector = wholeMatchDetector{twilioSIDRe, tokenstore.EntityTwilioSID, tokenstore.TokenTwilioSIDPrefix}
 
@@ -3677,7 +3695,7 @@ var dockerHubRe = regexp.MustCompile(`\b(?:dckr_pat_[a-zA-Z0-9_-]{27}|dckr_oat_[
 
 var dockerHubDetector = wholeMatchDetector{dockerHubRe, tokenstore.EntityDockerHub, tokenstore.TokenDockerHubPrefix}
 
-var circleCIRe = regexp.MustCompile(`\bCCIPAT_[a-zA-Z0-9]{22}_[a-fA-F0-9]{40}\b`)
+var circleCIRe = regexp.MustCompile(`\bCCIP(?:AT|RJ)_[a-zA-Z0-9]{22}_[a-fA-F0-9]{40}\b`)
 
 var circleCIDetector = wholeMatchDetector{circleCIRe, tokenstore.EntityCircleCI, tokenstore.TokenCircleCIPrefix}
 
@@ -3723,12 +3741,12 @@ var anthropicKeyRe = regexp.MustCompile(`\bsk-ant-(?:admin01|api03)-[\w-]{93}AA\
 
 var anthropicKeyDetector = wholeMatchDetector{anthropicKeyRe, tokenstore.EntityAnthropicKey, tokenstore.TokenAnthropicPrefix}
 
-// razorpayRe matches only the key ID (rzp_live_...), not a paired
+// razorpayRe matches only the key ID (rzp_live_..., rzp_test_...), not a paired
 // "secret" pattern: a generic 24-char alnum secret (like Twilio's
 // generic auth-token half) is indistinguishable from any other 24-char
 // alnum string and would be a false-positive-flood risk on its own, so
 // it's deliberately left out here.
-var razorpayRe = regexp.MustCompile(`(?i)\brzp_live_[A-Za-z0-9]{14}\b`)
+var razorpayRe = regexp.MustCompile(`(?i)\brzp_(?:live|test)_[A-Za-z0-9]{14}\b`)
 
 var razorpayDetector = wholeMatchDetector{razorpayRe, tokenstore.EntityRazorpay, tokenstore.TokenRazorpayPrefix}
 
@@ -3775,7 +3793,7 @@ var vendorKeyPatterns = []struct {
 type vendorKeyDetector struct{}
 
 // ownKeyDetectors have a type each for the key of one vendor.
-var ownKeyDetectors = []wholeMatchDetector{githubTokenDetector, gitlabTokenDetector, slackTokenDetector, stripeKeyDetector, googleAPIKeyDetector,
+var ownKeyDetectors = []wholeMatchDetector{githubTokenDetector, gitlabTokenDetector.wholeMatchDetector, slackTokenDetector, stripeKeyDetector, googleAPIKeyDetector,
 	npmTokenDetector, twilioSIDDetector, sendGridKeyDetector, digitalOceanDetector, cloudflareDetector, artifactoryDetector, dockerHubDetector,
 	circleCIDetector, terraformDetector, vaultDetector, openAIDetector, anthropicKeyDetector, razorpayDetector}
 
