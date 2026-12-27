@@ -7,12 +7,13 @@ import (
 	"github.com/CSPF-Founder/redactproxy/internal/rules"
 )
 
-// The customer's names say client in their placeholder, in both forms. A
+// The company's names say company in their placeholder, in both forms. A
 // name the label would give away has none.
-func TestWizard_LabelsClientNames(t *testing.T) {
+func TestWizard_LabelsCompanyNames(t *testing.T) {
 	l := newLabelTest(t)
-	out := wizardRun(t, l, "Acme Bank\nZorblax\nClient Services Ltd\n\nacmebank.com\n\ny\ny\n")
+	out := wizardRun(t, l, "Acme Bank\nZorblax\nBoring Company Ltd\n\nacmebank.com\n\ny\ny\n")
 	for _, want := range []string{
+		"Company name variations (legal name, abbreviations, product names, one per line, blank line to move on):",
 		"For people's names, addresses or other private text, run:",
 		`redactproxy rules block --engagement label-test --data-dir ` + l.dataDir + ` --label name "Maria Quill"`,
 	} {
@@ -24,12 +25,12 @@ func TestWizard_LabelsClientNames(t *testing.T) {
 	for _, e := range l.config().Block {
 		got[e.Value] = e.Label
 	}
-	for value, label := range map[string]string{"Acme Bank": "client", "AcmeBank": "client", "Zorblax": "client", "Client Services Ltd": "", "acmebank.com": ""} {
+	for value, label := range map[string]string{"Acme Bank": "company", "AcmeBank": "company", "Zorblax": "company", "Boring Company Ltd": "", "acmebank.com": ""} {
 		if g, ok := got[value]; !ok || g != label {
 			t.Errorf("%q has the label %q (in the list: %v), not %q", value, g, ok, label)
 		}
 	}
-	if sent, _ := l.request("Acme Bank, AcmeBank"); strings.Count(sent, "tok-blocked-client-") != 2 {
+	if sent, _ := l.request("Acme Bank, AcmeBank"); strings.Count(sent, "tok-blocked-company-") != 2 {
 		t.Errorf("sent as %q", sent)
 	}
 }
@@ -60,7 +61,7 @@ func TestWizard_KeepsOldEntries(t *testing.T) {
 		t.Errorf("%+v", block)
 	}
 	for _, e := range block[2:] {
-		if e.Label != "client" {
+		if e.Label != "company" {
 			t.Errorf("%+v", e)
 		}
 	}

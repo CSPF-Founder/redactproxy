@@ -101,7 +101,7 @@ match the one you start the proxy with. It needs a host and a port from
 
 Interactive setup. In order, it:
 
-1. collects customer names and domains;
+1. collects company names and domains;
 2. asks which agent you will run: Claude Code, OpenCode, both, or
    another;
 3. asks whether to block file attachments and images, and for anything

@@ -30,7 +30,7 @@ The full list is in [Detector categories](../reference/categories.md).
 
 ## Scope
 
-Add client names with `rules block` before you start. A name has no shape
+Add company names with `rules block` before you start. A name has no shape
 to detect.
 
 It is **not** a data loss prevention system, a network control, or a
@@ -163,7 +163,7 @@ On 16 sample pentest reports published by security companies, version
 
 - **all 404 IP addresses**
 - **all 50 domains and hosts**
-- **all 25 forms of the blocked client names**
+- **all 25 forms of the blocked company names**
 - **all 56 email addresses**
 - **all 58 MAC addresses**
 
@@ -180,7 +180,7 @@ exactly, or with only letter case changed.
 | password | 7 | 3 | 4 |
 | password hash | 4 | 2 | 2 |
 | API key or token | 1 | 0 | 1 |
-| client name | 25 | 25 | 0 |
+| company name | 25 | 25 | 0 |
 | **Total** | 631 | 622 | 9 |
 
 The values left were passwords without a label, and values partly blanked

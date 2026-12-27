@@ -38,7 +38,7 @@ one organization, and that the login worked.
 
 - **Proven on real reports:** on 16 public sample pentest reports,
   version 1.0.1 hid all 404 IP addresses, all 50 domains and hosts, all
-  56 email addresses and all 25 forms of the blocked client names: 622 of
+  56 email addresses and all 25 forms of the blocked company names: 622 of
   631 values in total ([results](https://cspf-founder.github.io/redactproxy/security/threat-model.html#results))
 - **Two-way:** commands run against the real targets, because real values
   are put back before a tool runs
@@ -93,7 +93,7 @@ and restricts no tools. It listens on your own machine only.
   social security numbers
 - Sensitive data inside base64, such as Kubernetes secrets, Terraform state
   and PowerShell commands
-- Client names and codenames you add with `rules block`
+- Company names and codenames you add with `rules block`
 - PDFs, images, video and audio are blocked by default
 
 It works with Claude Code, OpenCode and other agents on the Anthropic
@@ -134,7 +134,7 @@ cd /path/to/your/engagement-folder
 redactproxy wizard --engagement eng-2026-014
 ```
 
-The wizard first collects the client names and domains you always want
+The wizard first collects the company names and domains you always want
 redacted. Then it asks which agent you will run (Claude Code, OpenCode,
 both, or another), whether to block attachments and images (both blocked
 by default, since their contents can't be redacted), whether to check
@@ -162,7 +162,7 @@ goes through each step, also without the wizard.
 
 ## Before you start
 
-- Add client names and codenames with `rules block`, so the proxy knows
+- Add company names and codenames with `rules block`, so the proxy knows
   them.
 - Add client domains on endings that are also file types (`.ai`, `.sh`,
   `.do`) with `rules block --domain`.

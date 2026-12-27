@@ -19,7 +19,7 @@ import (
 	"github.com/CSPF-Founder/redactproxy/internal/rules"
 )
 
-// runWizard interactively collects customer name variations and domains
+// runWizard interactively collects company name variations and domains
 // for one engagement and adds them to its block list with high
 // confidence: i.e. always redact these, not just "if a built-in
 // detector happens to recognize the shape". It's a normal separate
@@ -97,12 +97,12 @@ func runWizard(args []string) error {
 	// Distinct notes per prompt (not one shared "wizard <date>") so a
 	// saved entry's origin and kind stay legible in `rules show` months
 	// later without having to guess whether e.g. "XyzExampleCorp" was typed as
-	// a customer-name variant or a domain.
+	// a company-name variant or a domain.
 	var newEntries []rules.Entry
 	total := 0
-	total += promptLines(reader, "Customer name variations (legal name, abbreviations, product names, one per line, blank line to move on):", "wizard "+dateStr+", customer name", false, &newEntries)
+	total += promptLines(reader, "Company name variations (legal name, abbreviations, product names, one per line, blank line to move on):", "wizard "+dateStr+", company name", false, &newEntries)
 	for i := range newEntries {
-		newEntries[i].Label = clientLabel
+		newEntries[i].Label = companyLabel
 	}
 	fmt.Println("For people's names, addresses or other private text, run:")
 	fmt.Printf("  %s --label name \"Maria Quill\"\n\n", withOptions("redactproxy rules block --engagement "+shellWord(engagement), defaultListenAddr, *dataDir))
@@ -363,7 +363,7 @@ func offerMediaSettings(r *bufio.Reader, path string, client clientChoice) (m me
 	}
 	fmt.Println()
 	fmt.Println("File attachments (PDFs and other files) and images can't be redacted: the")
-	fmt.Println("proxy can't read inside them, so a client name in a PDF or a screenshot")
+	fmt.Println("proxy can't read inside them, so a company name in a PDF or a screenshot")
 	fmt.Println("reaches the provider. Titles, file names and plain-text documents are")
 	fmt.Println("redacted either way. Blocking one refuses any request that carries it.")
 	m.attachments = pick(promptYesNo(r, "Block file attachments?", rules.MediaBlocked(cfg.Attachments)))
@@ -1493,11 +1493,11 @@ func promptLines(r *bufio.Reader, prompt, note string, isDomain bool, entries *[
 	return n
 }
 
-// clientLabel is the label of the customer's names; see rules.Entry.Label.
-const clientLabel = "client"
+// companyLabel is the label of the company's names; see rules.Entry.Label.
+const companyLabel = "company"
 
 // dropUnfitLabels takes the label from each of entries whose value it would
-// give away ("Client Services Ltd"), and from all if a block entry hides it.
+// give away ("Boring Company Ltd"), and from all if a block entry hides it.
 func dropUnfitLabels(entries, existing []rules.Entry) {
 	all := append(append([]rules.Entry(nil), existing...), entries...)
 	for i, e := range entries {

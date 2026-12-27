@@ -218,7 +218,7 @@ Then start a fresh session. See
 
 First establish which kind of gap it is:
 
-- **No detectable shape** (a client name, a codename, a project name):
+- **No detectable shape** (a company name, a codename, a project name):
   expected. Add it with `rules block`.
 - **Encoded** as hex, an `xxd` dump, compressed data, or base64 inside
   base64: expected. Decode locally first. Base64 itself is checked; see

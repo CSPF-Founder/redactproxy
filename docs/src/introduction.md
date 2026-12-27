@@ -42,7 +42,7 @@ machine you run it on.
 - API keys for 25+ vendors, tokens, private keys, passwords and hashes
 - Sensitive data inside base64, such as Kubernetes secrets, Terraform state
   and PowerShell commands
-- Client names and codenames you add with `rules block`
+- Company names and codenames you add with `rules block`
 - PDFs, images, video and audio are blocked by default
 
 What is covered, and what to handle yourself, is in

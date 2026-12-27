@@ -135,7 +135,7 @@ members in code (`self.org_id`), so there it is redacted once the domain
 has been seen elsewhere. So is one with a `-` behind it
 (`acmebank.com-backup.sql`).
 
-At providers such as SharePoint, Slack and Microsoft 365 the client's name
+At providers such as SharePoint, Slack and Microsoft 365 the company's name
 is in the address (`acmebank.sharepoint.com`). It is redacted once
 `acmebank.com`, or another ending, has been seen, and from then on also
 where it stands on its own. Everyday words and names under four letters
@@ -245,7 +245,7 @@ Claude Code sends the path in more than one place:
 
 The wizard warns about such a folder when you set up, and the proxy at
 startup and on every rule reload. For a folder set up only for OpenCode
-on Chat Completions it is a note. Even there, only a client name you
+on Chat Completions it is a note. Even there, only a company name you
 added as a rule is redacted, and Claude Code run in the same folder later
 would send it.
 

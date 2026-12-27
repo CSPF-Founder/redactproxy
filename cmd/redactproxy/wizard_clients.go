@@ -170,7 +170,7 @@ func offerOpenCodeAPI(r *bufio.Reader) (messages bool) {
 func printMessagesSystemWarning(agent string) {
 	fmt.Printf("WARNING: with the Messages API, %s's system prompt is checked but not\n", agent)
 	fmt.Println("rewritten. OpenCode puts the working directory and the whole AGENTS.md there, so")
-	fmt.Println("a client name in either gets the request refused (or sent, if the proxy runs with")
+	fmt.Println("a company name in either gets the request refused (or sent, if the proxy runs with")
 	fmt.Println("--allow-unscanned-system). On Chat Completions it is redacted like everything else.")
 }
 
@@ -364,7 +364,7 @@ func printOpenCodeClaudeNotes() {
 	fmt.Println("opencode.json to use others.")
 	fmt.Println("WARNING: with Claude, OpenCode uses the Messages API, whose system prompt is")
 	fmt.Println("checked but not rewritten. OpenCode puts the working directory and the whole")
-	fmt.Println("AGENTS.md there, so keep client names out of both: a request with one is refused")
+	fmt.Println("AGENTS.md there, so keep company names out of both: a request with one is refused")
 	fmt.Println("(or sent, if the proxy runs with --allow-unscanned-system).")
 }
 

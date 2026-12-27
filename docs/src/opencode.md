@@ -185,7 +185,7 @@ OpenCode puts more there: the working directory and the whole
 `AGENTS.md` (and any other instruction files you configured). On the
 Messages API the proxy does not redact any of that. It checks it, and
 refuses a request whose system prompt holds something it would redact, so
-a blocked client name in `AGENTS.md` or the folder path stops OpenCode
+a blocked company name in `AGENTS.md` or the folder path stops OpenCode
 with an error until you remove it. To send such requests anyway, start
 the proxy with `--allow-unscanned-system`. On Chat Completions the system
 prompt is an ordinary message and is redacted like everything else.
@@ -193,7 +193,7 @@ prompt is an ordinary message and is redacted like everything else.
 So the wizard recommends Chat Completions and warns when you choose the
 Messages API, and the proxy warns at startup in a folder whose OpenCode
 uses it. OpenCode's Claude provider uses the Messages API; with
-Claude the warning says to keep client names out of `AGENTS.md`
+Claude the warning says to keep company names out of `AGENTS.md`
 and the folder path instead. See
 [Coverage and limits](./security/gaps.md#the-messages-api-system-prompt).
 
@@ -213,7 +213,7 @@ in the engagement folder's `AGENTS.md`, not the user-level
 the machine.
 
 On the Messages API this file is part of the system prompt. OpenCode's
-request is refused if the proxy finds sensitive data there, so keep client
+request is refused if the proxy finds sensitive data there, so keep company
 names out of it.
 
 ## Starting OpenCode
@@ -267,7 +267,7 @@ The file is readable by you only; keep it out of version control. Edit
 
 Claude has only the Messages API, so
 [the system prompt gap](#the-messages-api-leaves-the-system-prompt-alone) applies:
-keep client names out of `AGENTS.md` and out of the folder path.
+keep company names out of `AGENTS.md` and out of the folder path.
 
 ## Other providers
 

@@ -52,7 +52,7 @@ not match nothing, though: add the joined form a multi-word name takes
 in file names, bucket names and accounts as an entry of its own, such as
 `AcmeCorp` next to `Acme Corp`. The wizard offers it, and `rules block`
 prints the command. This is what you
-use for everything with no detectable shape: client names, trading
+use for everything with no detectable shape: company names, trading
 names, product names, internal codenames, project names.
 
 Add a note so the entry is still legible months later:
@@ -64,7 +64,7 @@ redactproxy rules block --note "acquired subsidiary" "XYZAnotherCorp"
 Or use a regex:
 
 ```bash
-redactproxy rules block --regex --note "customer VPN range" '10\.42\.\d+\.\d+'
+redactproxy rules block --regex --note "office VPN range" '10\.42\.\d+\.\d+'
 ```
 
 A regex is used exactly as written, so it is **case-sensitive** unless
@@ -82,7 +82,7 @@ redactproxy rules block --label address "12 Harbor Lane"
 The model then sees `tok-blocked-name-<hex>` and
 `tok-blocked-address-<hex>`, so it knows which one is a person. The label is
 sent to the provider; a note is not. The names you type in the wizard get
-the label `client`.
+the label `company`.
 
 The same command adds or changes the label of a value that is in the list
 already. A value that has a placeholder keeps it, and the command prints the

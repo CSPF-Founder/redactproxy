@@ -29,7 +29,7 @@ The wizard is a normal, separate invocation of the binary. It doesn't
 need a running proxy, and you can re-run it at any time, including
 mid-session against an engagement whose proxy is already up.
 
-### 1. Customer name variations
+### 1. Company name variations
 
 Names have no detectable shape, so nothing finds them automatically.
 This is where you list them: the legal name, the trading name,
@@ -37,7 +37,7 @@ abbreviations, product names, internal codenames. One per line, blank
 line to move on.
 
 ```text
-Customer name variations (legal name, abbreviations, product names, one per line, blank line to move on):
+Company name variations (legal name, abbreviations, product names, one per line, blank line to move on):
 > XYZCorp
 > XYZ Corporation
 >
@@ -95,7 +95,7 @@ as at the top of this page.
 
 ```text
 File attachments (PDFs and other files) and images can't be redacted: the
-proxy can't read inside them, so a client name in a PDF or a screenshot
+proxy can't read inside them, so a company name in a PDF or a screenshot
 reaches the provider. Titles, file names and plain-text documents are
 redacted either way. Blocking one refuses any request that carries it.
 Block file attachments? [Y/n]

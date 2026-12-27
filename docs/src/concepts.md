@@ -82,7 +82,7 @@ in it:
 - `github.com` is untouched, because it's on the built-in allowlist.
 - **`xyzcorp` in the GitHub URL path is untouched**, because a
   company name in a path has no detectable shape. That is exactly what
-  the wizard's "Customer name variations" prompt is for, and the reason
+  the wizard's "Company name variations" prompt is for, and the reason
   it's the first question it asks.
 
 ## Stability
@@ -276,7 +276,7 @@ detector is a pattern plus a validation step, and the full set is in
 What follows from that:
 
 - **Shapes get caught, prose does not.** An IP, an email, an API key, a
-  domain: caught. A client's name, a codename, a project name: not
+  domain: caught. A company's name, a codename, a project name: not
   caught, because there is no shape to match. That is what
   [rules](./rules.md) are for, and why the wizard asks for names first.
 - **Base64 is decoded and checked.** If the text inside holds sensitive

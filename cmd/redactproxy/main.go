@@ -145,7 +145,7 @@ another agent on the Anthropic Messages or OpenAI Chat Completions API) and its 
 
 Usage:
   redactproxy [flags]              start the proxy (flags listed below)
-  redactproxy wizard [flags]       interactively set up an engagement (customer names/domains,
+  redactproxy wizard [flags]       interactively set up an engagement (company names/domains,
                                     media settings, provider, the agent's settings and
                                     placeholder note); start here
   redactproxy rules <subcommand>   show|validate|enable|disable|block|allow|remove, and
@@ -592,7 +592,7 @@ func runProxy(args []string) error {
 			}
 			if slices.Equal(ids, []string{openCodeAnthropicProvider}) {
 				// Claude has no Chat Completions API to switch to.
-				fmt.Fprintln(os.Stderr, "Keep client names out of AGENTS.md and the folder path.")
+				fmt.Fprintln(os.Stderr, "Keep company names out of AGENTS.md and the folder path.")
 			} else {
 				fmt.Fprintln(os.Stderr, "To have it redacted, run `redactproxy wizard` here and choose Chat Completions.")
 			}

@@ -19,7 +19,7 @@ addresses; see the
 - Windows logins (`ACMEBANK\jdoe`), payment cards, IBANs and labelled US
   social security numbers
 - Sensitive data inside base64
-- Client names and codenames you add with `rules block`
+- Company names and codenames you add with `rules block`
 - PDFs, images, video and audio are blocked by default
 
 Every detector is listed in
@@ -29,7 +29,7 @@ Every detector is listed in
 
 | Do this | More |
 |---|---|
-| Add every client name with `rules block` | [Names](#names-and-prose) |
+| Add every company name with `rules block` | [Names](#names-and-prose) |
 | Add client domains on endings such as `.ai` or `.sh` with `rules block --domain` | [Domains](#domains-to-add-yourself) |
 | Name the folder after an engagement code | [Folder name](#your-folder-name) |
 | Keep PDFs, images, video and audio blocked | [Files and media](#attachments-images-video-and-audio) |
@@ -40,7 +40,7 @@ Every detector is listed in
 
 ## Names and prose
 
-Add every client name with `rules block`: the legal name, trading names,
+Add every company name with `rules block`: the legal name, trading names,
 products, codenames, and people if they matter. Names are not found on
 their own, because they have no shape to detect. Spell each one as your
 data does; [some spellings](../reference/detection-details.md#spelling-variants-of-blocked-names)
@@ -68,14 +68,14 @@ OpenCode on the Messages API is refused instead, if the path matches a
 rule. See [each agent](../reference/detection-details.md#the-folder-path-by-agent).
 
 The wizard and the proxy warn when the folder matches one of your block
-entries. They cannot know a client name you have not added.
+entries. They cannot know a company name you have not added.
 
 ## Attachments, images, video and audio
 
 Keep these blocked, and turn them into text on your own machine: a
 converter for PDFs, OCR for screenshots, a local transcription tool for
 recordings. Read the result before the agent does, since a misspelled
-client name no longer matches your block entry.
+company name no longer matches your block entry.
 
 PDFs, images, video and audio cannot be redacted, so they are blocked by
 default. If you allow one, it goes out as it is. To block them again, see
@@ -112,7 +112,7 @@ finds something it would redact elsewhere:
 - **Other agents:** the request is refused, unless you started the proxy
   with `--allow-unscanned-system`.
 
-The check cannot spot a client name that has no block rule. Such a
+The check cannot spot a company name that has no block rule. Such a
 request is sent, whichever agent made it.
 
 OpenCode puts the folder path, the whole `AGENTS.md` and your other

@@ -161,7 +161,7 @@ Examples:
   redactproxy rules disable india_pii.pan
   redactproxy rules block "XyzExampleCorp"
   redactproxy rules block --label name "Maria Quill"
-  redactproxy rules block --regex --note "customer VPN range" '10\.42\.\d+\.\d+'
+  redactproxy rules block --regex --note "office VPN range" '10\.42\.\d+\.\d+'
   redactproxy rules allow "mylab.internal"
   redactproxy rules remove "XyzExampleCorp"`)
 }

@@ -29,8 +29,8 @@ description and, where relevant, its warning. Run
     {
       "value": "XYZCorp",
       "regex": false,
-      "note": "wizard 2026-09-05, customer name",
-      "label": "client"
+      "note": "wizard 2026-09-05, company name",
+      "label": "company"
     },
     {
       "value": "xyzcorp-fixture.internal",
@@ -145,7 +145,7 @@ domain; treating it as an ordinary literal block value instead" value=...
 ### Regex entries
 
 ```json
-{"value": "10\\.42\\.\\d+\\.\\d+", "regex": true, "note": "customer VPN range"}
+{"value": "10\\.42\\.\\d+\\.\\d+", "regex": true, "note": "office VPN range"}
 ```
 
 Go's `regexp` syntax (RE2). Remember JSON string escaping: a regex
