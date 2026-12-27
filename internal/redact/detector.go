@@ -3613,8 +3613,9 @@ var slackWebhookDetector = wholeMatchDetector{slackWebhookRe, tokenstore.EntityS
 // .env/config dumps at least as often as live ones since they're
 // handled less carefully: a real Stripe account credential either way,
 // just scoped to Stripe's test environment instead of production.
-// whsec_ is the secret a webhook is signed with, at Stripe and others.
-var stripeKeyRe = regexp.MustCompile(`\b(?:[rs]k_(?:live|test)_[a-zA-Z0-9]{20,247}|whsec_[a-zA-Z0-9]{32,100})\b`)
+// whsec_ is the secret a webhook is signed with, at Stripe and others; the
+// part behind it can be base64, with "+", "/" and "=".
+var stripeKeyRe = regexp.MustCompile(`\b(?:[rs]k_(?:live|test)_[a-zA-Z0-9]{20,247}\b|whsec_(?:[a-zA-Z0-9+/]{32,100}={1,2}|[a-zA-Z0-9+/]{31,99}(?:[+/]|[a-zA-Z0-9]\b)))`)
 
 var stripeKeyDetector = wholeMatchDetector{stripeKeyRe, tokenstore.EntityStripeKey, tokenstore.TokenStripePrefix}
 
