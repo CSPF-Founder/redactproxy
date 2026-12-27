@@ -340,8 +340,21 @@ func IBANType(country string, n int) EntityType {
 	return EntityType(string(EntityIBAN) + "/" + country + strconv.Itoa(n))
 }
 
-// sized returns the token shape of a CardType or an IBANType.
+// LabelledType is et, EntityCustomBlock or EntityTenant, for a value whose
+// placeholder says what it is: "tok-blocked-name-<hex>" for the label name.
+// Without one the placeholder has none.
+func LabelledType(et EntityType, label string) EntityType { return et + labelSep + EntityType(label) }
+
+const labelSep = "~"
+
+// sized returns the token shape of a CardType, an IBANType or a LabelledType.
 func (et EntityType) sized() (shape func() string, base EntityType, ok bool) {
+	if base, label, found := strings.Cut(string(et), labelSep); found {
+		if label != "" {
+			label += "-"
+		}
+		return func() string { return TokenCustomBlockPrefix + label + randomHex(6) }, EntityType(base), true
+	}
 	if s, found := strings.CutPrefix(string(et), string(EntityCard)+"/"); found {
 		if n, err := strconv.Atoi(s); err == nil && n > 8 {
 			return func() string { return TokenCardPrefix + randomDigits(n-4) }, EntityCard, true

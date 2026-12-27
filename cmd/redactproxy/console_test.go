@@ -257,6 +257,7 @@ func TestConsoleRules_FlagIsRefusedNotSavedAsText(t *testing.T) {
 	for _, line := range [][]string{
 		{"block", "--regex", "Foo"},
 		{"block", "--domain", "xyz.internal"},
+		{"block", "--label", "name", "Maria Quill"},
 		{"allow", "-note=x", "y"},
 		{"block", "--regex=Foo"},
 		{"block", "Foo", "--regex"},

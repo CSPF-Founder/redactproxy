@@ -30,6 +30,10 @@ func damaged(path string, cause any) error {
 // bus error, on some kinds of damage: a file that was cut off, or a page
 // that is something else. Both are turned into an error here.
 func openFile(path string) (db *bolt.DB, err error) {
+	return openFileWith(path, &bolt.Options{Timeout: 5 * time.Second})
+}
+
+func openFileWith(path string, options *bolt.Options) (db *bolt.DB, err error) {
 	info, statErr := os.Stat(path)
 	exists := statErr == nil && info.Mode().IsRegular()
 	if exists {
@@ -44,7 +48,7 @@ func openFile(path string) (db *bolt.DB, err error) {
 			}
 		}()
 	}
-	db, err = bolt.Open(path, 0o600, &bolt.Options{Timeout: 5 * time.Second})
+	db, err = bolt.Open(path, 0o600, options)
 	if err != nil {
 		for _, bad := range []error{bolterrors.ErrInvalid, bolterrors.ErrChecksum, bolterrors.ErrVersionMismatch, io.ErrUnexpectedEOF} {
 			if exists && errors.Is(err, bad) {

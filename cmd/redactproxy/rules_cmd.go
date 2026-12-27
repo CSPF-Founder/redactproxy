@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"flag"
 	"fmt"
 	"io"
 	"net/netip"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/CSPF-Founder/redactproxy/internal/redact"
 	"github.com/CSPF-Founder/redactproxy/internal/rules"
+	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
 )
 
 // warnDroppedCategories prints a one-line stderr notice for every
@@ -99,8 +101,8 @@ func printRulesUsage() {
 already-running proxy for the same engagement within a couple of seconds, with
 no restart needed, since rules.json isn't lock-held the way tokens.db is. The
 same commands also work typed directly into a running proxy's own console,
-where block and allow take a plain literal value only (no --regex, --domain
-or --note).
+where block and allow take a plain literal value only (no --regex, --domain,
+--label or --note).
 
 There are two kinds of thing you can name here. They're always separate
 commands, never guessed from the argument, since guessing wrong would
@@ -113,12 +115,16 @@ silently do the wrong thing:
       a bare prefix ("cloud") switches every subcategory under it.
 
   A VALUE: a literal string or (--regex) pattern you add by hand.
-    redactproxy rules block  [--engagement NAME] [--data-dir DIR] [--regex] [--domain] [--note "..."] <value>
+    redactproxy rules block  [--engagement NAME] [--data-dir DIR] [--regex] [--domain] [--label WORD] [--note "..."] <value>
       always redact this: matches ANY text CONTAINING it (case-insensitive
       substring), so "XyzExampleCorp" also catches "XyzExampleCorporation".
       A --regex value is used as written: case-sensitive unless it starts
       with (?i). --domain treats the value as a base domain, so its subdomains, emails
       and URLs get domain-shaped placeholders too.
+      --label says what the value is, in 2 to 20 letters: with "--label name"
+      its placeholder is tok-blocked-name-<hex>, so the model knows it is a
+      name. The label is sent to the provider, the note is not. On a value
+      that is in the list already, it adds or changes the label.
     redactproxy rules allow  [--engagement NAME] [--data-dir DIR] [--regex] [--note "..."] <value>
       never redact this: matches ONLY this EXACT value (case-insensitive),
       deliberately narrower than block since this reduces protection. A
@@ -154,6 +160,7 @@ existing pair like that.
 Examples:
   redactproxy rules disable india_pii.pan
   redactproxy rules block "XyzExampleCorp"
+  redactproxy rules block --label name "Maria Quill"
   redactproxy rules block --regex --note "customer VPN range" '10\.42\.\d+\.\d+'
   redactproxy rules allow "mylab.internal"
   redactproxy rules remove "XyzExampleCorp"`)
@@ -314,6 +321,9 @@ func printEntries(label string, entries, opposite []rules.Entry, canBeShadowedBy
 			kind = "regex"
 		}
 		line := fmt.Sprintf("  - [%s] %q", kind, e.Value)
+		if e.Label != "" {
+			line += "  label: " + strings.ToLower(e.Label)
+		}
 		if e.Note != "" {
 			line += fmt.Sprintf("  (%s)", e.Note)
 		}
@@ -348,6 +358,15 @@ func rulesValidate(args []string) error {
 		if !known[name] {
 			fmt.Printf("WARNING: %q is not a known category or category.subcategory; it will be removed the next time this file is written\n", name)
 			unknown++
+		}
+	}
+
+	for _, e := range cfg.Block {
+		if e.Label == "" {
+			continue
+		}
+		if i := slices.IndexFunc(cfg.Block, func(other rules.Entry) bool { return rules.LabelMatches(strings.ToLower(e.Label), other) }); i >= 0 {
+			fmt.Printf("WARNING: the label %q of %q is not used, since the block entry %q hides that word\n", e.Label, e.Value, cfg.Block[i].Value)
 		}
 	}
 
@@ -466,10 +485,23 @@ func rulesAdd(args []string, allow bool) error {
 	}
 	isDomain := ef.fs.Bool("domain", false, domainHelp+" is a domain, so it gets the same structure-preserving token treatment as any domain this tool finds on its own, everywhere it appears (subdomains, emails, URLs included), not just this exact literal text. Pass the BASE domain only (no \"www.\", no subdomain)")
 	note := ef.fs.String("note", "", "optional note explaining why this entry exists")
+	labelHelp := "a word of 2 to 20 letters a-z that says what the value is, such as name, address or zipcode. The placeholder shows it (tok-blocked-name-<hex>), so it is sent to the provider; the note is not. Adds or changes the label of a value that is in the list already"
+	if allow {
+		labelHelp = "not for allow entries, and refused here"
+	}
+	label := ef.fs.String("label", "", labelHelp)
 	force := ef.fs.Bool("force", false, "add a block value of one or two characters without asking; it also matches inside other words")
-	_, path, err := ef.parse(args, rulesPathFor)
+	engagement, path, err := ef.parse(args, rulesPathFor)
 	if err != nil {
 		return err
+	}
+	labelled := false
+	ef.fs.Visit(func(f *flag.Flag) { labelled = labelled || f.Name == "label" })
+	switch {
+	case labelled && allow:
+		return fmt.Errorf("--label is for block entries only: an allowed value has no placeholder")
+	case labelled && *isDomain:
+		return fmt.Errorf("--label does not go with --domain: a domain's placeholder has the shape of a domain")
 	}
 	if ef.fs.NArg() != 1 {
 		// Go's flag package stops parsing flags at the first non-flag
@@ -484,7 +516,7 @@ func rulesAdd(args []string, allow bool) error {
 		if allow {
 			return fmt.Errorf("usage: redactproxy rules allow [--regex] [--note \"...\"] <value>; flags must come before the value, e.g. \"rules allow --regex '^mylab\\.internal$'\", not \"rules allow '^mylab\\.internal$' --regex\"")
 		}
-		return fmt.Errorf("usage: redactproxy rules block [--regex] [--domain] [--note \"...\"] <value>; flags must come before the value, e.g. \"rules block --domain widgetcorp.do\", not \"rules block widgetcorp.do --domain\"")
+		return fmt.Errorf("usage: redactproxy rules block [--regex] [--domain] [--label WORD] [--note \"...\"] <value>; flags must come before the value, e.g. \"rules block --domain widgetcorp.do\", not \"rules block widgetcorp.do --domain\"")
 	}
 	if value := ef.fs.Arg(0); !allow && !*isRegex && !*force && isShortValue(value) {
 		if !stdinIsTerminal() {
@@ -507,14 +539,87 @@ func rulesAdd(args []string, allow bool) error {
 		}
 		value = domain
 	}
-	return addRuleValueCore(path, ruleAddRequest{
+	req := ruleAddRequest{
 		Value:    value,
 		Allow:    allow,
 		Regex:    *isRegex,
 		IsDomain: *isDomain,
 		Note:     *note,
-	})
+	}
+	if !labelled {
+		return addRuleValueCore(path, req)
+	}
+	req.Label = strings.ToLower(*label)
+	if err := rules.CheckLabel(req.Label, rules.Entry{Value: value, Regex: *isRegex}); err != nil {
+		return err
+	}
+	if err := addRuleValueCore(path, req); err != nil {
+		return err
+	}
+	dbPath, err := tokensDBPathFor(*ef.dataDir, engagement)
+	if err != nil {
+		return err
+	}
+	command := "redactproxy tokens remove --engagement " + shellWord(engagement)
+	if *ef.dataDir != "" {
+		command += " --data-dir " + shellWord(*ef.dataDir)
+	}
+	return tellKeptPlaceholders(path, dbPath, command, req)
 }
+
+// tellKeptPlaceholders says which spellings of a value that was just given a
+// label have a placeholder without it, and how to give them a new one. A
+// value keeps the placeholder it has: with two for one value, the model
+// would take it for two.
+func tellKeptPlaceholders(path, dbPath, command string, req ruleAddRequest) error {
+	cfg, err := rules.Load(path)
+	if err != nil {
+		return err
+	}
+	entry, found := rules.FindEntry(cfg.Block, req.Value)
+	if !found {
+		return nil // removed again meanwhile
+	}
+	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
+		return nil
+	}
+	entries, err := tokenstore.ReadEntries(dbPath)
+	if tokenstore.IsLockTimeout(err) {
+		fmt.Printf("The proxy is running, so this command could not look whether %q has a placeholder already.\n", req.Value)
+		fmt.Println("A value that has one keeps it. For a new one with the label, type in the proxy's own terminal,")
+		fmt.Printf("for each spelling that \"show\" lists there: remove %s\n", shownValue(req.Value))
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("the label is set, but the token store could not be read: %w", err)
+	}
+	const prefix = tokenstore.TokenCustomBlockPrefix
+	var kept []tokenstore.Entry
+	for _, e := range entries {
+		if strings.HasPrefix(e.Token, prefix) && !strings.HasPrefix(e.Token, prefix+req.Label+"-") && entry.IsWhole(e.Real) {
+			kept = append(kept, e)
+		}
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	fmt.Println("A value that already has a placeholder keeps it:")
+	for _, e := range kept {
+		fmt.Printf("  %s -> %s\n", shownValue(e.Real), e.Token)
+	}
+	fmt.Println("For a new one with the label, stop the proxy and run:")
+	for _, e := range kept {
+		word := e.Token // "tokens remove" takes this too
+		if plainWordsRe.MatchString(e.Real) {
+			word = `"` + e.Real + `"`
+		}
+		fmt.Printf("  %s %s\n", command, word)
+	}
+	return nil
+}
+
+// plainWordsRe matches a value that any shell takes as it is in double quotes.
+var plainWordsRe = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} .,:;/@#&()'_+-]{0,200}$`)
 
 // schemeRe is the start of a URL.
 var schemeRe = regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9+.-]*:)?//`)
@@ -595,13 +700,15 @@ type ruleAddRequest struct {
 	// block entries only, see rules.Entry.IsDomain.
 	IsDomain bool
 	Note     string
+	// Label is for block entries, in small letters and checked.
+	Label string
 }
 
 // addRuleValueCore is rulesAdd's actual work, taking an already-resolved
 // path so the console can call it too; see showRulesCore's doc comment
 // for why this split exists. The console's simplified "block"/"allow"
 // commands leave every optional field zero (no flag parsing there);
-// power-user cases (--regex, --domain, --note) stay on the standalone CLI
+// power-user cases (--regex, --domain, --label, --note) stay on the standalone CLI
 // form.
 func addRuleValueCore(path string, req ruleAddRequest) error {
 	value, allow, isRegex, isDomain := req.Value, req.Allow, req.Regex, req.IsDomain
@@ -612,7 +719,7 @@ func addRuleValueCore(path string, req ruleAddRequest) error {
 	if allow && isDomain {
 		return fmt.Errorf("--domain is for block entries only; an allow entry on a domain already covers the hosts under it, so add it without --domain")
 	}
-	entry := rules.Entry{Value: value, Regex: isRegex, IsDomain: isDomain, Note: req.Note}
+	entry := rules.Entry{Value: value, Regex: isRegex, IsDomain: isDomain, Note: req.Note, Label: req.Label}
 	probe := &rules.Config{Block: []rules.Entry{entry}}
 	if allow {
 		probe = &rules.Config{Allow: []rules.Entry{entry}}
@@ -648,7 +755,14 @@ func addRuleValueCore(path string, req ruleAddRequest) error {
 			sameName, oppositeName = "allow", "block"
 		}
 
-		if _, found := rules.FindEntry(sameList, value); found {
+		if req.Label != "" {
+			if i := slices.IndexFunc(cfg.Block, func(e rules.Entry) bool { return rules.LabelMatches(req.Label, e) }); i >= 0 {
+				return fmt.Errorf("the label %q is sent to the provider, and the block entry %q hides that word. Nothing was changed; use another label", req.Label, cfg.Block[i].Value)
+			}
+		}
+		if i := slices.IndexFunc(sameList, func(e rules.Entry) bool { return strings.EqualFold(e.Value, value) }); i >= 0 && req.Label != "" {
+			return relabel(out, path, cfg, &cfg.Block[i], req.Label)
+		} else if i >= 0 {
 			sayf(out, "%q is already in the %s list, nothing to do\n", value, sameName)
 			return nil
 		}
@@ -669,6 +783,9 @@ func addRuleValueCore(path string, req ruleAddRequest) error {
 			return err
 		}
 		sayf(out, "added to %s list: %q\n", name, value)
+		if req.Label != "" {
+			sayf(out, labelIsSent, req.Label)
+		}
 		sayln(out, "if redactproxy is already running for this engagement, this applies within a couple of seconds, no restart needed")
 		if !allow && !isRegex && isDomain {
 			printDomainBlockAdvice(out, value)
@@ -678,6 +795,30 @@ func addRuleValueCore(path string, req ruleAddRequest) error {
 		}
 		return nil
 	})
+}
+
+const labelIsSent = "its placeholder shows the label %q, so the label is sent to the provider (a note is not)\n"
+
+// relabel gives e, an entry of cfg's block list, the label.
+func relabel(out io.Writer, path string, cfg *rules.Config, e *rules.Entry, label string) error {
+	if e.IsDomain {
+		return fmt.Errorf("%q is in the block list as a domain, which takes no label: its placeholder has the shape of a domain", e.Value)
+	}
+	if err := rules.CheckLabel(label, *e); err != nil {
+		return err
+	}
+	if strings.EqualFold(e.Label, label) {
+		sayf(out, "%q already has the label %q, nothing to do\n", e.Value, label)
+		return nil
+	}
+	e.Label = label
+	if err := cfg.Save(path); err != nil {
+		return err
+	}
+	sayf(out, "%q is in the block list already; it now has the label %q\n", e.Value, label)
+	sayf(out, labelIsSent, label)
+	sayln(out, "if redactproxy is already running for this engagement, this applies within a couple of seconds, no restart needed")
+	return nil
 }
 
 // printDomainBlockAdvice tells the operator what actually happens when a

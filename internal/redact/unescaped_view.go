@@ -175,7 +175,9 @@ func (e *Engine) viewDetections(text string, found scanned) []Detection {
 			if d.Format != nil || len(d.Lookups) != 1 || d.Lookups[0].Real != view[d.Start:d.End] {
 				continue
 			}
-			d.Lookups = []lookup{{Real: written, Type: d.Lookups[0].Type}}
+			lk := d.Lookups[0]
+			lk.Real = written
+			d.Lookups = []lookup{lk}
 			if d.need != nil && d.need.address { // or it would have the address's placeholder, and come back without the escape
 				own := *d.need
 				own.address = false

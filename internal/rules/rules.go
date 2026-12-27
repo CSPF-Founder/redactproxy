@@ -53,6 +53,10 @@ type Entry struct {
 	Regex    bool   `json:"regex"`
 	Note     string `json:"note,omitempty"`
 	IsDomain bool   `json:"is_domain,omitempty"`
+	// Label is what the value is ("name", "address"), for block entries that
+	// are no domain. The placeholder shows it, so unlike Note it is sent to
+	// the provider. See CheckLabel.
+	Label string `json:"label,omitempty"`
 }
 
 // CategoryState is one category/subcategory's persisted state, keyed
@@ -281,7 +285,7 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 	if unknown := unknownKeys(data); len(unknown) > 0 {
-		return nil, fmt.Errorf("%s has settings this version does not know: %s. Nothing in them is applied, so check for a typing mistake (the known ones are categories, block, allow, attachments, images, video and audio; an entry has value, regex, note and is_domain). If a newer redactproxy wrote the file, update this one", path, strings.Join(unknown, ", "))
+		return nil, fmt.Errorf("%s has settings this version does not know: %s. Nothing in them is applied, so check for a typing mistake (the known ones are categories, block, allow, attachments, images, video and audio; an entry has value, regex, note, label and is_domain). If a newer redactproxy wrote the file, update this one", path, strings.Join(unknown, ", "))
 	}
 	return &cfg, nil
 }
@@ -309,7 +313,7 @@ func unknownKeys(data []byte) (unknown []string) {
 			var entries []json.RawMessage
 			_ = json.Unmarshal(raw, &entries) // Load has read it
 			for i, e := range entries {
-				check(e, fmt.Sprintf(" in %s entry %d", key, i+1), "value", "regex", "note", "is_domain")
+				check(e, fmt.Sprintf(" in %s entry %d", key, i+1), "value", "regex", "note", "label", "is_domain")
 			}
 		case "categories":
 			var states map[string]json.RawMessage
@@ -417,10 +421,22 @@ func (c *Config) Validate() error {
 				return fmt.Errorf("block[%d] (%q): regex matches the empty string, so it matches everywhere -- every request would fail to redact", i, e.Value)
 			}
 		}
+		if e.Label == "" {
+			continue
+		}
+		if e.IsDomain {
+			return fmt.Errorf("block[%d] (%q): a domain takes no label", i, e.Value)
+		}
+		if err := CheckLabel(strings.ToLower(e.Label), e); err != nil {
+			return fmt.Errorf("block[%d] (%q): %w", i, e.Value, err)
+		}
 	}
 	for i, e := range c.Allow {
 		if strings.TrimSpace(e.Value) == "" {
 			return fmt.Errorf("allow[%d]: empty value", i)
+		}
+		if e.Label != "" {
+			return fmt.Errorf("allow[%d] (%q): only a block entry takes a label", i, e.Value)
 		}
 		if e.Regex {
 			re, err := regexp.Compile(e.Value)
@@ -435,13 +451,65 @@ func (c *Config) Validate() error {
 	return nil
 }
 
+var labelRe = regexp.MustCompile(`^[a-z]{2,20}$`)
+
+// CheckLabel reports what is wrong with label, in small letters, for the
+// block entry e: the placeholder would show the value, or no label.
+func CheckLabel(label string, e Entry) error {
+	if !labelRe.MatchString(label) {
+		return fmt.Errorf("%q is no label: it takes 2 to 20 letters a-z, such as name, address or zipcode", label)
+	}
+	letters := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) {
+				return unicode.ToLower(r)
+			}
+			return -1
+		}, s)
+	}
+	value := strings.ToLower(e.Value)
+	joined := letters(e.Value)
+	if strings.Contains(value, label) || !e.Regex && (strings.Contains(joined, label) || len(joined) > 2 && strings.Contains(label, joined)) || LabelMatches(label, e) {
+		return fmt.Errorf("the label %q gives away the blocked value %q: the label is sent to the provider. Say what the value is, such as name, address or zipcode", label, e.Value)
+	}
+	return nil
+}
+
+// trimmed is e without stray whitespace around a literal value ("Acme\n" from
+// a paste, or a hand-edited rules.json), which would match only with that
+// whitespace, letting the plain name through.
+func (e Entry) trimmed() Entry {
+	if !e.Regex {
+		e.Value = strings.TrimSpace(e.Value)
+	}
+	return e
+}
+
+// LabelMatches reports whether the block entry e would hide label.
+func LabelMatches(label string, e Entry) bool {
+	re, err := compileEntry(e.trimmed(), false)
+	return err == nil && re.MatchString(label)
+}
+
+// IsWhole reports whether the block entry e matches all of value.
+func (e Entry) IsWhole(value string) bool {
+	re, err := compileEntry(e.trimmed(), false)
+	if err != nil {
+		return false
+	}
+	re, err = regexp.Compile(`\A(?:` + re.String() + `)\z`)
+	return err == nil && re.MatchString(value)
+}
+
 // Compiled is the ready-to-use runtime form of a Config: a lookup set
 // for disabled categories, compiled regexes for block/allow, and any
 // block entries an operator marked IsDomain (see ForcedDomains).
 type Compiled struct {
 	Disabled map[string]bool
 	Block    []*regexp.Regexp
-	Allow    []*regexp.Regexp
+	// BlockLabels are the labels of Block's entries, "" for none.
+	BlockLabels []string
+	Allow       []*regexp.Regexp
 
 	// ForcedDomains holds the registrable domain for every non-regex
 	// Block entry with IsDomain set that actually resolves to a real
@@ -500,12 +568,7 @@ func (c *Config) Compile() (*Compiled, error) {
 		}
 	}
 	for _, e := range c.Block {
-		// A literal entry with stray whitespace around it ("Acme\n" from
-		// a paste, or a hand-edited rules.json) would match only with
-		// that whitespace, letting the plain name through.
-		if !e.Regex {
-			e.Value = strings.TrimSpace(e.Value)
-		}
+		e = e.trimmed()
 		if e.IsDomain && !e.Regex {
 			if registrable, _, ok := redact.DomainRegistrablePart(e.Value); ok {
 				out.ForcedDomains[registrable] = true
@@ -531,11 +594,10 @@ func (c *Config) Compile() (*Compiled, error) {
 			return nil, fmt.Errorf("block entry %q: %w", e.Value, err)
 		}
 		out.Block = append(out.Block, re)
+		out.BlockLabels = append(out.BlockLabels, strings.ToLower(e.Label))
 	}
 	for _, e := range c.Allow {
-		if !e.Regex {
-			e.Value = strings.TrimSpace(e.Value)
-		}
+		e = e.trimmed()
 		re, err := compileEntry(e, true)
 		if err != nil {
 			return nil, fmt.Errorf("allow entry %q: %w", e.Value, err)

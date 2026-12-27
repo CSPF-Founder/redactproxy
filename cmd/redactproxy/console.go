@@ -164,8 +164,8 @@ func handleConsoleLine(store *tokenstore.Store, engagement, dbPath, rulesPath, l
 rules commands: rules show | rules enable <category> | rules disable <category>
                 | rules block <value> | rules allow <value> | rules remove <value>
                 | rules attachments|images|video|audio allow|block
-  (rules block/allow here take one plain value: no --regex, --domain or
-  --note, and the engagement is this proxy's; use the standalone
+  (rules block/allow here take one plain value: no --regex, --domain,
+  --label or --note, and the engagement is this proxy's; use the standalone
   "redactproxy rules block/allow" command for those)`)
 	default:
 		fmt.Printf("unknown command %q; type \"help\"\n", fields[0])
@@ -226,7 +226,7 @@ func handleRulesConsoleLine(engagement, rulesPath string, args []string) {
 }
 
 // isRuleFlag reports whether s is one of the standalone rules command's
-// flags (--regex, --domain, --note, --force, --engagement, --data-dir, with any
+// flags (--regex, --domain, --label, --note, --force, --engagement, --data-dir, with any
 // number of dashes, any letter case, with or without "=value") or a bare
 // "--", none of which the console takes. Other values that start with
 // "-" stay allowed: Claude Code's project folder names look like
@@ -239,7 +239,7 @@ func isRuleFlag(s string) bool {
 	switch strings.ToLower(name) {
 	case "":
 		return len(s) > 1 // "--", but a lone "-" is ordinary text
-	case "regex", "domain", "note", "engagement", "data-dir", "force":
+	case "regex", "domain", "label", "note", "engagement", "data-dir", "force":
 		return true
 	}
 	return false

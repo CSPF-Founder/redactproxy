@@ -44,6 +44,11 @@ type lookup struct {
 	// was, if set, is the form older versions stored the value in. One
 	// that is in the store keeps its token.
 	was string
+	// label says what the value is, in the placeholder of a type that shows
+	// it. byRule is set on a match of a block entry, whose label it is, if
+	// it has one.
+	label  string
+	byRule bool
 }
 
 // Detection is a single real-value match found in text, in byte offsets

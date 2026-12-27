@@ -886,7 +886,7 @@ func mergeCLIDisabled(cfg *rules.Config, cliDisabled []string) *rules.Config {
 func buildDetectors(compiled *rules.Compiled) []redact.Detector {
 	dets := redact.FilterDetectors(redact.DefaultCategorizedDetectorsWithForcedDomains(compiled.ForcedDomains), compiled.Disabled)
 	if len(compiled.Block) > 0 {
-		dets = append(dets, redact.NewBlockDetector(compiled.Block))
+		dets = append(dets, redact.NewLabelledBlockDetector(compiled.Block, compiled.BlockLabels))
 	}
 	if len(compiled.ForcedDomains) > 0 {
 		dets = append(dets, redact.NewDomainBackstop(compiled.ForcedDomains))

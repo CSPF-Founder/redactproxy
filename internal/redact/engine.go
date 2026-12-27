@@ -488,7 +488,7 @@ func (e *Engine) applyDetectionsOpen(text string, dets []Detection) (result stri
 		types := make([]tokenstore.EntityType, len(d.Lookups))
 		for i, lk := range d.Lookups {
 			reals[i] = lk.Real
-			types[i] = lk.Type
+			types[i] = e.typeToMint(lk)
 			if lk.was != "" {
 				if _, ok := e.store.LookupToken(lk.was); ok {
 					reals[i] = lk.was
@@ -664,17 +664,12 @@ func asciiLower(c byte) byte {
 // open is the main pass's applyDetectionsOpen result for text: the only
 // parts of its replacements this pass may rewrite.
 func (e *Engine) blockListSafetyPass(text string, open []tokenstore.Span) (string, error) {
-	var patterns []*regexp.Regexp
-	for _, d := range *e.detectors.Load() {
-		if bd, ok := d.(blockDetector); ok {
-			patterns = append(patterns, bd.patterns...)
-		}
-	}
-	if len(patterns) == 0 {
+	rules := e.blockRules()
+	if len(rules.patterns) == 0 {
 		return text, nil // no block list configured -- nothing to backstop, skip the scan entirely
 	}
 
-	dets, err := (blockDetector{patterns: patterns}).Detect(text)
+	dets, err := rules.Detect(text)
 	if err != nil {
 		return "", err
 	}
@@ -1233,11 +1228,12 @@ var tokenPatterns = []*regexp.Regexp{
 	regexp.MustCompile(regexp.QuoteMeta(tokenstore.TokenPasswordPrefix) + `[0-9a-f]{24}`),
 }
 
-// blockedShape matches the placeholder of a block entry. Up to v1.0.0 it had
+// blockedShape matches the placeholder of a block entry, with or without a
+// label. Up to v1.0.0 it had
 // 32 hex digits, and those already in a store stay. That form comes first,
 // so that the start of a long one is not taken for a short one; realOf reads
 // what looks like a long one but is a short one with hex letters behind it.
-var blockedShape = regexp.QuoteMeta(tokenstore.TokenCustomBlockPrefix) + `(?:[0-9a-f]{32}|[0-9a-f]{12})`
+var blockedShape = regexp.QuoteMeta(tokenstore.TokenCustomBlockPrefix) + `(?:[a-z]{2,20}-[0-9a-f]{12}|[0-9a-f]{32}|[0-9a-f]{12})`
 
 // realOf returns what the placeholder at the start of tok stands for, and its
 // length. tok is a match of one of tokenPatterns.

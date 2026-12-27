@@ -16,6 +16,9 @@ import (
 var blockedForms = []string{
 	"tok-blocked-0123456789abcdef0123456789abcdef",
 	"tok-blocked-fedcba987654",
+	"tok-blocked-name-00aa11bb22cc",
+	"tok-blocked-face-00aa11bb22cc",
+	"tok-blocked-abcdefghijklmnopqrst-00aa11bb22cc",
 }
 
 // TestTextStream_BlockedForms cuts each at every place.
@@ -25,6 +28,9 @@ func TestTextStream_BlockedForms(t *testing.T) {
 		store := storeOf(t, blockedForms)
 		e := redact.New(store, redact.DefaultDetectors()...)
 		real, _ := store.LookupReal(tok)
+		if len(tok) > maxHeldTokenRunBytes {
+			t.Errorf("%s is longer than what is held back", tok)
+		}
 		for _, around := range []string{"see % now", "%", "my%s", "face%0123456789abcdef0123", `{"a":"%"}`, "https://x.test/%?q=1", long + "/%/" + long, "%" + blockedForms[(i+1)%len(blockedForms)]} {
 			s := strings.Replace(around, "%", tok, 1)
 			want := e.Detokenize(s)

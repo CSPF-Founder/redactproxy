@@ -504,6 +504,7 @@ func (s *Store) noteForm(real string, et EntityType) {
 
 // prove gives real the type et if it is stored as one yet to be proven.
 func (s *Store) prove(real string, et EntityType) error {
+	et = et.Base()
 	s.mu.RLock()
 	form, ok := s.forms[real]
 	s.mu.RUnlock()
@@ -548,6 +549,7 @@ func (s *Store) LabelOnlyType(real string) (EntityType, bool) {
 // noteLabelOnly records real if et is a label-only type. Callers hold mu
 // or are still single-threaded (loadAll).
 func (s *Store) noteLabelOnly(real string, et EntityType) {
+	et = et.Base()
 	if !labelOnlyTypes[et] {
 		return
 	}
@@ -620,6 +622,17 @@ func (s *Store) List() ([]Entry, error) {
 	}
 	slices.SortStableFunc(entries, func(a, b Entry) int { return a.FirstSeen.Compare(b.FirstSeen) })
 	return entries, nil
+}
+
+// ReadEntries is List for the store at path, without a change to the file
+// and without waiting for a proxy that has it open; see IsLockTimeout.
+func ReadEntries(path string) ([]Entry, error) {
+	db, err := openFileWith(path, &bolt.Options{Timeout: 300 * time.Millisecond, ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = db.Close() }() // nothing was written
+	return (&Store{db: db}).List()
 }
 
 // Delete removes real's mapping entirely (from disk and the in-memory

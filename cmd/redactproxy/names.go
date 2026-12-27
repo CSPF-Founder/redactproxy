@@ -109,7 +109,11 @@ func printNameFormHint(out io.Writer, e rules.Entry, block []rules.Entry) {
 	if !ok || coveredByLiteral(f.value, block) {
 		return
 	}
-	sayf(out, "note: this does not match %q on its own. To hide that as well: redactproxy rules block %q\n", f.value, f.value)
+	label := ""
+	if e.Label != "" {
+		label = "--label " + e.Label + " "
+	}
+	sayf(out, "note: this does not match %q on its own. To hide that as well: redactproxy rules block %s%q\n", f.value, label, f.value)
 }
 
 // everydayWords are words that are company names or the joined form of one
