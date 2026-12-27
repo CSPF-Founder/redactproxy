@@ -1128,6 +1128,8 @@ func withinAny(d Detection, spans []tokenstore.Span) bool {
 // detector index, so goroutine completion order doesn't affect it), and
 // stability preserves that, letting the earlier entry in
 // DefaultCategorizedDetectors win.
+//
+// Of two that find one secret by a label, the one that knows its kind wins.
 func resolveOverlaps(dets []Detection) []Detection {
 	slices.SortStableFunc(dets, func(a, b Detection) int {
 		if c := cmp.Compare(a.Start, b.Start); c != 0 {
@@ -1139,7 +1141,13 @@ func resolveOverlaps(dets []Detection) []Detection {
 			}
 			return 1
 		}
-		return cmp.Compare(b.End-b.Start, a.End-a.Start) // longest match first
+		if c := cmp.Compare(b.End-b.Start, a.End-a.Start); c != 0 {
+			return c // longest match first
+		}
+		if a.Lookups[0].Type == tokenstore.EntityBearerToken && b.Lookups[0].Type == tokenstore.EntityBearerToken {
+			return cmp.Compare(b.Lookups[0].label, a.Lookups[0].label) // one with a label first
+		}
+		return 0
 	})
 
 	accepted := make([]Detection, 0, len(dets))
@@ -1249,6 +1257,7 @@ var tokenPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenAnthropicPrefix) + `[0-9a-f]{88}AA`),
 	regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(tokenstore.TokenRazorpayPrefix) + `[0-9a-f]{10}`),
 	regexp.MustCompile(`\b` + regexp.QuoteMeta(tokenstore.TokenItsdangerousPrefix) + `[0-9a-f]{32}`),
+	regexp.MustCompile(`\btok-(?:` + strings.Join(tokenstore.SecretKinds, "|") + `)-[0-9a-f]{32}`),
 	// The other prefixes of a key; see tokenstore.KeyType. Each begins with
 	// fixed text, which is what makes the search quick.
 	regexp.MustCompile(`\bA(?:SIA|IDA|ROA|IPA|NPA|NVA|PKA)FAKE[0-9A-F]{12}`),

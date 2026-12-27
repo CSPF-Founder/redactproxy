@@ -2167,16 +2167,25 @@ func (itsdangerousDetector) Detect(text string) ([]Detection, error) {
 	for _, m := range itsdangerousRe.FindAllStringSubmatchIndex(text, -1) {
 		start, end := m[2], m[3]
 		val := text[start:end]
-		if strings.HasPrefix(val, tokenstore.TokenItsdangerousPrefix) || strings.HasPrefix(val, tokenstore.TokenJWTPrefix) {
+		if tokenstore.IsSecretPlaceholder(val) || strings.HasPrefix(val, tokenstore.TokenJWTPrefix) {
 			continue // already a token
 		}
 		if jwtRe.MatchString(val) {
 			continue // JWT-shaped (starts with eyJ); let jwtDetector claim it instead
 		}
-		out = append(out, simpleDetection(start, end, val, tokenstore.EntityItsdangerousToken))
+		d := simpleDetection(start, end, val, tokenstore.EntityItsdangerousToken)
+		switch strings.ToLower(text[m[0] : m[0]+4]) {
+		case "csrf":
+			d.Lookups[0].label = "csrf"
+		case "sess":
+			d.Lookups[0].label = "session"
+		}
+		out = append(out, d)
 	}
 	for _, sp := range djangoSessions(text) {
-		out = append(out, simpleDetection(sp[0], sp[1], text[sp[0]:sp[1]], tokenstore.EntityItsdangerousToken))
+		d := simpleDetection(sp[0], sp[1], text[sp[0]:sp[1]], tokenstore.EntityItsdangerousToken)
+		d.Lookups[0].label = "session"
+		out = append(out, d)
 	}
 	return out, nil
 }
@@ -2367,11 +2376,14 @@ func (bearerDetector) Detect(text string) ([]Detection, error) {
 
 	claim := func(start, end int) {
 		val := text[start:end]
-		if strings.HasPrefix(val, tokenstore.TokenBearerPrefix) || strings.HasPrefix(val, tokenstore.TokenJWTPrefix) {
+		if tokenstore.IsSecretPlaceholder(val) || strings.HasPrefix(val, tokenstore.TokenJWTPrefix) {
 			return // already a token
 		}
 		if jwtRe.MatchString(val) {
 			return // JWT-shaped; let jwtDetector claim it instead
+		}
+		if slices.ContainsFunc(ownKeyDetectors, func(d wholeMatchDetector) bool { return tokenstore.IsKeyPlaceholder(d.entity, val, d.tokenMarker) }) {
+			return // the placeholder of a key; see tokenKind
 		}
 		if awsKeyRe.MatchString(val) {
 			return // AWS-key-ID shaped; let awsKeyDetector claim it instead
@@ -2505,6 +2517,7 @@ func (sessionCookieDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
 	matches := sessionCookieRe.FindAllStringSubmatchIndex(text, -1)
 	matches = append(matches, sessionCookieHARRe.FindAllStringSubmatchIndex(text, -1)...)
+	kinds := slices.Repeat([]string{"session"}, len(matches))
 	var requestTokens []*regexp.Regexp
 	if containsAny(text, "csrf", "CSRF", "Csrf", "xsrf", "XSRF", "Xsrf", "erificationToken", "verificationtoken", "authenticity_token") {
 		requestTokens = append(requestTokens, csrfTokenRe, csrfFieldRe)
@@ -2526,9 +2539,14 @@ func (sessionCookieDetector) Detect(text string) ([]Detection, error) {
 				}
 			}
 			matches = append(matches, m)
+			if re == amzTokenRe {
+				kinds = append(kinds, "aws-session")
+			} else {
+				kinds = append(kinds, "csrf")
+			}
 		}
 	}
-	for _, m := range matches {
+	for i, m := range matches {
 		start, end := m[2], m[3]
 		for end > start && text[end-1] == '.' {
 			end-- // a sentence's full stop, not part of the value
@@ -2537,7 +2555,7 @@ func (sessionCookieDetector) Detect(text string) ([]Detection, error) {
 		if len(val) < 16 || !strings.ContainsAny(val, "0123456789") {
 			continue
 		}
-		if strings.HasPrefix(val, tokenstore.TokenBearerPrefix) || strings.HasPrefix(val, tokenstore.TokenJWTPrefix) || strings.HasPrefix(val, tokenstore.TokenItsdangerousPrefix) {
+		if tokenstore.IsSecretPlaceholder(val) || strings.HasPrefix(val, tokenstore.TokenJWTPrefix) {
 			continue // already a token
 		}
 		if val[0] == '/' || val[0] == '~' || val[0] == '.' || slugRe.MatchString(val) && !uuidRe.MatchString(val) {
@@ -2546,7 +2564,9 @@ func (sessionCookieDetector) Detect(text string) ([]Detection, error) {
 		if jwtRe.MatchString(val) || itsdangerousValueRe.MatchString(val) {
 			continue // a signed token; its own detector claims it
 		}
-		out = append(out, simpleDetection(start, end, val, tokenstore.EntityBearerToken))
+		d := simpleDetection(start, end, val, tokenstore.EntityBearerToken)
+		d.Lookups[0].label = kinds[i]
+		out = append(out, d)
 	}
 	return out, nil
 }
@@ -3721,41 +3741,67 @@ var razorpayDetector = wholeMatchDetector{razorpayRe, tokenstore.EntityRazorpay,
 // sentence. Where a pattern has a capture group, only the group is the
 // secret.
 //
-// They share one opaque token shape (tokenstore.EntityBearerToken)
-// instead of a look-alike each. The model rarely needs to know which
-// vendor a redacted key belongs to beyond what the text around it says,
-// and one shape keeps a new entry here to a single line.
-var vendorKeyPatterns = []*regexp.Regexp{
+// They share one opaque token shape (tokenstore.EntityBearerToken) with the
+// vendor's name in it, instead of a look-alike each, which keeps a new entry
+// here to a single line.
+var vendorKeyPatterns = []struct {
+	kind string // see tokenstore.SecretKinds
+	re   *regexp.Regexp
+}{
 	// Google OAuth client secret and access token.
-	regexp.MustCompile(`\bGOCSPX-[A-Za-z0-9_-]{28}\b`),
-	regexp.MustCompile(`\bya29\.[A-Za-z0-9_-]{30,}`),
+	{"google-oauth", regexp.MustCompile(`\bGOCSPX-[A-Za-z0-9_-]{28}\b`)},
+	{"google-oauth", regexp.MustCompile(`\bya29\.[A-Za-z0-9_-]{30,}`)},
 	// Hugging Face user access token.
-	regexp.MustCompile(`\bhf_[A-Za-z0-9]{34,40}\b`),
+	{"huggingface", regexp.MustCompile(`\bhf_[A-Za-z0-9]{34,40}\b`)},
 	// Shopify access tokens (private app, custom app, shared secret, partner).
-	regexp.MustCompile(`\bshp(?:at|ca|pa|ss)_[0-9a-fA-F]{32}\b`),
+	{"shopify", regexp.MustCompile(`\bshp(?:at|ca|pa|ss)_[0-9a-fA-F]{32}\b`)},
 	// PyPI upload token: the fixed prefix is base64 of "pypi.org".
-	regexp.MustCompile(`\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}`),
+	{"pypi", regexp.MustCompile(`\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}`)},
 	// Databricks personal access token.
-	regexp.MustCompile(`\bdapi[0-9a-f]{32}\b`),
+	{"databricks", regexp.MustCompile(`\bdapi[0-9a-f]{32}\b`)},
 	// Slack app-level token (xox?- tokens have their own detector).
-	regexp.MustCompile(`\bxapp-\d-[A-Z0-9]{8,}-\d{10,}-[A-Za-z0-9]{32,}\b`),
+	{"slack-app", regexp.MustCompile(`\bxapp-\d-[A-Z0-9]{8,}-\d{10,}-[A-Za-z0-9]{32,}\b`)},
 	// Telegram bot token: numeric bot id, then a 35-character secret.
-	regexp.MustCompile(`\b\d{8,10}:AA[A-Za-z0-9_-]{33}\b`),
+	{"telegram", regexp.MustCompile(`\b\d{8,10}:AA[A-Za-z0-9_-]{33}\b`)},
 	// Discord bot token: base64 user id, timestamp, HMAC.
-	regexp.MustCompile(`\b[MNO][A-Za-z0-9_-]{23,25}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,38}\b`),
+	{"discord", regexp.MustCompile(`\b[MNO][A-Za-z0-9_-]{23,25}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,38}\b`)},
 	// Microsoft Entra (Azure AD) client secret.
-	regexp.MustCompile(`(?:^|[^A-Za-z0-9_~.-])([A-Za-z0-9_~.-]{3}\dQ~[A-Za-z0-9_~.-]{31,34})(?:$|[^A-Za-z0-9_~.-])`),
+	{"entra", regexp.MustCompile(`(?:^|[^A-Za-z0-9_~.-])([A-Za-z0-9_~.-]{3}\dQ~[A-Za-z0-9_~.-]{31,34})(?:$|[^A-Za-z0-9_~.-])`)},
 	// Azure Storage shared access signature: the sig parameter is the
 	// credential; the rest of the URL is redacted as a URL already.
-	regexp.MustCompile(`[?&]sig=([A-Za-z0-9%+/]{40,}(?:=|%3[Dd]){0,2})`),
+	{"azure-sas", regexp.MustCompile(`[?&]sig=([A-Za-z0-9%+/]{40,}(?:=|%3[Dd]){0,2})`)},
 }
 
 type vendorKeyDetector struct{}
 
+// ownKeyDetectors have a type each for the key of one vendor.
+var ownKeyDetectors = []wholeMatchDetector{githubTokenDetector, gitlabTokenDetector, slackTokenDetector, stripeKeyDetector, googleAPIKeyDetector,
+	npmTokenDetector, twilioSIDDetector, sendGridKeyDetector, digitalOceanDetector, cloudflareDetector, artifactoryDetector, dockerHubDetector,
+	circleCIDetector, terraformDetector, vaultDetector, openAIDetector, anthropicKeyDetector, razorpayDetector}
+
+// tokenKind is EntityBearerToken with what real shows to be the key of one
+// vendor: "Bearer ghp_..." is found by its label, as any token.
+func tokenKind(real string) tokenstore.EntityType {
+	isWhole := func(loc []int) bool {
+		return loc != nil && (loc[0] == 0 && loc[1] == len(real) || len(loc) == 4 && loc[2] == 0 && loc[3] == len(real))
+	}
+	for _, d := range ownKeyDetectors {
+		if isWhole(d.re.FindStringIndex(real)) {
+			return tokenstore.ShownAs(tokenstore.EntityBearerToken, tokenstore.KeyType(d.entity, real))
+		}
+	}
+	for _, vendor := range vendorKeyPatterns {
+		if isWhole(vendor.re.FindStringSubmatchIndex(real)) {
+			return tokenstore.LabelledType(tokenstore.EntityBearerToken, vendor.kind)
+		}
+	}
+	return tokenstore.EntityBearerToken
+}
+
 func (vendorKeyDetector) Detect(text string) ([]Detection, error) {
 	var out []Detection
-	for _, re := range vendorKeyPatterns {
-		for _, loc := range re.FindAllStringSubmatchIndex(text, -1) {
+	for _, vendor := range vendorKeyPatterns {
+		for _, loc := range vendor.re.FindAllStringSubmatchIndex(text, -1) {
 			start, end := loc[0], loc[1]
 			if len(loc) >= 4 && loc[2] >= 0 {
 				start, end = loc[2], loc[3]
@@ -3764,7 +3810,9 @@ func (vendorKeyDetector) Detect(text string) ([]Detection, error) {
 			if strings.Contains(val, tokenstore.TokenBearerPrefix) {
 				continue // already a token
 			}
-			out = append(out, simpleDetection(start, end, val, tokenstore.EntityBearerToken))
+			d := simpleDetection(start, end, val, tokenstore.EntityBearerToken)
+			d.Lookups[0].label = vendor.kind
+			out = append(out, d)
 		}
 	}
 	return out, nil

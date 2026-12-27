@@ -4,8 +4,6 @@ import (
 	"encoding/base64"
 	"strings"
 	"testing"
-
-	"github.com/CSPF-Founder/redactproxy/internal/tokenstore"
 )
 
 func TestDjangoSession(t *testing.T) {
@@ -26,7 +24,7 @@ func TestDjangoSession(t *testing.T) {
 				t.Errorf("%q was sent as %q", secret, sent)
 			}
 		}
-		if back != c[0] || !strings.Contains(sent, tokenstore.TokenItsdangerousPrefix) {
+		if back != c[0] || !strings.Contains(sent, "tok-session-") {
 			t.Errorf("%q was sent as %q and came back as %q", c[0], sent, back)
 		}
 	}

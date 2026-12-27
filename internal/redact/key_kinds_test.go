@@ -89,3 +89,74 @@ func TestKeyKind_OldPlaceholderStays(t *testing.T) {
 		t.Errorf("sent as %q (%v)", sent, err)
 	}
 }
+
+// secretKinds are secrets with a placeholder of the shape "tok-<kind>-<hex>".
+var secretKinds = []struct{ text, secret, want string }{
+	{"k: %s x", "GOCSPX-" + keyChars[:28], "tok-google-oauth-"},
+	{"k: %s x", "ya29." + keyChars[:60], "tok-google-oauth-"},
+	{"k: %s x", "hf_" + strings.Repeat("aBcDeFgH", 5)[:34], "tok-huggingface-"},
+	{"k: %s x", "shpat_" + keyHex[:32], "tok-shopify-"},
+	{"k: %s x", "pypi-AgEIcHlwaS5vcmc" + keyChars[:70], "tok-pypi-"},
+	{"k: %s x", "dapi" + keyHex[:32], "tok-databricks-"},
+	{"k: %s x", "xapp-1-A0Q7XK2M9PZ-" + keyDigits + "-" + keyHex[:64], "tok-slack-app-"},
+	{"k: %s x", "273619485:AA" + keyChars[:33], "tok-telegram-"},
+	{"k: %s x", "aB3" + "8Q~" + keyChars[:34], "tok-entra-"},
+	{"https://acmebank.blob.core.windows.net/a?sv=1&sig=%s", keyChars[:43] + "%3D", "tok-azure-sas-"},
+	{"Cookie: PHPSESSID=%s", keyHex[:26], "tok-session-"},
+	{"Set-Cookie: JSESSIONID=%s; Path=/", strings.ToUpper(keyHex[:32]), "tok-session-"},
+	{`{"name":"connect.sid","value":"%s"}`, "s%3A" + keyChars[:40], "tok-session-"},
+	{"X-CSRF-Token: %s", keyChars[:40], "tok-csrf-"},
+	{`<input name="authenticity_token" value="%s">`, keyChars[:40], "tok-csrf-"},
+	{"X-Amz-Security-Token: %s", keyChars[:120], "tok-aws-session-"},
+	{"session=%s", "ImMyYjM3YWJhN2RlNzg0.ZxYwVg.aBcDeFgHiJkLmNoPqRsTuVwXyZ0", "tok-session-"},
+	{"csrf_token=%s", "ImMyYjM3YWJhN2RlNzg0.ZxYwVg.aBcDeFgHiJkLmNoPqRsTuVwXyZ0", "tok-csrf-"},
+	{"Authorization: Bearer %s", keyChars[:40], "tok-bearer-"},
+	// Next to a label, which finds them as any token.
+	{"api_key: %s", "hf_" + strings.Repeat("aBcDeFgH", 5)[:34], "tok-huggingface-"},
+	{"Authorization: Bearer %s", "ghp_" + keyChars[:36], "ghp_FAKE"},
+	{"api_key: %s", "sk_test_" + keyChars[:24], "sk_test_FAKE"},
+}
+
+// The placeholder of a secret says whose or what it is.
+func TestSecretKind_Shown(t *testing.T) {
+	for _, c := range secretKinds {
+		e := New(openStoreWith(t), DefaultDetectors()...)
+		text := strings.Replace(c.text, "%s", c.secret, 1)
+		sent, err := e.Tokenize(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(sent, c.secret) || !strings.Contains(sent, c.want) {
+			t.Errorf("%q sent as %q, not %s", text, sent, c.want)
+		}
+		if back := e.Detokenize(sent); back != text {
+			t.Errorf("%q came back as %q", text, back)
+		}
+		if again, err := e.Tokenize(sent); err != nil || again != sent {
+			t.Errorf("%q sent again as %q (%v)", sent, again, err)
+		}
+		if other, _ := New(openStoreWith(t), DefaultDetectors()...).Tokenize(sent); other != sent {
+			t.Errorf("placeholder %q replaced by %q", sent, other)
+		}
+		// Still known where it stands without its label.
+		if sent, _ := e.Tokenize("it was " + c.secret + " then"); strings.Contains(sent, c.secret) || !strings.Contains(sent, c.want) {
+			t.Errorf("later %q sent as %q", c.secret, sent)
+		}
+	}
+}
+
+// A secret of an earlier version keeps its placeholder, and a blocked word is
+// not shown in a new one.
+func TestSecretKind_OldAndBlocked(t *testing.T) {
+	id, old := keyHex[:26], "tok-bearer-0123456789abcdef0123456789abcdef"
+	e := New(openStoreWith(t, storedValue{id, old, tokenstore.EntityBearerToken}), DefaultDetectors()...)
+	text := "Cookie: PHPSESSID=" + id
+	if sent, err := e.Tokenize(text); err != nil || sent != "Cookie: PHPSESSID="+old || e.Detokenize(sent) != text {
+		t.Errorf("sent as %q (%v)", sent, err)
+	}
+	e = blockEngine(t, openStoreWith(t), [2]string{"", "session"})
+	text = "Cookie: PHPSESSID=" + id
+	if sent, err := e.Tokenize(text); err != nil || !strings.Contains(sent, "tok-bearer-") || e.Detokenize(sent) != text {
+		t.Errorf("with the word blocked sent as %q (%v)", sent, err)
+	}
+}

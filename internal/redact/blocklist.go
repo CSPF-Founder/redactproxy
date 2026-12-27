@@ -71,21 +71,26 @@ func (e *Engine) blockRules() (all blockDetector) {
 // typeToMint is lk's type with what its placeholder is to show: the label, or
 // the prefix of a key.
 func (e *Engine) typeToMint(lk lookup) tokenstore.EntityType {
-	if lk.label == "" {
+	if lk.label == "" && lk.Type != tokenstore.EntityBearerToken {
 		return tokenstore.KeyType(lk.Type, lk.Real)
 	}
 	if _, ok := e.store.LookupToken(lk.Real); ok {
 		return lk.Type // it keeps the one it has
 	}
+	if lk.label == "" {
+		return tokenKind(lk.Real)
+	}
 	rules, label := e.blockRules(), lk.label
-	if !lk.byRule {
+	if !lk.byRule && (lk.Type == tokenstore.EntityCustomBlock || lk.Type == tokenstore.EntityTenant) {
 		// What the user says about the value goes first, also if it is nothing.
 		if i := slices.IndexFunc(rules.whole, func(re *regexp.Regexp) bool { return re.MatchString(lk.Real) }); i >= 0 {
 			label = rules.label(i)
 		}
 	}
 	if slices.ContainsFunc(rules.patterns, func(re *regexp.Regexp) bool { return re.MatchString(label) }) {
-		label = "" // it is to be hidden itself
+		if label = ""; lk.Type != tokenstore.EntityCustomBlock && lk.Type != tokenstore.EntityTenant {
+			return lk.Type
+		}
 	}
 	return tokenstore.LabelledType(lk.Type, label)
 }

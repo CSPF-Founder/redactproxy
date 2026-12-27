@@ -132,7 +132,12 @@ key is useful; knowing which one is not.
 | OpenAI | `sk-FAKE` |
 | Anthropic | `sk-ant-api03-FAKE` |
 | JWT | `eyJredacted...` |
-| Opaque bearer token | `tok-bearer-` |
+| Session cookie or session key | `tok-session-` |
+| CSRF token | `tok-csrf-` |
+| AWS session token | `tok-aws-session-` |
+| Google OAuth, Hugging Face, Shopify, PyPI, Databricks, Slack app, Telegram, Discord | `tok-google-oauth-`, `tok-huggingface-` and so on |
+| Microsoft Entra client secret, Azure SAS signature | `tok-entra-`, `tok-azure-sas-` |
+| Other bearer or API token | `tok-bearer-` |
 | PEM private key | `-----BEGIN REDACTED PRIVATE KEY-----` |
 
 A key with another prefix of the same vendor keeps that one, because it says
@@ -166,7 +171,7 @@ visually distinct.
 | Host without a domain in a link with a login | `tok-blocked-host-<hex>` | opaque by design |
 | IP range over many networks | `tok-blocked-network-<hex>` | opaque by design |
 | Base64 with sensitive data in it | `tok-blocked-encoded-<hex>` | opaque by design |
-| itsdangerous token | `tok-signed-<hex>` | opaque by design |
+| Other token signed by itsdangerous | `tok-signed-<hex>` | opaque by design |
 
 The word in `tok-blocked-<word>-<hex>` tells the model what the value is.
 For your own entries you choose it: see

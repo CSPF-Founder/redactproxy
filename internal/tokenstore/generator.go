@@ -340,7 +340,8 @@ func IBANType(country string, n int) EntityType {
 	return EntityType(string(EntityIBAN) + "/" + country + strconv.Itoa(n))
 }
 
-// LabelledType is et, EntityCustomBlock or EntityTenant, for a value whose
+// LabelledType is et, EntityCustomBlock, EntityTenant or one with a kind of
+// SecretKinds, for a value whose
 // placeholder says what it is: "tok-blocked-name-<hex>" for the label name.
 // Without one the placeholder has none.
 func LabelledType(et EntityType, label string) EntityType { return et + labelSep + EntityType(label) }
@@ -353,6 +354,9 @@ func (et EntityType) sized() (shape func() string, base EntityType, ok bool) {
 	if base, label, found := strings.Cut(string(et), labelSep); found {
 		if shape, ok := keyShape(EntityType(base), label); ok {
 			return shape, EntityType(base), true
+		}
+		if namesSecretKind(EntityType(base)) && label != "" {
+			return secretShape(label), EntityType(base), true
 		}
 		if label != "" {
 			label += "-"
@@ -406,6 +410,9 @@ func AllEntityTypes() []EntityType {
 				out = append(out, kind)
 			}
 		}
+	}
+	for _, kind := range SecretKinds {
+		out = append(out, LabelledType(EntityBearerToken, kind))
 	}
 	slices.Sort(out)
 	return out
