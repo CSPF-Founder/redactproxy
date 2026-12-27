@@ -70,6 +70,24 @@ redactproxy rules block --regex --note "customer VPN range" '10\.42\.\d+\.\d+'
 A regex is used exactly as written, so it is **case-sensitive** unless
 you start it with `(?i)`: `'(?i)project\s+falcon\d+'`.
 
+### Adding a label
+
+Tell the model what a value is with `--label`, a word of 2 to 20 letters:
+
+```bash
+redactproxy rules block --label name "Maria Quill"
+redactproxy rules block --label address "12 Harbor Lane"
+```
+
+The model then sees `tok-blocked-name-<hex>` and
+`tok-blocked-address-<hex>`, so it knows which one is a person. The label is
+sent to the provider; a note is not. The names you type in the wizard get
+the label `client`.
+
+The same command adds or changes the label of a value that is in the list
+already. A value that has a placeholder keeps it, and the command prints the
+`tokens remove` line that gives it a new one with the label.
+
 ### Blocking a domain
 
 By default `rules block` treats its value as opaque text: matched and

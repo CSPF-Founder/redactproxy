@@ -29,7 +29,8 @@ description and, where relevant, its warning. Run
     {
       "value": "XYZCorp",
       "regex": false,
-      "note": "wizard 2026-09-05, customer name"
+      "note": "wizard 2026-09-05, customer name",
+      "label": "client"
     },
     {
       "value": "xyzcorp-fixture.internal",
@@ -93,6 +94,7 @@ Arrays of entries.
 | `value` | string | required | the literal string or regex |
 | `regex` | bool | `false` | treat `value` as a regular expression |
 | `note` | string | omitted | free text explaining why the entry exists |
+| `label` | string | omitted | block entries only; 2 to 20 letters that say what the value is. The placeholder shows them, so they are sent to the provider |
 | `is_domain` | bool | omitted | block entries only; give the value structure-preserving domain treatment |
 
 **Block** entries match case-insensitively as a substring. A `regex`

@@ -41,6 +41,9 @@ Customer name variations (legal name, abbreviations, product names, one per line
 > XYZCorp
 > XYZ Corporation
 >
+
+For people's names, addresses or other private text, run:
+  redactproxy rules block --engagement eng-2026-014 --label name "Maria Quill"
 ```
 
 These become case-insensitive **substring** matches, so `XYZCorp`

@@ -77,6 +77,24 @@ placeholder:
    other transformation to see behind a placeholder. It is a client
    confidentiality boundary. Decoding a replaced base64 placeholder with
    Bash, as in rule 5, is fine: the output is redacted like any other.
+   So is comparing two placeholders, as shown below: it prints a number,
+   never a value.
+
+Two different placeholders can be the same value in another spelling,
+such as capitals. If it matters, for example when you count people, do
+not guess: compare them with Bash. The real values are put back on the
+user's machine, and you only see how many different ones there are:
+
+` + "```" + `
+tr A-Z a-z <<'END' | sort -u | wc -l
+<placeholder 1>
+<placeholder 2>
+END
+` + "```" + `
+
+1 means the same value. Keep the quotes around END: a value may hold a
+quote itself. For a possible typo, compare how alike they are in the
+same way. Print only the result, never the values.
 
 Placeholder shapes:
 - Domains: ` + "`" + tokenstore.TokenDomainPrefix + "<16 hex>.<real suffix>`" + `, e.g. ` + "`" + tokenstore.TokenDomainPrefix + "1a2b3c4d5e6f7890.com`" + `
@@ -85,7 +103,8 @@ Placeholder shapes:
 - Emails: ` + "`" + tokenstore.TokenEmailLocalPrefix + "<hex>@<domain placeholder>`" + `; ` + "`" + tokenstore.TokenEmailLocalPrefix + "<hex>`" + ` alone is the name before the ` + "`@`" + `
 - Phone numbers: ` + "`<area code>-" + tokenstore.TokenPhonePrefix + "xx`, `+<country> 555...`" + `, written like the real number; MAC addresses: ` + "`" + tokenstore.TokenMACPrefix + "...`" + `
 - Windows logins: ` + "`" + tokenstore.TokenWinDomainPrefix + `<hex>\` + tokenstore.TokenWinUserPrefix + "<hex>`" + `; card, account and ID numbers: ` + "`0000 ...`, `<country>00 ...`, `000-...`" + `
-- Credentials and secrets: ` + "`" + tokenstore.TokenAWSKeyPrefix + "...`, `" + tokenstore.TokenGitHubPrefix + "...`, `" + tokenstore.TokenAWSSecretKeyPrefix + "...`, `" + tokenstore.TokenBearerPrefix + "...`, `" + tokenstore.TokenCustomBlockPrefix + "...`, `" + tokenstore.TokenItsdangerousPrefix + "...`, `" + tokenstore.TokenPasswordHashPrefix + "...`, `" + tokenstore.TokenPasswordPrefix + "...`" + ` and similar
+- Credentials and secrets: ` + "`" + tokenstore.TokenAWSKeyPrefix + "...`, `" + tokenstore.TokenGitHubPrefix + "...`, `" + tokenstore.TokenAWSSecretKeyPrefix + "...`, `" + tokenstore.TokenBearerPrefix + "...`, `" + tokenstore.TokenItsdangerousPrefix + "...`, `" + tokenstore.TokenPasswordHashPrefix + "...`, `" + tokenstore.TokenPasswordPrefix + "...`" + ` and similar
+- Values blocked by a rule, and other private text: ` + "`" + tokenstore.TokenCustomBlockPrefix + "<hex>`" + `, or with its kind: ` + "`" + tokenstore.TokenCustomBlockPrefix + "name-<hex>`, `" + tokenstore.TokenCustomBlockPrefix + "host-<hex>`" + `
 `
 
 func runMemory(args []string) error {

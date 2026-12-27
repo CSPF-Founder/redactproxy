@@ -110,8 +110,8 @@ CLI, so they behave identically. Two differences worth knowing:
 - The console's `block`/`allow` are the simplified form. Everything
   after the verb is one literal value, so `rules block XYZ Another Corp`
   works without quoting (one pair of quotes around the value, typed
-  from habit, is removed), but there is no `--regex`, `--domain` or
-  `--note`, and no `--engagement` or `--data-dir` (the console always
+  from habit, is removed), but there is no `--regex`, `--domain`,
+  `--label` or `--note`, and no `--engagement` or `--data-dir` (the console always
   works on its own proxy's engagement). The console refuses any of
   these, wherever they appear in the line, rather than saving them as
   text. Use the standalone CLI in a second terminal for those.

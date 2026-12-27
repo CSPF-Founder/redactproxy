@@ -142,7 +142,7 @@ redactproxy rules show     [--engagement NAME] [--data-dir DIR]
 redactproxy rules validate [--engagement NAME] [--data-dir DIR]
 redactproxy rules enable   [flags] <category>
 redactproxy rules disable  [flags] <category>
-redactproxy rules block    [flags] [--regex] [--domain] [--force] [--note "..."] <value>
+redactproxy rules block    [flags] [--regex] [--domain] [--label WORD] [--force] [--note "..."] <value>
 redactproxy rules allow    [flags] [--regex] [--note "..."] <value>
 redactproxy rules remove   [flags] <value>
 redactproxy rules attachments [flags] allow|block
@@ -155,6 +155,7 @@ redactproxy rules audio       [flags] allow|block
 |---|---|---|
 | `--regex` | `block`, `allow` | treat the value as a regular expression |
 | `--domain` | `block` | value is a base domain; give it structure-preserving treatment everywhere it appears |
+| `--label` | `block` | a word that says what the value is, such as `name`; the placeholder shows it, so it is sent to the provider. See [Adding a label](../rules.md#adding-a-label) |
 | `--force` | `block` | add a value of one or two characters without asking |
 | `--note` | `block`, `allow` | note explaining why the entry exists |
 

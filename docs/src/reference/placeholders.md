@@ -155,8 +155,21 @@ visually distinct.
 | AD machine account | `FAKEHOST<hex>$` | keeps the `$` suffix that makes it recognizable |
 | Password | `FAKE-PASSWORD-<hex>` | `K` is not a hex digit, and it reads as a placeholder at a glance |
 | GPP cpassword | `FAKE-CPASSWORD-<hex>` | contains `-`, which is not in the base64 alphabet, so it can never decrypt |
-| Custom block entry | `tok-blocked-<hex>` | opaque by design |
+| Block entry | `tok-blocked-<hex>`, or `tok-blocked-name-<hex>` with the label `name` | opaque by design |
+| Client's name at a provider, as in `acmebank.sharepoint.com` | `tok-blocked-tenant-<hex>` | opaque by design |
+| Host without a domain in a link with a login | `tok-blocked-host-<hex>` | opaque by design |
+| IP range over many networks | `tok-blocked-network-<hex>` | opaque by design |
+| Base64 with sensitive data in it | `tok-blocked-encoded-<hex>` | opaque by design |
 | itsdangerous token | `tok-signed-<hex>` | opaque by design |
+
+The word in `tok-blocked-<word>-<hex>` tells the model what the value is.
+For your own entries you choose it: see
+[Adding a label](../rules.md#adding-a-label). The program also uses
+`domain`, `mac` and `number`, for one of those written in a form its usual
+placeholder cannot take.
+
+Placeholders made by v1.0.0 have 32 hex digits and no label. They stay as
+they are and are restored.
 
 ## Properties worth relying on
 
