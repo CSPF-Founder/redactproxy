@@ -290,10 +290,12 @@ func outsideDomains(known []Detection, text string) []Detection {
 
 // outsideAllowed drops the known names that are in a host or an address of
 // dets which the allow list has: "acmebank" in the allowed
-// "vpn.acmebank.com". A known password there is still one.
+// "vpn.acmebank.com". A known password there is still one, and so is a known
+// Windows domain.
 func (e *Engine) outsideAllowed(known, dets []Detection, text string) []Detection {
+	_, _, typ := e.known.current(e.store)
 	isName := func(d Detection) bool {
-		return d.Lookups[0].Type == tokenstore.EntityTenant || d.need != nil
+		return d.Lookups[0].Type == tokenstore.EntityTenant && typ[loginDomain+strings.ToLower(d.Lookups[0].Real)] == "" || d.need != nil
 	}
 	if len(e.allowPatterns.Load().patterns) == 0 || !slices.ContainsFunc(known, isName) {
 		return known

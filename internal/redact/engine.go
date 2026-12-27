@@ -757,12 +757,20 @@ func (e *Engine) domainBackstopPass(text string) (string, error) {
 	})
 	dets = resolveOverlaps(dets)
 	for _, d := range won { // a block entry cut by one goes with it, see resolveBlocked
-		if isBlocked(d) && slices.ContainsFunc(overlapping(dets, d.Start, d.End), func(k Detection) bool { return d.Start < k.Start || d.End > k.End }) {
+		if isBlocked(d) && slices.ContainsFunc(overlapping(dets, d.Start, d.End), func(k Detection) bool {
+			if d.End <= k.End && d.Start < k.Start && mailNameAtRe.MatchString(text[d.Start:k.Start]) {
+				return false // the end of an address, whose name cutEmailLocalPass replaces whole
+			}
+			return d.Start < k.Start || d.End > k.End
+		}) {
 			cut = append(cut, d)
 		}
 	}
 	return e.applyDetections(text, e.resolveBlocked(append(dets, cut...), text))
 }
+
+// mailNameAtRe is the name of an email address, or the end of one, with its "@".
+var mailNameAtRe = regexp.MustCompile(`^[A-Za-z0-9._%+\-]+@$`)
 
 // cutEmailLocalRe finds "name@" directly followed by a domain token or a
 // block-list token, in text that has already been through every other
