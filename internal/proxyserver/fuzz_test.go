@@ -97,6 +97,8 @@ func FuzzTextFlushBoundary(f *testing.F) {
 	}
 	f.Add([]byte("B[")) // perhaps the start of a color code: no place to cut
 	f.Add([]byte("a, " + strings.Repeat("x", 200) + "%40"))
+	f.Add([]byte(strings.Repeat(`\`, 12) + strings.Repeat("0", 129)))
+	f.Add([]byte("\x1b[" + strings.Repeat("0", 139)))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		buf := []byte(strings.ToValidUTF8(string(data), ""))
@@ -106,14 +108,16 @@ func FuzzTextFlushBoundary(f *testing.F) {
 		}
 
 		// Right after the last separator, or, past the limit, there or a
-		// few bytes before: not inside a character or an escape.
+		// few bytes before: not inside a character or an escape, nor inside a
+		// run of backslashes, however long.
+		const back = 3 + 8 + 16 // of a character, an escape and a color code
 		natural := lastTextBoundary(buf)
 		if limit := len(buf) - maxHeldTokenRunBytes; natural >= limit {
 			if n != natural {
 				t.Fatalf("buf %q: got %d, want the last separator at %d", buf, n, natural)
 			}
-		} else if n > limit || n < limit-12 {
-			t.Fatalf("buf %q: got %d, want at most 12 bytes before %d", buf, n, limit)
+		} else if n > limit || n+bytes.Count(buf[n:limit], []byte(`\`)) < limit-back {
+			t.Fatalf("buf %q: got %d, want at most %d bytes before %d", buf, n, back, limit)
 		}
 		if natural > 0 && !strings.ContainsAny(string(buf[:natural]), string(textBoundaryChars)+wideBoundaryChars) {
 			t.Fatalf("buf %q: %d is after no separator", buf, natural)
